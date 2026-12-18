@@ -9,6 +9,13 @@ function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
+/** Fields that name a row, tried when the chosen main field is missing, so rows are never drawn blank. */
+const NAME_FIELDS = ["title", "name", "label", "subject", "slug", "id"];
+
+function mainText(row: Record<string, unknown>, field: string): string {
+  return text(row[field]) || NAME_FIELDS.map((name) => text(row[name])).find(Boolean) || "";
+}
+
 export const list = defineBlock({
   manifest: listManifest,
   Component: ({ node, props, data, emit }) => {
@@ -17,7 +24,7 @@ export const list = defineBlock({
     return (
       <ul role="list" aria-label={props.label || "List"} style={{ ...surface, listStyle: "none", margin: 0, display: "grid", gap: 2 }}>
         {rowsOf(data.rows, props.max).map((row, index) => {
-          const main = text(row[props.primary]);
+          const main = mainText(row, props.primary);
           const content = (
             <>
               <span style={{ display: "grid", flex: 1, minWidth: 0 }}>

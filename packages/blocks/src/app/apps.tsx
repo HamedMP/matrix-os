@@ -6,7 +6,7 @@ import { defineBlock } from "../manifest.js";
 import { rowsOf } from "../format.js";
 import { surface } from "../styles.js";
 import { text } from "../values.js";
-import { AppIcon } from "./AppIcon.js";
+import { AppIcon, type AppIconStyle } from "./AppIcon.js";
 
 const MAX_APPS = 60;
 
@@ -27,12 +27,12 @@ function appsOf(value: unknown): AppEntry[] {
 
 const tileButton: CSSProperties = { display: "grid", justifyItems: "center", gap: 6, minWidth: 44, minHeight: 44, padding: 4, background: "transparent", border: 0, borderRadius: "var(--r2)", color: "var(--tx)", font: "inherit", fontSize: 12 };
 
-function AppButton({ app, size, named, onOpen }: { app: AppEntry; size: number; named: boolean; onOpen: (slug: string) => void }) {
+function AppButton({ app, size, named, icons, onOpen }: { app: AppEntry; size: number; named: boolean; icons: AppIconStyle | "none"; onOpen: (slug: string) => void }) {
   const safe = SLUG.test(app.slug);
   return (
     <button type="button" aria-label={`Open ${app.name}`} disabled={!safe} onClick={() => onOpen(app.slug)} style={{ ...tileButton, cursor: safe ? "pointer" : "default" }}>
-      <AppIcon slug={app.slug} name={app.name} size={size} />
-      {named ? <span>{app.name}</span> : null}
+      {icons === "none" ? null : <AppIcon slug={app.slug} name={app.name} size={size} variant={icons} />}
+      {named || icons === "none" ? <span>{app.name}</span> : null}
     </button>
   );
 }
@@ -52,7 +52,7 @@ export const appShelf = defineBlock({
     <ul aria-label={props.label || "Apps"} style={{ ...surface, listStyle: "none", margin: 0, padding: "calc(var(--space) * 0.75)", display: "flex", alignItems: "center", gap: 4, overflowX: "auto", borderRadius: "var(--r4)" }}>
       {appsOf(data.apps).map((app) => (
         <li key={app.slug}>
-          <AppButton app={app} size={44} named={false} onOpen={(slug) => emit("open", { slug })} />
+          <AppButton app={app} size={44} named={false} icons={props.icons} onOpen={(slug) => emit("open", { slug })} />
         </li>
       ))}
       {node.actions?.add ? (
@@ -70,7 +70,7 @@ export const appGrid = defineBlock({
     <ul aria-label={props.label || "Apps"} style={{ ...surface, listStyle: "none", margin: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(76px, 1fr))", gap: "calc(var(--space) * 1.5)" }}>
       {appsOf(data.apps).map((app) => (
         <li key={app.slug} style={{ display: "grid" }}>
-          <AppButton app={app} size={56} named onOpen={(slug) => emit("open", { slug })} />
+          <AppButton app={app} size={56} named icons={props.icons} onOpen={(slug) => emit("open", { slug })} />
         </li>
       ))}
       {node.actions?.add ? (

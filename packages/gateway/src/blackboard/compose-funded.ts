@@ -19,7 +19,8 @@ const MAX_TOOL_RESULT = 16 * 1024;
 const MAX_REPLY = 4_000;
 
 export class ComposeModelError extends Error {
-  constructor(readonly code: "model" | "no_budget") {
+  /** `invalid`: a single-shot model never gave a view or patch that could be saved. */
+  constructor(readonly code: "model" | "no_budget" | "invalid") {
     super(code);
     this.name = "ComposeModelError";
   }

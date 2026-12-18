@@ -39,12 +39,14 @@ export interface SystemPlaces {
 export interface SystemButtonProps {
   /** Opens Versions of the open view; left out while there is no view. */
   onVersions?(): void;
+  /** Opens what the owner asked on this view and what Matrix did. */
+  onConversation?(): void;
   places?: SystemPlaces;
   /** Publishes the open view; left out while there is no view. The host prompt confirms first. */
   onPublish?(visibility: "link" | "gallery"): void;
 }
 
-export function SystemButton({ onVersions, places, onPublish }: SystemButtonProps) {
+export function SystemButton({ onVersions, onConversation, places, onPublish }: SystemButtonProps) {
   const safeMode = useSafeMode((state) => state.active);
   const toggleSafeMode = useSafeMode((state) => state.toggle);
   const { views: { mode, modes, setMode }, openSettings: openSurfaceSettings } = useBlackboardHost();
@@ -68,6 +70,12 @@ export function SystemButton({ onVersions, places, onPublish }: SystemButtonProp
           <DropdownMenuItem onSelect={onVersions}>
             <ClockIcon aria-hidden />
             Versions
+          </DropdownMenuItem>
+        ) : null}
+        {onConversation ? (
+          <DropdownMenuItem onSelect={onConversation}>
+            <MessageSquareIcon aria-hidden />
+            Conversation
           </DropdownMenuItem>
         ) : null}
         <PublishItems onPublish={onPublish} />

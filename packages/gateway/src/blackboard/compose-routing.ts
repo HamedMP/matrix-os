@@ -12,6 +12,12 @@
  *   the relay takes the budget hold and settles exact usage per request.
  *   (SDK launches never carry Matrix funding: see kernel-credentials.ts.)
  *
+ * - `single_shot`: the owner's own subscription (the Codex or Claude login),
+ *   through App AI's exact route, policy and revalidation. These cannot run
+ *   the tool loop, so the turn asks for the whole view or patch in one answer
+ *   (compose-single-shot.ts). Auto takes one when it is the owner's active
+ *   route, or when neither Matrix AI nor the owner's key can run the turn.
+ *
  * Bedrock-backed Matrix AI models are not offered yet: their relay accepts
  * only streamed chat completions, and compose reads bounded JSON replies.
  *
@@ -31,11 +37,29 @@ export const ComposeModelSchema = z.union([
 ]);
 export type ComposeModel = z.infer<typeof ComposeModelSchema>;
 
+/** An App AI route (harness, account, access source, model) the owner can run on their own subscription. */
+export interface OwnComposeRoute {
+  harnessId: string;
+  accountId: string | null;
+  accessSourceId: string;
+  modelId: string;
+}
+
+/** The owner's runnable own-subscription routes, and the one that is their active route, if any. */
+export interface OwnComposeRoutes {
+  routes: readonly OwnComposeRoute[];
+  active: OwnComposeRoute | null;
+}
+
+export const NO_OWN_ROUTES: OwnComposeRoutes = { routes: [], active: null };
+
 export interface ComposeRoute {
-  runner: "kernel" | "funded";
-  api: "anthropic-messages" | "openai-completions";
+  runner: "kernel" | "funded" | "single_shot";
+  api: "anthropic-messages" | "openai-completions" | "text";
   modelId: string;
   maxOutputTokens: number;
+  /** `single_shot` only: the exact App AI route the turn runs on. */
+  selection?: OwnComposeRoute;
 }
 
 export interface ComposeRouteOption {
@@ -111,8 +135,21 @@ function exact(snapshot: AiProviderSnapshotV3, accessSourceId: string, modelId: 
   }
 }
 
-/** Every route a compose turn can run on, for the composer's model picker. */
-export function listComposeRoutes(snapshot: AiProviderSnapshotV3, now = Date.now()): ComposeRouteOption[] {
+const SINGLE_SHOT_MAX_OUTPUT = 16_000;
+
+function singleShot(route: OwnComposeRoute): ComposeRoute {
+  const { harnessId, accountId, accessSourceId, modelId } = route;
+  return { runner: "single_shot", api: "text", modelId, maxOutputTokens: SINGLE_SHOT_MAX_OUTPUT, selection: { harnessId, accountId, accessSourceId, modelId } };
+}
+
+/** On Auto, when Matrix AI cannot pay for the turn: the owner's own subscription, if they have one. */
+export function ownFallback(own: OwnComposeRoutes): ComposeRoute | null {
+  const route = own.active ?? own.routes[0];
+  return route ? singleShot(route) : null;
+}
+
+/** Every route a compose turn can run on, for the composer's model picker: the snapshot's, then the owner's own subscriptions. */
+export function listComposeRoutes(snapshot: AiProviderSnapshotV3, now = Date.now(), own: OwnComposeRoutes = NO_OWN_ROUTES): ComposeRouteOption[] {
   const options: ComposeRouteOption[] = [];
   for (const source of snapshot.accessSources.slice(0, 32)) {
     for (const modelId of source.eligibleModelIds.slice(0, MAX_OPTIONS)) {
@@ -121,16 +158,25 @@ export function listComposeRoutes(snapshot: AiProviderSnapshotV3, now = Date.now
       if (options.length >= MAX_OPTIONS) return options;
     }
   }
+  for (const route of own.routes) {
+    if (options.length >= MAX_OPTIONS) break;
+    if (!options.some((entry) => entry.accessSourceId === route.accessSourceId && entry.modelId === route.modelId)) {
+      options.push({ accessSourceId: route.accessSourceId, modelId: route.modelId, funded: false });
+    }
+  }
   return options;
 }
 
 /** The route for `model`, or a `no_route` refusal. Never a route the snapshot does not mark runnable. */
-export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: ComposeModel, now = Date.now(), weight: ComposeWeight = "standard"): ComposeRoute {
+export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: ComposeModel, now = Date.now(), weight: ComposeWeight = "standard", own: OwnComposeRoutes = NO_OWN_ROUTES): ComposeRoute {
   if (model !== "auto") {
     const route = exact(snapshot, model.accessSourceId, model.modelId, now);
-    if (!route) throw new ComposeRefusal("no_route");
-    return route;
+    if (route) return route;
+    const picked = own.routes.find((entry) => entry.accessSourceId === model.accessSourceId && entry.modelId === model.modelId);
+    if (!picked) throw new ComposeRefusal("no_route");
+    return singleShot(picked);
   }
+  if (own.active) return singleShot(own.active);
   try {
     const route = compose(snapshot, resolveBotRoute(snapshot, now));
     if (route) return weighted(snapshot, route, weight, now);
@@ -139,8 +185,10 @@ export function resolveComposeRoute(snapshot: AiProviderSnapshotV3, model: Compo
   }
   const first = listComposeRoutes(snapshot, now)[0];
   const route = first ? exact(snapshot, first.accessSourceId, first.modelId, now) : null;
-  if (!route) throw new ComposeRefusal("no_route");
-  return weighted(snapshot, route, weight, now);
+  if (route) return weighted(snapshot, route, weight, now);
+  const fallback = ownFallback(own);
+  if (!fallback) throw new ComposeRefusal("no_route");
+  return fallback;
 }
 
 /** Fails closed: an unreadable summary is no budget. Nothing is held by asking. */

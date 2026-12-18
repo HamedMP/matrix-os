@@ -61,6 +61,8 @@ export interface BlackboardComposeTurnTable {
   status: "running" | "waiting" | "done" | "failed" | "stopped";
   plan: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
   error_code: string | null;
+  /** What the turn did, said or why it failed: the summary, the reply or the failure message. */
+  outcome: ColumnType<string | null, string | null | undefined, string | null>;
   tokens: ColumnType<number, number | undefined, number>;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -167,5 +169,10 @@ export async function createBlackboardTables(db: Kysely<BlackboardDatabase>): Pr
   `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_blackboard_compose_turn_status ON blackboard_compose_turn (status) WHERE status IN ('running', 'waiting')
+  `.execute(db);
+  // Compose history (what each turn did) and its owner/view lookup.
+  await sql`ALTER TABLE blackboard_compose_turn ADD COLUMN IF NOT EXISTS outcome TEXT`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_blackboard_compose_turn_owner_view ON blackboard_compose_turn (owner_id, view_id, created_at DESC)
   `.execute(db);
 }

@@ -158,6 +158,20 @@ describe("compose routes", () => {
     expect(await response.json()).toEqual({ error: "No AI model is ready. Connect one in Settings, under Agents & providers.", code: "no_route", settings: "agents-and-providers" });
   });
 
+  it("lists the owner's own compose history, newest first, with bounded queries", async () => {
+    harness = await createHarness();
+    harness.setScript(async () => "Nothing to change.");
+    const { id } = await harness.createMoney();
+    const { turnId } = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "Anything new?", model: "auto", context: { viewId: id } });
+    await until(async () => (await harness!.compose.history(OWNER, { viewId: id, limit: 5 })).some((turn) => turn.status === "done"));
+    const mine = await (await routes()).request(`/api/blackboard/compose/history?viewId=${id}&limit=5`);
+    expect(mine.status).toBe(200);
+    expect(await mine.json()).toEqual({ turns: [expect.objectContaining({ id: turnId, prompt: "Anything new?", outcome: "Nothing to change.", status: "done", viewId: id })] });
+    expect(await (await (await routes({ user: OTHER })).request(`/api/blackboard/compose/history?viewId=${id}`)).json()).toEqual({ turns: [] });
+    expect((await (await routes()).request("/api/blackboard/compose/history?viewId=../etc")).status).toBe(400);
+    expect((await (await routes()).request("/api/blackboard/compose/history?limit=5000")).status).toBe(400);
+  });
+
   it("hides another owner's turn", async () => {
     harness = await createHarness();
     harness.setScript(async (_tools, input) => new Promise((resolve) => input.signal.addEventListener("abort", () => resolve())));

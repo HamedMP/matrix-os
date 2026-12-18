@@ -19,6 +19,7 @@ import { isDelegatedRunPrincipal, type RequestPrincipal } from "../request-princ
 import { ComposeService, type ComposeRunner } from "./compose.js";
 import { createComposeRoutes } from "./compose-routes.js";
 import { createComposeRunner } from "./compose-runner.js";
+import type { ComposeOwnAi } from "./compose-own-ai.js";
 import { createSourceSampler, samplingPermissions } from "./compose-sources.js";
 import { ComposeTurnStore } from "./compose-store.js";
 import { createBlackboardGate } from "./flag.js";
@@ -87,6 +88,8 @@ export interface BlackboardStartupOptions {
     fundedCredentialProvider?: MatrixFundedCredentialProvider;
     fundedAdmission?: FundedAdmissionQueue;
     fundingSummary?: FundedAiFundingSummaryReader;
+    /** The owner's own subscriptions without tools (the Codex login), through App AI: single-shot turns. */
+    ownAi?: ComposeOwnAi;
     /** Replaces the model runner (tests and the integration lane). */
     run?: ComposeRunner;
     /** Replaces the critic's model call (tests). By default it runs on the funded relay when one is configured. */
@@ -226,6 +229,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     ...(critic ? { critic } : {}),
     ...(system ? { system } : {}),
     ...(fundedProvider && composeOptions.fundingSummary ? { funded: { summary: composeOptions.fundingSummary } } : {}),
+    ...(composeOptions.ownAi ? { ownAi: composeOptions.ownAi } : {}),
     sampleSources: createSourceSampler(createBlackboardOps({
       ...options.ops, permissions: samplingPermissions, views: service, log,
       ...(options.machineOwners ? { machineOwners: options.machineOwners } : {}),
@@ -233,6 +237,7 @@ export async function startBlackboard(options: BlackboardStartupOptions): Promis
     run: composeOptions.run ?? createComposeRunner({
       homePath: options.homePath, env: options.env as NodeJS.ProcessEnv,
       ...(fundedProvider ? { funded: { provider: fundedProvider, ...(composeOptions.fundedAdmission ? { admission: composeOptions.fundedAdmission } : {}) } } : {}),
+      ...(composeOptions.ownAi ? { ownAi: composeOptions.ownAi } : {}),
     }),
   }) : null;
 

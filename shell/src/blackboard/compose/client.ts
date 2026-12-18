@@ -34,7 +34,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_DRAFT_OPS = 2_000;
 const MAX_EARLY_FRAMES = 64;
 const MAX_TRUST_QUEUE = 5;
-const MAX_NOTE = 140;
+const MAX_NOTE = 2_000;
 
 export const COMPOSE_STEPS = ["Planning", "Reading your data", "Laying it out", "Checking"] as const;
 const STEP_INDEX = { plan: 0, data: 1, layout: 2, check: 3 } as const;

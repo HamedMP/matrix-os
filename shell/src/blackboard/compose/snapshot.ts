@@ -38,7 +38,7 @@ export function readSnapshot(body: unknown): TurnSnapshot | null {
     status: snapshot.status,
     viewId: snapshot.viewId ?? null,
     revision: snapshot.revision ?? null,
-    summary: snapshot.summary || snapshot.reply?.slice(0, 500) || "",
+    summary: snapshot.summary || snapshot.reply?.slice(0, 2_000) || "",
     message: snapshot.error?.message ?? null,
     question: snapshot.question ?? null,
   };

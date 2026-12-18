@@ -33,6 +33,19 @@ describe("app.shelf and app.grid", () => {
     expect(onEvent).toHaveBeenCalledWith("add", {});
   });
 
+  it("draws each icon style the owner can pick", () => {
+    show({ id: "n_apps", type: "app.grid", props: { icons: "letter" } }, { apps });
+    expect(document.querySelectorAll("img")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Open Notes" }).textContent).toContain("N");
+    cleanup();
+    show({ id: "n_apps", type: "app.grid", props: { icons: "mono" } }, { apps });
+    expect([...document.querySelectorAll("img")].every((image) => image.style.filter.includes("grayscale"))).toBe(true);
+    cleanup();
+    show({ id: "n_apps", type: "app.grid", props: { icons: "none" } }, { apps });
+    expect(document.querySelectorAll("img")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Open Notes" }).textContent).toBe("Notes");
+  });
+
   it("hides the add button when the view gives it no action", () => {
     show({ id: "n_apps", type: "app.grid" }, { apps });
     expect(screen.queryByRole("button", { name: "Add an app" })).toBeNull();

@@ -14,12 +14,15 @@ const Options = z
   .default([]);
 const Change = z.object({ value: z.string().max(40) });
 
+/** How app icons are drawn: the shipped image, the image in greyscale, the app's initial, or no icon (names only). */
+export const APP_ICON_STYLES = ["full", "mono", "letter", "none"] as const;
+
 export const appShelfManifest = blockManifest({
   type: "app.shelf",
   version: 1,
   category: "app",
   summary: "A dock-like row of app icons with an add button at the end.",
-  props: z.object({ label: Copy.default("") }),
+  props: z.object({ label: Copy.default(""), icons: z.enum(APP_ICON_STYLES).exclude(["none"]).default("full") }),
   binds: { apps: ROWS },
   events: { open: OpenApp, add: z.object({}) },
   size: { minSpan: 3, idealSpan: 6, minHeight: 1 },
@@ -36,11 +39,11 @@ export const appGridManifest = blockManifest({
   version: 1,
   category: "app",
   summary: "Every app as an icon with its name, in a grid, with a tile to build a new one.",
-  props: z.object({ label: Copy.default("") }),
+  props: z.object({ label: Copy.default(""), icons: z.enum(APP_ICON_STYLES).default("full") }),
   binds: { apps: ROWS },
   events: { open: OpenApp, add: z.object({}) },
   size: { minSpan: 3, idealSpan: 6, minHeight: 3 },
-  use: ["the owner's apps on a home view"],
+  use: ["the owner's apps on a home view", "icons: full, mono (greyscale), letter (minimal initials) or none (names only)"],
   avoid: ["one app: use app.tile"],
   examples: [{ prompt: "All my apps", node: { id: "n_apps", type: "app.grid", bind: { apps: "apps" }, actions: { open: { op: "apps.open", input: { slug: "{{ slug }}" } } } } }],
   empty: "No apps yet",
