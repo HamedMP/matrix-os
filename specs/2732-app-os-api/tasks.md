@@ -42,14 +42,14 @@ The spec states acceptance checks rather than numbered stories. They map to:
 
 **Independent test**: the call and grant routes refuse each missing condition with its exact code.
 
-- [ ] T008 [P] [US1] Write failing trust tests in `tests/gateway/app-os/trust.test.ts`
-- [ ] T009 [P] [US1] Write failing grant store tests in `tests/gateway/app-os/grant-store.test.ts`
-- [ ] T010 [US1] Move shared app trust into `packages/gateway/src/app-os/trust.ts` and reuse it in `packages/gateway/src/app-capabilities/policy.ts` and `packages/gateway/src/app-files/access.ts`
-- [ ] T011 [US1] Implement the grant store in `packages/gateway/src/app-os/grant-store.ts`
-- [ ] T012 [US1] Write failing call and grant route tests in `tests/gateway/app-os/call-routes.test.ts` and `tests/gateway/app-os/grant-routes.test.ts`
-- [ ] T013 [US1] Implement authorization, admission, dispatch and routes in `packages/gateway/src/app-os/`
-- [ ] T014 [US1] Compose and close them in `packages/gateway/src/server/app-os-routes.ts`, `packages/gateway/src/server.ts` and `packages/gateway/src/server/route-inventory.ts`
-- [ ] T015 [US1] Write failing tests in `tests/gateway/app-files/apps-write.test.ts`, then require `apps.write` in `packages/gateway/src/app-files/routes.ts`
+- [x] T008 [P] [US1] Write failing trust tests in `tests/gateway/app-os/trust.test.ts`
+- [x] T009 [P] [US1] Write failing grant store tests in `tests/gateway/app-os/grant-store.test.ts`
+- [x] T010 [US1] Move shared app trust into `packages/gateway/src/app-os/trust.ts` and reuse it in `packages/gateway/src/app-capabilities/policy.ts` and `packages/gateway/src/app-files/access.ts`
+- [x] T011 [US1] Implement the grant store in `packages/gateway/src/app-os/grant-store.ts`
+- [x] T012 [US1] Write failing call and grant route tests in `tests/gateway/app-os/call-routes.test.ts` and `tests/gateway/app-os/grant-routes.test.ts`
+- [x] T013 [US1] Implement authorization, admission, dispatch and routes in `packages/gateway/src/app-os/`
+- [x] T014 [US1] Compose and close them in `packages/gateway/src/server/app-os-routes.ts`, `packages/gateway/src/server.ts` and `packages/gateway/src/server/route-inventory.ts`
+- [x] T015 [US1] Write failing tests in `tests/gateway/app-files/apps-write.test.ts`, then require `apps.write` in `packages/gateway/src/app-files/routes.ts`
 
 ## Phase 4: US2 - Stream and control a terminal (P1)
 

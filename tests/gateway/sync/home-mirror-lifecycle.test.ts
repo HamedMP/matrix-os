@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGatewayHomeMirrorLifecycle } from "../../../packages/gateway/src/sync/home-mirror-lifecycle.js";
-import type { HomeMirror } from "../../../packages/gateway/src/sync/home-mirror.js";
+import type { HomeMirror, HomeMirrorConfig } from "../../../packages/gateway/src/sync/home-mirror.js";
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -27,6 +27,18 @@ describe("gateway home mirror lifecycle", () => {
 
     expect(lifecycle.readiness.getStatus()).toEqual({ state: "failed" });
     expect(lifecycle.startup).toBeNull();
+  });
+
+  it("passes the mirror what ends the approvals of a removed app", () => {
+    const onAppManifestGone = vi.fn(async () => {});
+    const createMirror = vi.fn((_config: HomeMirrorConfig): HomeMirror => ({
+      start: async () => {}, stop: async () => {}, pushLocalFile: async () => {}, pushLocalDelete: async () => {},
+    }));
+    createGatewayHomeMirrorLifecycle({
+      enabled: true, homeRoot: "/home/matrix/home", syncR2: {} as never, kyselyInstance: {} as never, peerRegistry: null,
+      env: { MATRIX_USER_ID: "user_123" }, logger: { info() {}, warn() {}, error() {} }, createMirror, onAppManifestGone,
+    });
+    expect(createMirror.mock.calls[0]![0].onAppManifestGone).toBe(onAppManifestGone);
   });
 
   it("stops a partially started mirror before reporting startup failure", async () => {

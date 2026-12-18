@@ -7,6 +7,7 @@ import {
   type AppFileMkdirReply, type AppFileWriteReply,
 } from "@matrix-os/contracts/app-files";
 import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
+import { anyAppFileTarget, type AppFileTargetGuard } from "./apps-write.js";
 import { AppFileError, errnoCode } from "./errors.js";
 import { appFileIo } from "./io.js";
 import { appFileHomeLocation, hasSymlinkComponent, lstatOrNull, resolveWritableAppFilePath } from "./paths.js";
@@ -68,18 +69,21 @@ async function removeTemp(path: string): Promise<void> {
  * publishes with an exclusive `link`, so a file created by anyone in the
  * meantime is a conflict.
  * `guard` is the collaboration project fence; it is held inside the mutation
- * guard from before path resolution until the write settles.
+ * guard from before path resolution until the write settles. `admitTarget`
+ * sees the exact location the write uses, before any parent is created.
  */
 export async function writeAppFile(
   configuredHome: string,
   request: AppFileWriteRequest,
   guard: ProjectWriteGuard = unguardedProjectWrite,
+  admitTarget: AppFileTargetGuard = anyAppFileTarget,
 ): Promise<AppFileWriteReply> {
   const content = Buffer.from(request.contentBase64, "base64");
   if (content.length > APP_FILE_MAX_BYTES) throw new AppFileError("too_large");
   return withOwnerFileMutation(configuredHome, () => guard([request.path], async () => {
     const homePath = await appFileHomeLocation(configuredHome);
     const target = await resolveWritableAppFilePath(homePath, request.path);
+    await admitTarget(homePath, target);
     const parent = await ensureParent(homePath, request.path, target, request.createParents === true);
     const current = await lstatOrNull(target, true);
     if (current && !current.isFile()) {
@@ -135,10 +139,12 @@ export async function mkdirAppFile(
   configuredHome: string,
   path: string,
   guard: ProjectWriteGuard = unguardedProjectWrite,
+  admitTarget: AppFileTargetGuard = anyAppFileTarget,
 ): Promise<AppFileMkdirReply> {
   return withOwnerFileMutation(configuredHome, () => guard([path], async () => {
     const homePath = await appFileHomeLocation(configuredHome);
     const target = await resolveWritableAppFilePath(homePath, path);
+    await admitTarget(homePath, target);
     const existing = await lstatOrNull(target);
     if (existing) {
       if (existing.isDirectory()) return { path };

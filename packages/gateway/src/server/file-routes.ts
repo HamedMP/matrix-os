@@ -5,7 +5,7 @@ import {
   realpath,
   writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { PROJECT_SKILL_FILE_MAX_BYTES, ProjectAgentConfigFileSchema, ProjectIdSchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -23,6 +23,7 @@ import { writeOwnerSoulAtomic } from "../bots/owner-personality-write.js";
 import { listDirectory } from "../files-tree.js";
 import { getMissingFileFallback } from "../file-fallbacks.js";
 import { fileStat, fileMkdir, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
+import { withoutApprovals, type AppRemoval } from "../app-os/grant-store.js";
 import { createFileBlobRoutes } from "../file-blob-routes.js";
 import { createFilePreviewRoutes } from "../file-preview-routes.js";
 import type { FilePreviewService } from "../file-preview-service.js";
@@ -66,10 +67,12 @@ export interface FileRouteDeps {
   filePreviewService?: FilePreviewService;
   projectPathAdmission?: LegacyProjectPathAdmission;
   projectExecutionRoots?: ChatExecutionRootResolver | null;
+  appRemoval?: AppRemoval;
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const { homePath } = deps;
+  const removal = deps.appRemoval ?? withoutApprovals;
   const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024 });
 
   // Hold the owner/home boundary before path resolution, admission, blob preflight or writes.
@@ -244,7 +247,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     const body = await parseJson<{ from: string; to: string }>(c);
     if (!body?.from || !body?.to) return c.json({ error: "from and to required" }, 400);
     return withProjectFileAdmission(c, [body.from, body.to], async () => {
-      const result = await fileRename(homePath, body.from, body.to);
+      const result = await removal(resolve(homePath, body.from), () => fileRename(homePath, body.from, body.to), renamed => renamed.ok);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
@@ -272,7 +275,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     if (!body.success) return c.json({ error: "Invalid path" }, 400);
     const { path, withUndo } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
-      const result = await fileDelete(homePath, path, { withUndo: withUndo === true });
+      const result = await removal(resolve(homePath, path), () => fileDelete(homePath, path, { withUndo: withUndo === true }), trashed => trashed.ok);
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
