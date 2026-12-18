@@ -99,10 +99,14 @@ describe("managed MCP final write grant enforcement", () => {
     f.set({ accessToken: "token", managedWriteAccess: true, grantedScopes: [] });
     await expect(f.broker.callManagedPresetTool(f.input)).resolves.toEqual({ ok: true });
   });
-  it("updates only the compiled preset endpoint during explicit reconnect and disables old tool authority", async () => {
+  it("leaves active hosted grants alone at reconnect start and normalizes inactive endpoints", async () => {
     const f = fixture();
     await f.broker.getPreset("owner", "posthog_oauth");
     expect(f.update).not.toHaveBeenCalled();
+    await f.broker.ensurePreset({ userId: "owner", presetId: "posthog_oauth", name: "PostHog", url: MANAGED_INTEGRATIONS.posthog_oauth!.url });
+    expect(f.update).not.toHaveBeenCalled();
+    expect(f.row).toMatchObject({ revision: 1, status: "ready", enabled: true });
+    Object.assign(f.row, { status: "auth_required", enabled: false });
     await f.broker.ensurePreset({ userId: "owner", presetId: "posthog_oauth", name: "PostHog", url: MANAGED_INTEGRATIONS.posthog_oauth!.url });
     expect(f.update).toHaveBeenCalledWith("server", "owner", 1, { url: MANAGED_INTEGRATIONS.posthog_oauth!.url, enabled: false, status: "auth_required" });
     expect(f.row.revision).toBe(2);
