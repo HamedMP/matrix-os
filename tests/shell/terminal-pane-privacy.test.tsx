@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
@@ -10,6 +11,7 @@ const WORKSPACE_ID = `tws_${"a".repeat(32)}`;
 const TAB_ID = `tt_${"b".repeat(32)}`;
 const TERMINAL_REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
 const TERMINAL_REF = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
+let cachedSessionId = TERMINAL_REF_KEY;
 
 const stubTerminal = vi.hoisted(() => ({
   element: null as HTMLElement | null,
@@ -63,11 +65,11 @@ vi.mock("../../shell/src/components/terminal/terminal-restore.js", () => ({
       ws: stubWs,
       lastSeq: 0,
       hasReplayCursor: false,
-      sessionId: "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      sessionId: cachedSessionId,
     },
     reuseTerminal: true,
     reuseSocket: true,
-    sessionId: "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    sessionId: cachedSessionId,
     lastSeq: 0,
     hasReplayCursor: false,
   })),
@@ -97,6 +99,7 @@ vi.mock("@/stores/terminal-settings", () => {
 vi.mock("@/lib/websocket-auth", () => wsAuth);
 
 import { TerminalPane } from "../../shell/src/components/terminal/TerminalPane.js";
+import { dispatchTerminalPaneAction } from "../../shell/src/components/terminal/terminal-pane-actions.js";
 
 const theme = {
   mode: "dark",
@@ -112,6 +115,7 @@ class ResizeObserverMock {
 
 describe("TerminalPane session replay privacy", () => {
   beforeEach(() => {
+    cachedSessionId = TERMINAL_REF_KEY;
     Object.defineProperty(navigator, "platform", {
       configurable: true,
       value: "MacIntel",
@@ -156,6 +160,70 @@ describe("TerminalPane session replay privacy", () => {
     } else {
       Reflect.deleteProperty(navigator, "platform");
     }
+  });
+
+  it("does not issue a second DELETE when a linked tab is removed after closing", async () => {
+    const workspaceId = desktopLinkWorkspaceId("a".repeat(64));
+    let closing = false;
+    const { unmount } = render(<TerminalPane paneId="close-linked" cwd="" theme={theme}
+      isFocused sessionId={`${workspaceId}:${TAB_ID}`} isClosing={false}
+      shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => closing ? `${workspaceId}:${TAB_ID}` : false}
+      onFocus={() => {}} />);
+    closing = true;
+    unmount();
+    await Promise.resolve();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  });
+
+  it.each([
+    { linked: false, workspaceId: WORKSPACE_ID },
+    { linked: true, workspaceId: desktopLinkWorkspaceId("c".repeat(64)) },
+  ])("only sends Matrix pane actions for a supported session (linked=$linked)", async ({ linked, workspaceId }) => {
+    cachedSessionId = `${workspaceId}:${TAB_ID}`;
+    const paneId = "pane-action-target";
+    render(<TerminalPane paneId={paneId} cwd="" theme={theme} isFocused
+      sessionId={cachedSessionId} isClosing={false} shouldCacheOnUnmount={() => false}
+      shouldDestroyOnUnmount={() => false} onFocus={() => {}} />);
+    await waitFor(() => expect(stubWs.onmessage).toBeTypeOf("function"));
+    act(() => stubWs.onmessage?.({ data: JSON.stringify({
+      type: "attached", terminalRef: { workspaceId, tabId: TAB_ID }, revision: 1, nextSeq: 0,
+    }) }));
+    const attachment = screen.queryByRole("button", { name: "Attach files" });
+    if (linked) expect(attachment).toBeNull();
+    else expect(attachment).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Split right" })).toHaveProperty("disabled", linked);
+    act(() => dispatchTerminalPaneAction(paneId, { type: "close" }));
+    const calls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/pane-actions"));
+    expect(calls).toHaveLength(linked ? 0 : 1);
+  });
+
+  it("preserves linked Desktop text paste and blocks file clipboard and drop uploads", async () => {
+    const workspaceId = desktopLinkWorkspaceId("c".repeat(64));
+    cachedSessionId = `${workspaceId}:${TAB_ID}`;
+    const file = new File(["image"], "desktop.png", { type: "image/png" });
+    const read = vi.fn().mockResolvedValue([{ types: [file.type], getType: async () => file }]);
+    const readText = vi.fn().mockResolvedValue("linked text");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { read, readText } });
+    const { container } = render(<TerminalPane paneId="linked-paste" cwd="" theme={theme}
+      isFocused sessionId={cachedSessionId} isClosing={false}
+      shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => false} onFocus={() => {}} />);
+    await waitFor(() => expect(stubTerminal.customKeyEventHandler).toBeTypeOf("function"));
+    const viewport = container.querySelector("[data-terminal-viewport]")!;
+    const clipboardData = { files: [file], types: ["Files", "text/plain"], getData: () => "linked text" };
+    expect(fireEvent.paste(viewport, { clipboardData })).toBe(true);
+    const dragPayload = { files: [file], types: ["Files"], dropEffect: "copy" };
+    expect(fireEvent.dragOver(viewport, { dataTransfer: dragPayload })).toBe(false);
+    expect(dragPayload.dropEffect).toBe("none");
+    expect(fireEvent.drop(viewport, { dataTransfer: { files: [file] } })).toBe(false);
+    fireEvent.contextMenu(viewport, { clientX: 120, clientY: 80 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Paste" }));
+
+    await waitFor(() => expect(stubWs.send).toHaveBeenCalledWith(JSON.stringify({
+      type: "input", terminalRef: { workspaceId, tabId: TAB_ID },
+      data: `${BRACKETED_PASTE_OPEN}linked text${BRACKETED_PASTE_CLOSE}`,
+    })));
+    expect(read).not.toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/paste-assets"))).toHaveLength(0);
   });
 
   it.each([1, 0.5])("pastes through the right-click menu at Canvas zoom %s into the current socket without submitting", async (canvasZoom) => {

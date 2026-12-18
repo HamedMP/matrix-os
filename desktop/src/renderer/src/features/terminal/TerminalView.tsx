@@ -6,6 +6,7 @@ import {
   resolveTerminalClipboardKeyEvent,
   classifyTerminalPointerEvent,
 } from "@matrix-os/contracts";
+import { desktopLinkDevicePrefix } from "@matrix-os/contracts/desktop-link";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -18,6 +19,7 @@ import { useTerminalAppearance } from "../../stores/terminal-appearance";
 import { buildTerminalFontStack } from "../../lib/terminal/terminal-fonts";
 import type { ActiveAttachment } from "./attach-manager";
 import type { ShellSocketState } from "../../lib/shell-socket";
+import { parseTerminalRefKey } from "../../lib/terminal-workspaces";
 import { LOCAL_TERMINAL_PUT_MAX_BYTES } from "../../../../shared/local-terminals";
 import { putTerminalPasteFile } from "./terminal-paste-transport";
 import { getAttachManager } from "./terminal-runtime";
@@ -206,6 +208,7 @@ export default function TerminalView({
   const takesFocus = focused ?? active;
   const api = useConnection((state) => state.api);
   const pasteApi = sessionName.startsWith("local:") ? null : api;
+  const linkedDesktop = desktopLinkDevicePrefix(parseTerminalRefKey(sessionName)?.workspaceId) !== null;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
   const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId);
   const latestTerminalThemeIdRef = useRef(terminalThemeId);
@@ -743,6 +746,7 @@ export default function TerminalView({
       initiatingAttachment = attachmentRef.current,
       feedbackSequence = ++clipboardOperationSequenceRef.current,
     ) => {
+      if (linkedDesktop) return;
       const failureMessage = kind === "file" ? "File upload failed. Try again." : "Image paste failed. Try again.";
       if (files.length > MAX_TERMINAL_DROP_FILES) {
         if (isCurrentOperation(operation, initiatingAttachment)) {
@@ -788,7 +792,7 @@ export default function TerminalView({
       const feedbackSequence = ++clipboardOperationSequenceRef.current;
       const initiatingAttachment = attachmentRef.current;
       try {
-        const copiedFiles = await readNativeTerminalClipboardFiles();
+        const copiedFiles = linkedDesktop ? [] : await readNativeTerminalClipboardFiles();
         if (!isCurrentOperation(operation, initiatingAttachment)) return;
         if (copiedFiles.length > 0) {
           await uploadAndPaste(copiedFiles, "file", operation, initiatingAttachment, feedbackSequence);
@@ -811,7 +815,7 @@ export default function TerminalView({
       const clipboardWithOptionalRead = clipboard as Clipboard & {
         read?: () => Promise<ClipboardItems>;
       };
-      if (typeof clipboardWithOptionalRead.read === "function") {
+      if (!linkedDesktop && typeof clipboardWithOptionalRead.read === "function") {
         try {
           const imageFiles = await readTerminalClipboardFiles(clipboardWithOptionalRead);
           if (imageFiles.length > 0) {
@@ -855,16 +859,18 @@ export default function TerminalView({
     fileSelectionRef.current = uploadSelection;
 
     const onPaste = (event: ClipboardEvent) => {
+      if (linkedDesktop) return;
       const files = captureFiles(event);
       if (files.length > 0) void uploadAndPaste(files);
     };
-    const onDrag = captureTerminalFileDrag;
+    const onDrag = (event: DragEvent) => captureTerminalFileDrag(event, linkedDesktop ? "none" : "copy");
     const onDrop = (event: DragEvent) => {
       const files = terminalDropFiles(event.dataTransfer);
       if (files === null) {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+        if (linkedDesktop) return;
         pasteOperationGenerationRef.current += 1;
         reportClipboardFailure(++clipboardOperationSequenceRef.current, "Drop individual files only. Some items could not be read.");
         return;
@@ -893,7 +899,7 @@ export default function TerminalView({
       host.removeEventListener("dragover", onDrag, { capture: true });
       host.removeEventListener("drop", onDrop, { capture: true });
     };
-  }, [active, pasteApi, reportClipboardFailure, reportClipboardSuccess, sessionName]);
+  }, [active, linkedDesktop, pasteApi, reportClipboardFailure, reportClipboardSuccess, sessionName]);
 
   const banner = (() => {
     if (liveOwnership === "observer") {
@@ -911,6 +917,7 @@ export default function TerminalView({
     if (socketState === "connection-lost") return { text: "Connection lost. Reconnecting…", action: null };
     return null;
   })();
+  const attachment = linkedDesktop ? undefined : { enabled: controls.enabled, onSelectFiles: selectFiles };
   const clipboardError = clipboardFeedback?.message ?? null;
   // A find request opens the bar on the terminal that is on screen.
   const findOpen = active && findRequest > 0 && findOpenFor !== findRequest;
@@ -923,9 +930,9 @@ export default function TerminalView({
       style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
     >
       {controlsHost === undefined ? <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} theme={terminalTheme}
-        attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} /> : controlsHost ? createPortal(
+        attachment={attachment} /> : controlsHost ? createPortal(
         <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}
-          attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} />,
+          attachment={attachment} />,
         controlsHost,
       ) : null}
       <div

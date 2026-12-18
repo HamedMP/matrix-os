@@ -31,6 +31,8 @@ import { defaultSpaceColor, spaceId } from "./SidebarSpaces";
 import { createFailureText } from "./computer-terminals";
 import { computerSpaceGroup } from "./spaces-filter";
 import { terminalRefKey } from "../../lib/terminal-workspaces";
+import { DesktopLinkPanel } from "./DesktopLinkPanel";
+import { useDesktopLink } from "./use-desktop-link";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
@@ -366,6 +368,7 @@ export default function TerminalWindowApp() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const machines = useMemo(() => sidebarMachines(view, setRemoving), [view]);
+  const desktopLink = useDesktopLink();
   const rowsByKey = useMemo(() => new Map(view.status.rows.map((row) => [row.key, row])), [view.status.rows]);
   const { prefs } = view.sidebar;
   const overviewRows = useMemo(() => filterRows(view.status.rows, prefs.filter), [prefs.filter, view.status.rows]);
@@ -437,7 +440,8 @@ export default function TerminalWindowApp() {
           onToggleRail={view.sidebar.toggleRail}
           width={prefs.width}
           onResize={view.sidebar.setWidth}
-          notices={notice}
+          notices={<>{notice}<DesktopLinkPanel link={desktopLink}
+            runtimeSlot={view.machines.state.status === "ready" ? view.machines.state.runtimeSlot : undefined} /></>}
           onAddMachine={view.local.state.status === "ready" ? () => setAdding(true) : undefined}
           hiddenSpaceGroups={prefs.hiddenSpaceGroups} onToggleSpaceGroup={view.sidebar.toggleSpaceGroup}
           previewsOpen={view.previewsOpen} onTogglePreviews={view.togglePreviews}

@@ -1,5 +1,5 @@
-/** Accept file drags without reading their protected payload before drop. */
-export function captureTerminalFileDrag(event: DragEvent): void {
+/** Handle file drags without reading their protected payload before drop. */
+export function captureTerminalFileDrag(event: DragEvent, dropEffect: "copy" | "none" = "copy"): void {
   const payload = event.dataTransfer;
   if (!payload) return;
   const hasFiles = Array.from(payload.types ?? []).includes("Files")
@@ -9,7 +9,7 @@ export function captureTerminalFileDrag(event: DragEvent): void {
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
-  payload.dropEffect = "copy";
+  payload.dropEffect = dropEffect;
 }
 
 export const MAX_TERMINAL_DROP_FILES = 8;

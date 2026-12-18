@@ -16,6 +16,8 @@ import { useWebTerminalControls } from "./useWebTerminalControls";
 import type { TerminalFontFamily, TerminalThemeId } from "@/stores/terminal-settings";
 import { buildXtermTheme, getTerminalMinimumContrastRatio } from "./terminal-themes";
 import { TerminalSearchBar } from "./TerminalSearchBar";
+import { closeWebTerminalTab } from "./shell-terminal-close";
+import { isDesktopRefKey } from "./herdr-shell-session";
 import { TerminalLinksTray } from "./TerminalLinksTray";
 import { TerminalLinkContextMenu, type TerminalLinkMenuState } from "./TerminalLinkContextMenu";
 import {
@@ -122,28 +124,6 @@ function sendTerminalBinaryFrame(ws: WebSocket, terminalKey: string | null, data
   return true;
 }
 
-async function destroyCanonicalTerminalTab(
-  terminalRef: NonNullable<ReturnType<typeof parseTerminalRefKey>>,
-): Promise<void> {
-  try {
-    const response = await fetch(
-      `${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(terminalRef.workspaceId)}/tabs/${encodeURIComponent(terminalRef.tabId)}`,
-      {
-        method: "DELETE",
-        keepalive: true,
-        signal: AbortSignal.timeout(10_000),
-      },
-    );
-    if (!response.ok) {
-      console.warn("[terminal] Failed to destroy explicitly closed terminal tab");
-    }
-  } catch (error: unknown) {
-    console.warn(
-      "[terminal] Failed to destroy explicitly closed terminal tab",
-      error instanceof DOMException && error.name === "AbortError" ? "request timed out" : "request failed",
-    );
-  }
-}
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-many-boolean-props -- cohesive xterm lifecycle owner: terminal creation, WS attach/replay, fit/resize, addon wiring, and caching are one tightly-coupled effect graph that cannot be split without leaking refs across components; the boolean props (isFocused, isClosing, allowRemoteResize, suppressNativeKeyboard) are independent terminal modes, not a hidden variant enum, so collapsing them into an options object would obscure call sites.
 export function TerminalPane({
   paneId,
@@ -220,8 +200,12 @@ export function TerminalPane({
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
   const [connectionNotice, setConnectionNotice] = useState<"reconnecting" | "disconnected" | "elsewhere" | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
+  const controlSession = controlsConnection.sessionName;
+  // Linked panes keep keyboard input, but their workspace lives outside the Matrix pane-action API.
+  const knownSession = controlSession ?? initialSessionId;
+  const linkedControlSession = knownSession && isDesktopRefKey(knownSession) ? knownSession : null;
   const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
-    paneId, sessionName: controlsConnection.sessionName,
+    paneId, sessionName: linkedControlSession ? null : controlSession,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
   });
@@ -291,8 +275,11 @@ export function TerminalPane({
       && sessionIdRef.current === initiatingSession
       && wsRef.current === initiatingSocket
       && wsGenerationRef.current === initiatingSocketGeneration;
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     void pasteClipboardIntoTerminal({
-      clipboard: typeof navigator !== "undefined" ? navigator.clipboard : undefined,
+      clipboard: initiatingSession && isDesktopRefKey(initiatingSession)
+        ? { readText: clipboard?.readText?.bind(clipboard) }
+        : clipboard,
       gatewayUrl: getGatewayUrl(),
       ws: initiatingSocket,
       terminalKey: initiatingSession,
@@ -524,6 +511,7 @@ export function TerminalPane({
     let sessionEnded = false;
     let lastRevision = -1;
     let lastWorkspaceRevision = -1;
+    const gatewayUrl = getGatewayUrl();
     let destroyRequested = false;
     const destroyIfRequested = (): boolean => {
       const destroyDecision = shouldDestroyOnUnmountRef.current?.(paneId) ?? false;
@@ -535,7 +523,7 @@ export function TerminalPane({
       );
       if (!terminalRef) return false;
       destroyRequested = true;
-      void destroyCanonicalTerminalTab(terminalRef);
+      void closeWebTerminalTab(gatewayUrl, terminalRef);
       return true;
     };
 
@@ -1800,8 +1788,8 @@ export function TerminalPane({
 
   return (
     <div className="ph-no-capture flex h-full w-full min-h-0 min-w-0 flex-col" style={{ backgroundColor: terminalSurfaceBackground }}>
-      <TerminalControls layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
-        attachment={{ enabled: controls.enabled, onSelectFiles: attachFiles }} />
+      <TerminalControls key={linkedControlSession ?? undefined} layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
+        attachment={linkedControlSession ? undefined : { enabled: controls.enabled, onSelectFiles: attachFiles }} />
     {/* react-doctor-disable-next-line react-doctor/no-static-element-interactions, react-doctor/click-events-have-key-events -- presentational click-to-focus wrapper: clicking anywhere in the pane forwards focus to the embedded xterm terminal, which is itself the keyboard-interactive element (its textarea is in natural tab order). This div is not a control, so a role/tabIndex would be misleading; keyboard users interact with the terminal directly. */}
     <div
       ref={containerRef}

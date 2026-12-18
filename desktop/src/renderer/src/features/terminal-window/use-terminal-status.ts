@@ -3,6 +3,7 @@
 // `/ws/terminal/events` subscription per available Matrix computer.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MatrixComputer } from "@matrix-os/contracts";
+import { desktopLinkDevicePrefix } from "@matrix-os/contracts/desktop-link";
 import {
   createTerminalEventsClient,
   EMPTY_TERMINAL_EVENTS_STATE,
@@ -188,6 +189,13 @@ export function terminalRowTarget(key: string): TerminalRowTarget | null {
   const ref = REF_KEY.exec(terminal);
   if (!ref) return null;
   return { kind: "computer", slot: machine.slice(COMPUTER_PREFIX.length), ref: { workspaceId: ref[1]!, tabId: ref[2]! } };
+}
+
+/** Linked desktops do not expose a rename operation through Desktop Link. */
+export function terminalRenameTarget(key: string): TerminalRowTarget | null {
+  const target = terminalRowTarget(key);
+  if (target?.kind === "computer" && desktopLinkDevicePrefix(target.ref.workspaceId) !== null) return null;
+  return target;
 }
 
 /** The sidebar's rows and marking a terminal seen. `local` is this device's facts (`useLocalTerminalFacts`). */

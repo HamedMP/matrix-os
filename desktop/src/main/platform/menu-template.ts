@@ -80,6 +80,8 @@ interface AppMenuTemplateOptions {
   desktopLinkAvailable?: boolean;
   /** Opens the licence texts of bundled third-party components, when this build ships any. */
   openThirdPartyNotices?(): void;
+  /** Switches the Desktop link off for every computer at once (spec 2716). */
+  stopDesktopLink?(): void;
   /** Each registry action shows its first binding as its accelerator. */
   shortcuts: EffectiveShortcuts;
   runShortcut(id: ShortcutActionId): void;
@@ -108,6 +110,7 @@ export function createAppMenuTemplate({
   openMacVerification,
   desktopLinkAvailable,
   openThirdPartyNotices,
+  stopDesktopLink,
   shortcuts,
   runShortcut,
   terminalWindow,
@@ -213,6 +216,8 @@ export function createAppMenuTemplate({
               visible: false,
               click: stopBackgroundMacChecks,
             }] : []),
+            // Always here, so the person can cut every computer off this device without opening a window.
+            ...(stopDesktopLink ? [{ label: "Stop Computers Using This Device", click: stopDesktopLink }] : []),
             { type: "separator" },
             { role: "services" },
             { type: "separator" },
@@ -237,6 +242,7 @@ export function createAppMenuTemplate({
               label: desktopLinkAvailable ? "Pair This Desktop…" : "Desktop Pairing…",
               click: openMacPairing,
             }] : []),
+            ...(stopDesktopLink ? [{ label: "Stop Computers Using This Device", click: stopDesktopLink }] : []),
             updateItem,
             { type: "separator" },
             ...closeAppItems,

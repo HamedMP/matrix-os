@@ -6,9 +6,11 @@ import {
   type TerminalControlsTransport,
 } from "@matrix-os/ui";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { desktopLinkDevicePrefix } from "@matrix-os/contracts/desktop-link";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import type { ApiClient } from "../../lib/api";
 import type { ShellSocketState } from "../../lib/shell-socket";
+import { parseTerminalRefKey } from "../../lib/terminal-workspaces";
 import type { ActiveAttachment } from "./attach-manager";
 
 interface DesktopTerminalControlsOptions {
@@ -51,8 +53,9 @@ export function useDesktopTerminalControls({
   useEffect(() => { onPaneActionRef.current = onPaneAction; }, [onPaneAction]);
   const hostsPanes = onPaneAction !== undefined;
   const local = sessionName.startsWith("local:");
-  // A Herdr terminal has no Matrix workspace, so the computer's pane routes cannot act on it.
-  const herdr = sessionName.startsWith(`${HERDR_TERMINAL_WORKSPACE_ID}:`);
+  // Herdr and linked desktop sessions have terminal streams without a Matrix pane tree.
+  const workspaceId = parseTerminalRefKey(sessionName)?.workspaceId;
+  const standaloneSession = workspaceId === HERDR_TERMINAL_WORKSPACE_ID || desktopLinkDevicePrefix(workspaceId) !== null;
   const transport = useMemo<TerminalControlsTransport | null>(
     () => {
       const computer: TerminalControlsTransport | null = api
@@ -79,8 +82,7 @@ export function useDesktopTerminalControls({
         savePreferences: computer?.savePreferences ?? (async () => { throw new AppError("server"); }),
         paneAction: async (session, action) => {
           if (action.type === "scroll") {
-            // A local or Herdr terminal's history is in its own xterm; a computer's is on the computer.
-            if (local || herdr) {
+            if (local || standaloneSession) {
               if (action.edge === "top") termRef.current?.scrollToTop();
               else termRef.current?.scrollToBottom();
               return undefined;
@@ -93,7 +95,7 @@ export function useDesktopTerminalControls({
         },
       };
     },
-    [api, chatId, herdr, hostsPanes, local, termRef],
+    [api, chatId, hostsPanes, local, standaloneSession, termRef],
   );
   const enabled = active && writable && socketState === "attached" && (api !== null || hostsPanes);
   const sendInput = useCallback(
@@ -113,8 +115,8 @@ export function useDesktopTerminalControls({
   return useTerminalControls({
     sessionName,
     enabled,
-    // The Terminal window's own panes can split, zoom and close a Herdr pane; Zellij cannot.
-    paneActionsEnabled: hostsPanes || !herdr,
+    // The Terminal window can still manage its local pane layout for any session.
+    paneActionsEnabled: hostsPanes || !standaloneSession,
     isMac,
     transport,
     sendInput,
