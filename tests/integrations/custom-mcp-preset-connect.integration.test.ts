@@ -147,6 +147,8 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let oauth: CustomMcpOAuthManager;
   let figmaOAuth: ReturnType<typeof createFigmaOAuthManager>;
   let now: Date;
+  let savedProjection: CustomMcpServerProjection | null;
+  let projectionFailure: "offline" | "lost_ack" | "partition" | undefined;
   const encryptionKey = Buffer.alloc(32, 9);
 
   beforeEach(async () => {
@@ -154,6 +156,8 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     await db.migrate();
     userId = (await db.createUser({ clerkId: "member", handle: "member", displayName: "Member", email: "m@example.test", containerId: "member" })).id;
     vendors = new FakeVendors();
+    savedProjection = null;
+    projectionFailure = undefined;
     now = new Date();
     const registeredClients = RegisteredMcpOAuthClients.fromEnv({ MCP_OAUTH_GITHUB_CLIENT_ID: "gh-app", MCP_OAUTH_GITHUB_CLIENT_SECRET: GITHUB_SECRET });
     oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients, now: () => now });
@@ -165,12 +169,18 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     figmaOAuth = createFigmaOAuthManager({ db, encryptionKey, credentialCrypto, redirectUri,
       clientId: "figma-app", clientSecret: "figma-secret", fetcher: figmaFetch });
     const figma = createFigmaPresetBroker({ db, oauth: figmaOAuth, fetcher: figmaFetch });
-    let savedProjection: CustomMcpServerProjection | null = null;
     broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
       projection: {
-        upsert: async (_owner, row) => { savedProjection = row; },
+        upsert: async (_owner, row) => {
+          if (projectionFailure === "offline") throw new Error("Owner unreachable");
+          savedProjection = row;
+          if (projectionFailure === "lost_ack" || projectionFailure === "partition") throw new Error("Response lost");
+        },
         remove: async () => { savedProjection = null; },
-        read: async (owner, id) => owner === userId && savedProjection?.id === id ? savedProjection : null,
+        read: async (owner, id) => {
+          if (projectionFailure === "offline" || projectionFailure === "partition") throw new Error("Owner unreachable");
+          return owner === userId && savedProjection?.id === id ? savedProjection : null;
+        },
       },
       postHogCore: { availableManagedActions, planManagedOAuthAction },
       figmaRest: { configured: figmaOAuth.configured, call: figma.callApproved },
@@ -262,6 +272,17 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
       failDiscovery.mockRestore();
     }
     await stillUsable();
+    const offline = await begin();
+    const originalProjection = savedProjection;
+    projectionFailure = "offline";
+    await expect(offline()).rejects.toThrow();
+    // A failed recovery probe must not hide the original connection from Settings.
+    await expect(broker.getPreset(userId, "posthog_oauth")).resolves.toMatchObject({ id: serverId, revision: original.revision });
+    projectionFailure = undefined;
+    await expect(offline()).rejects.toThrow();
+    await stillUsable();
+    expect(savedProjection).toEqual(originalProjection);
+    expect((await current()).discovered_at).toEqual(original.discovered_at);
     // A second consent can start after the token exchange and before the
     // first tool catalog returns. Only that second state can still commit.
     const stale = await begin();
@@ -279,7 +300,11 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     }
     await stillUsable();
     if (!finish) throw new Error("Replacement consent did not start");
+    // The owner persisted the exact candidate but its response never arrived.
+    projectionFailure = "lost_ack";
     await finish();
+    projectionFailure = undefined;
+    expect(savedProjection).toMatchObject({ id: serverId, revision: original.revision + 1 });
     await expect(finish()).rejects.toThrow();
     expect((await current()).revision).toBe(original.revision + 1);
   });
@@ -351,6 +376,39 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
       params: { projectId: 29, name: "Views", query: { kind: "InsightVizNode", source: query } } });
     return { routes, startConsent, authorize, read, write };
   }
+
+  it.each(["offline", "partition"] as const)("keeps the saved account usable after an owner %s during reconsent", async failure => {
+    const { routes, authorize, read, write } = hostedPostHog();
+    await authorize();
+    const inventory = async () => parseConnectedIntegrations(await (await routes.request("/")).json());
+    const before = await inventory();
+    const oldId = before[0]!.id;
+    const oldGrant = vendors.issued.get("posthog")!;
+    vendors.postHogAccount = "B";
+    const originalPolicy = savedProjection!;
+    vendors.postHogCatalog = posthogTools.filter(tool => tool.name !== "insight-create");
+    projectionFailure = failure;
+    await expect(authorize()).rejects.toThrow();
+    projectionFailure = undefined;
+    // The provider fixture accepts only A again. B's code exchange did succeed.
+    expect(vendors.issued.get("posthog")).not.toBe(oldGrant);
+    vendors.issued.set("posthog", oldGrant);
+    expect(savedProjection!.revision).toBe(originalPolicy.revision + (failure === "partition" ? 1 : 0));
+    if (failure === "partition") {
+      const staged = savedProjection!;
+      // An unrelated policy at the same future revision is not ours to repair.
+      savedProjection = { ...staged, tools: [] };
+      expect((await read(oldId)).ok).toBe(false);
+      expect(savedProjection.tools).toEqual([]);
+      expect(vendors.toolCalls).toEqual([]);
+      savedProjection = staged;
+    }
+    expect((await read(oldId)).status).toBe(200);
+    expect(savedProjection).toEqual({ ...originalPolicy, revision: savedProjection!.revision });
+    expect(await inventory()).toEqual(before);
+    expect((await write(oldId)).status).toBe(200);
+    expect(vendors.toolCalls).toHaveLength(2);
+  });
 
   it("reports hosted PostHog reconnect while requiring saved reads and writes to rebind to the new grant", async () => {
     const { routes, authorize, read, write } = hostedPostHog();

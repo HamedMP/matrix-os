@@ -5,7 +5,8 @@ import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marke
 import { postHogCoreAction, postHogCoreTools, type PostHogCorePlanner } from "./posthog-core.js";
 import { MANAGED_INTEGRATIONS, managedToolWriteRequirements } from "@matrix-os/contracts/managed-integrations";
 import { randomUUID } from "node:crypto";
-import type { PlatformDb } from "../../platform-db.js";
+import { isDeepStrictEqual } from "node:util";
+import type { CustomMcpServerBrokerRow, PlatformDb, UpdateCustomMcpServerInput } from "../../platform-db.js";
 import {
   decryptCustomMcpCredential,
   encryptCustomMcpCredential,
@@ -35,6 +36,8 @@ export interface PostHogReconnect {
 }
 
 export interface CustomMcpCredential {
+  /** Fingerprint only. Never persist a second access token while switching grants. */
+  pendingPostHogProjection?: { revision: number; digest: string; startedAt: number };
   pendingPostHog?: { revision: number; oauth: NonNullable<CustomMcpCredential["oauth"]> };
   authorization?: string;
   oauth?: {
@@ -71,10 +74,28 @@ export interface CustomMcpCredential {
   };
 }
 
+interface ReconnectProjection {
+  upsert(server: CustomMcpServerProjection): Promise<void>;
+  read(serverId: string): Promise<unknown>;
+  committed?(server: CustomMcpServerProjection): void;
+}
+
 export interface CustomMcpProjectionBroker {
+  prepareReconnect?(userId: string): Promise<ReconnectProjection>;
   upsert(userId: string, server: CustomMcpServerProjection): Promise<void>;
   remove(userId: string, serverId: string): Promise<void>;
   read?(userId: string, serverId: string): Promise<CustomMcpServerProjection | null>;
+}
+
+async function stageReconnectProjection(target: ReconnectProjection, candidate: CustomMcpServer): Promise<void> {
+  const expected = toProjection(candidate);
+  try {
+    await target.upsert(expected);
+  } catch (writeError) {
+    // A lost response is not evidence of failure or success. Only the exact
+    // primary policy, including every tool and revision, confirms this write.
+    if (!isDeepStrictEqual(await target.read(expected.id), expected)) throw writeError;
+  }
 }
 
 export interface CreateCustomMcpInput {
@@ -208,10 +229,11 @@ export class CustomMcpBroker {
   }
 
   async getPreset(userId: string, presetId: string) {
-    const row = await this.options.db.getCustomMcpPresetForBroker(presetId, userId);
+    let row = await this.options.db.getCustomMcpPresetForBroker(presetId, userId);
     if (presetId !== POSTHOG_OAUTH_SERVICE_ID || !row) return row;
     if (row.user_id !== userId || row.preset_id !== presetId || row.auth_mode !== "oauth") return null;
     try {
+      row = await this.reconcilePostHog(userId, row);
       const postHogConnectionId = this.readCredential(userId, row).oauth?.postHogConnectionId;
       return { ...row, postHogConnectionId };
     } catch (error: unknown) {
@@ -308,7 +330,7 @@ export class CustomMcpBroker {
     expectedRevision?: number;
     postHogReconnect?: PostHogReconnect;
   }): Promise<NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>> {
-    let row = await this.options.db.getCustomMcpPresetForBroker(input.presetId, input.userId);
+    const row = await this.options.db.getCustomMcpPresetForBroker(input.presetId, input.userId);
     if (!row) throw new CustomMcpBrokerError("not_found");
     if (input.expectedRevision !== undefined && row.revision !== input.expectedRevision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
@@ -353,19 +375,77 @@ export class CustomMcpBroker {
     // also lets Settings distinguish a completed reconnect from its snapshot.
     const previousDiscovery = row.discovered_at?.getTime() ?? 0;
     const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
-    const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
-      ...(url !== row.url ? { url } : {}),
-      ...(replacement ? { expectedEncryptedCredentials: replacement.expectedEncryptedCredentials,
-        encryptedCredentials: replacement.encryptedCredentials } : {}),
-      tools,
-      enabled: true,
-      status: "ready",
-      discoveredAt,
-    });
+    const update = { url, tools, enabled: true, status: "ready" as const, discoveredAt };
+    if (replacement) {
+      // This independently committed reservation survives a lost POST and GET
+      // (or a crash before COMMIT). The old grant and policy remain authoritative.
+      const candidate = toProjection({ ...this.publicServer(row), ...update, revision: row.revision + 1 });
+      const reserved = await this.saveProjectionWitness(row, {
+        ...this.readCredential(input.userId, row),
+        pendingPostHogProjection: { revision: row.revision, digest: customMcpArgumentsDigest({ ...candidate }),
+          startedAt: (this.options.now?.() ?? new Date()).getTime() },
+      });
+      return this.commitProjected(reserved, { ...update, encryptedCredentials: replacement.encryptedCredentials });
+    }
+    const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, update);
     if (!updated) throw new CustomMcpBrokerError("conflict");
     await this.options.projection.upsert(input.userId, toProjection(updated));
-    row = await this.requirePrivate(input.userId, row.id);
-    return row;
+    return this.requirePrivate(input.userId, row.id);
+  }
+
+  private async saveProjectionWitness(row: CustomMcpServerBrokerRow, credential: CustomMcpCredential) {
+    const encrypted = encryptCustomMcpCredential(credential, this.options.encryptionKey, { userId: row.user_id, serverId: row.id });
+    if (!await this.options.db.updateCustomMcpCredentialsIfCurrent(row.id, row.user_id, row.revision,
+      row.encrypted_credentials, encrypted, "ready")) throw new CustomMcpBrokerError("conflict");
+    return { ...row, encrypted_credentials: encrypted };
+  }
+
+  private async commitProjected(row: CustomMcpServerBrokerRow, update: UpdateCustomMcpServerInput) {
+    const { projection } = this.options;
+    const userId = row.user_id;
+    const primary: ReconnectProjection = await projection.prepareReconnect?.(userId) ?? {
+      upsert: server => projection.upsert(userId, server),
+      read: async id => projection.read?.(userId, id),
+    };
+    let snapshot: CustomMcpServerBrokerRow | undefined;
+    const updated = await this.options.db.updateCustomMcpServer(row.id, userId, row.revision,
+      { ...update, expectedEncryptedCredentials: row.encrypted_credentials }, async (candidate, saved) => {
+        await stageReconnectProjection(primary, candidate);
+        snapshot = saved;
+      });
+    if (!updated || !snapshot) throw new CustomMcpBrokerError("conflict");
+    primary.committed?.(toProjection(updated));
+    return snapshot;
+  }
+
+  private async reconcilePostHog(userId: string, row: CustomMcpServerBrokerRow): Promise<CustomMcpServerBrokerRow> {
+    if (row.user_id !== userId || row.preset_id !== POSTHOG_OAUTH_SERVICE_ID || row.auth_mode !== "oauth"
+      || !row.enabled || row.status !== "ready" || !row.encrypted_credentials) return row;
+    const credential = this.readCredential(userId, row);
+    const attempt = credential.pendingPostHogProjection;
+    if (!attempt || attempt.revision !== row.revision || credential.pendingPostHog
+      || credential.oauth?.removing || credential.oauth?.refreshing) return row;
+    let local: CustomMcpServerProjection | null | undefined;
+    try {
+      local = await this.options.projection.read?.(userId, row.id);
+    } catch (error: unknown) {
+      // Keep Settings available while offline. Dispatch still checks the live projection.
+      console.warn("[custom-mcp] reconnect recovery deferred", error instanceof Error ? error.name : "UnknownError");
+      return row;
+    }
+    if (!local) return row;
+    const clean = { ...credential, pendingPostHogProjection: undefined };
+    if (local.revision === row.revision) {
+      // Let an in-flight push and its confirmation settle before retiring the witness.
+      if ((this.options.now?.() ?? new Date()).getTime() - attempt.startedAt < 30_000) return row;
+      return this.saveProjectionWitness(row, clean);
+    }
+    // Never trust a newer local policy as authorization. Only repair our own
+    // uncommitted write, at its monotonic revision, with the still-active DB policy.
+    if (local.revision !== row.revision + 1 || customMcpArgumentsDigest({ ...local }) !== attempt.digest) return row;
+    return this.commitProjected(row, { encryptedCredentials: encryptCustomMcpCredential(
+      clean, this.options.encryptionKey, { userId, serverId: row.id },
+    ) });
   }
 
   async describe(userId: string, serverId: string): Promise<CustomMcpServer> {
