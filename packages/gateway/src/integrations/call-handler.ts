@@ -7,7 +7,7 @@ import { integrationActionFailure, integrationActionSuccess } from "./call-outco
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
 import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection, resolveManagedIntegrationCall } from "./connection-selection.js";
 import { getAction, getService, getServiceByPipedreamApp } from "./registry.js";
-import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction } from "./posthog-saved-calls.js";
+import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, selectPostHogAgentRead } from "./posthog-saved-calls.js";
 import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 
@@ -47,12 +47,17 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       return c.json({ error: "Invalid request body" }, 400);
     }
 
-    const { service: requestedService, action: requestedAction, label, params: requestedParams, connectionId } = parsed.data;
+    const { service: requestedService, action: requestedAction, label, params: requestedParams } = parsed.data;
+    let { connectionId } = parsed.data;
     const savedPostHog = savedPostHogAction(requestedService, requestedAction);
     const service = savedPostHog?.service ?? requestedService;
     const action = savedPostHog?.action ?? requestedAction;
     let rest: Awaited<ReturnType<typeof selectedPostHogRestAction>>;
     try {
+      const named = connectionId ? undefined : await selectPostHogAgentRead(parsed.data, uid, mcpPresetBroker);
+      if (named?.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
+      if (named?.kind === "denied") return c.json({ error: "Action not permitted" }, 403);
+      if (named?.kind === "found") connectionId = named.connectionId;
       rest = await selectedPostHogRestAction(service, action, requestedParams, uid, connectionId, mcpPresetBroker);
     } catch (error: unknown) {
       return integrationActionFailure(c, error, service, action);

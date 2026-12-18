@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import * as credentialCrypto from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
@@ -6,7 +6,7 @@ import { createIntegrationRoutes } from "../../packages/gateway/src/integrations
 import { availableManagedActions, planManagedOAuthAction } from "../../packages/platform/src/managed-oauth-presets.js";
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import type { CustomMcpServerProjection } from "../../packages/gateway/src/integrations/custom-mcp/types.js";
-import posthogTools from "../platform/fixtures/posthog-mcp-schemas.json";
+import posthogTools from "../platform/fixtures/posthog-mcp-schemas.json" with { type: "json" };
 import { createFigmaOAuthManager } from "../../packages/platform/src/figma-oauth.js";
 import { createFigmaPresetBroker } from "../../packages/platform/src/figma-preset-broker.js";
 import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
@@ -106,6 +106,8 @@ class FakeVendors {
     return { state: url.searchParams.get("state")!, code };
   }
 
+  postHogCatalog?: unknown[];
+  postHogAccount = "A";
   mcp = async (request: RemoteMcpRequest) => {
     const url = new URL(request.url);
     const vendor = url.origin === new URL(posthogUrl).origin ? "posthog" : request.url.includes("linear") ? "linear" : "github";
@@ -123,14 +125,14 @@ class FakeVendors {
     const result = body.method === "initialize"
       ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: vendor, version: "1" } }
       : { tools: [{ name: tool, description: `List ${vendor} items`, inputSchema: { type: "object" } },
-        ...(managedPostHog && toolsMode ? posthogTools : [])] };
+        ...(managedPostHog && toolsMode ? this.postHogCatalog ?? posthogTools : [])] };
     return { status: 200, headers: {}, body: { jsonrpc: "2.0", id: body.id, result } };
   };
 
   private token(vendor: string, code: string | null) {
     if (!code || this.codes.get(code) !== vendor) return { status: 400, body: undefined };
     this.codes.delete(code);
-    const accessToken = `${vendor}-access-token`;
+    const accessToken = vendor === "posthog" ? `posthog-${this.postHogAccount}-access` : `${vendor}-access-token`;
     this.issued.set(vendor, accessToken);
     return { status: 200, body: { access_token: accessToken, token_type: "Bearer", expires_in: 3600, refresh_token: `${vendor}-refresh` } };
   }
@@ -230,29 +232,162 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(server).toMatchObject({ status: "ready", tools: [{ name: "posthog_list" }] });
   });
 
-  it("reports a managed PostHog reconnect that finishes between inventory polls", async () => {
-    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+  function hostedPostHog() {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth: {
+      start: (owner, serverId, options) => oauth.start(owner, serverId, options),
+      refresh: (owner, serverId, revision) => broker.refreshManagedOAuthPreset(owner, serverId, revision),
+    } });
     const lifecycle = createManagedPresetLifecycle({
       db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
       activatePreset: input => broker.activatePreset(input),
       decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
     });
     const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: connector });
-    const authorize = async () => {
+    const startConsent = async () => {
       const start = await routes.request("/connect", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ service: "posthog_oauth" }) });
       expect(start.status).toBe(200);
       const { state, code } = vendors.consent((await start.json()).url, "posthog");
-      return lifecycle.oauth.complete(state, code);
+      return (provided = code) => lifecycle.oauth.complete(state, provided);
     };
+    const authorize = async () => (await startConsent())();
+    const send = (path: string, body: unknown) => routes.request(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const query = { kind: "TrendsQuery", dateRange: { date_from: "2026-11-01", date_to: "2026-11-02" },
+      series: [{ kind: "EventsNode", event: "$pageview" }] };
+    const read = (connectionId: string) => send("/read-call", { service: "posthog", action: "query", label: "PostHog",
+      accountBinding: { connectionId, service: "posthog", accountLabel: "PostHog", expectedEmail: null },
+      params: { projectId: 29, query } });
+    const write = (connectionId: string) => send("/call", { service: "posthog", action: "create_insight", connectionId,
+      params: { projectId: 29, name: "Views", query: { kind: "InsightVizNode", source: query } } });
+    return { routes, startConsent, authorize, read, write };
+  }
+
+  it("reports hosted PostHog reconnect while requiring saved reads and writes to rebind to the new grant", async () => {
+    const { routes, authorize, read, write } = hostedPostHog();
     const first = await authorize();
     const before = parseConnectedIntegrations(await (await routes.request("/")).json());
     expect(before).toMatchObject([{ id: first.serverId, service: "posthog_oauth", status: "active" }]);
+    const previousId = before[0]!.id;
+    expect((await read(previousId)).status).toBe(200);
+    expect((await write(previousId)).status).toBe(200);
+    expect(vendors.toolCalls).toHaveLength(2);
 
+    vendors.postHogAccount = "B";
     const second = await authorize();
     expect(second.serverId).toBe(first.serverId);
     const after = parseConnectedIntegrations(await (await routes.request("/")).json());
     expect(hasCompletedIntegrationConnection(before, "posthog_oauth", after)).toBe(true);
+    for (const response of [await read(previousId), await write(previousId)]) {
+      expect.soft(response.status).toBe(403);
+      expect.soft(await response.json()).toMatchObject({ code: "integration_rebind_required" });
+    }
+    expect(vendors.toolCalls).toHaveLength(2);
+    const currentId = after[0]!.id;
+    expect(currentId).not.toBe(previousId);
+    expect((await routes.request(`/${previousId}/refresh`, { method: "POST" })).status).toBe(404);
+    expect((await routes.request(`/${previousId}`, { method: "DELETE" })).status).toBe(404);
+    expect((await routes.request(`/${currentId}/status`)).status).toBe(200);
+    expect((await read(currentId)).status).toBe(200);
+    expect((await write(currentId)).status).toBe(200);
+    now = new Date(now.getTime() + 3_600_000);
+    expect((await routes.request(`/${currentId}/refresh`, { method: "POST" })).status).toBe(200);
+    expect(vendors.tokenOperations.map(item => item.grantType)).toEqual(["refresh_token"]);
+    expect((await read(currentId)).status).toBe(200);
+    expect(vendors.toolCalls).toHaveLength(5);
+    expect(vendors.toolCalls.every(call => new URL(call.url).searchParams.get("project_id") === "29")).toBe(true);
+    expect((await routes.request(`/${currentId}`, { method: "DELETE" })).status).toBe(200);
+    expect(await (await routes.request("/")).json()).toEqual([]);
+  });
+
+  it("refuses a saved hosted PostHog write when another grant wins after selection and before dispatch", async () => {
+    const { authorize, write } = hostedPostHog();
+    const first = await authorize();
+    const dispatch = broker.callManagedPresetTool.bind(broker);
+    let replacementId: string | undefined;
+    const intercepted = vi.spyOn(broker, "callManagedPresetTool").mockImplementationOnce(async input => {
+      vendors.postHogAccount = "B";
+      replacementId = (await authorize()).serverId;
+      return dispatch(input);
+    });
+    const response = await write(first.serverId);
+    expect(intercepted).toHaveBeenCalledOnce();
+    expect(replacementId).toBe(first.serverId);
+    expect(response.ok).toBe(false);
+    expect(vendors.toolCalls).toEqual([]);
+  });
+
+  it.each(["refresh", "disconnect"])("fences a stale hosted PostHog %s racing same-account reconsent", async operation => {
+    const { routes, startConsent, authorize, read } = hostedPostHog();
+    const first = await authorize();
+    vendors.postHogAccount = "B";
+    const failed = await startConsent();
+    await expect(failed("invalid-code")).rejects.toThrow();
+    await authorize();
+    const inventory = async () => parseConnectedIntegrations(await (await routes.request("/")).json());
+    const before = await inventory();
+    const oldId = before[0]!.id;
+    expect(oldId).not.toBe(first.serverId);
+    let replacementId: string | undefined;
+    const reauthorize = async () => { replacementId = (await authorize()).serverId; };
+    if (operation === "refresh") {
+      const refresh = broker.refreshManagedOAuthPreset.bind(broker);
+      vi.spyOn(broker, "refreshManagedOAuthPreset").mockImplementationOnce(async (...args) => {
+        await reauthorize();
+        return refresh(...args);
+      });
+    } else {
+      const remove = broker.remove.bind(broker);
+      vi.spyOn(broker, "remove").mockImplementationOnce(async (...args) => {
+        await reauthorize();
+        return remove(...args);
+      });
+    }
+    const response = operation === "refresh" ? await routes.request(`/${oldId}/refresh`, { method: "POST" })
+      : await routes.request(`/${oldId}`, { method: "DELETE" });
+    expect(replacementId).toBe(first.serverId);
+    expect(response.ok).toBe(false);
+    await expect(failed()).rejects.toThrow();
+    const after = await inventory();
+    expect(hasCompletedIntegrationConnection(before, "posthog_oauth", after)).toBe(true);
+    expect(after[0]!.id).not.toBe(oldId);
+    expect((await read(oldId)).status).toBe(403);
+    expect((await read(after[0]!.id)).status).toBe(200);
+    expect(vendors.toolCalls).toHaveLength(1);
+  });
+
+  it("activates managed PostHog with a large trends schema and plans a project-bound Core read", async () => {
+    const trendsTool = posthogTools.find(tool => tool.name === "query-trends")!;
+    const schema = { ...trendsTool.inputSchema, description: "", required: ["series", "context"],
+      properties: { ...trendsTool.inputSchema.properties, context: { type: "string" } } };
+    schema.description = "x".repeat(53_584 - Buffer.byteLength(JSON.stringify(schema)));
+    expect(Buffer.byteLength(JSON.stringify(schema))).toBe(53_584);
+    vendors.postHogCatalog = [{ name: trendsTool.name, inputSchema: schema }];
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const consent = await connector.connect(userId, { id: "posthog_oauth" });
+    const { state, code } = vendors.consent(consent.url, "posthog");
+    const routes = createCustomMcpRoutes({ broker, oauth: lifecycle.oauth, resolveUserId: async () => userId });
+    const callback = await routes.request(`/oauth/callback?state=${encodeURIComponent(state)}&code=${code}`);
+    expect(callback.status).toBe(200);
+    const { serverId } = await callback.json();
+    const row = await db.getCustomMcpServerForBroker(serverId, userId);
+    expect(row).toMatchObject({ status: "ready", enabled: true });
+    expect(row?.tools.find(tool => tool.name === trendsTool.name)?.inputSchema).toEqual(schema);
+    const core = new CoreToolService({ broker, approvals: db });
+    const [service] = await core.listServices(userId);
+    const query = { kind: "TrendsQuery", dateRange: { date_from: "2026-11-01", date_to: "2026-11-02" },
+      series: [{ kind: "EventsNode", event: "$pageview" }] };
+    const caller = { userId, actorId: "member", externalClientId: "analytics-client", entryPoint: "external_mcp" as const };
+    const result = await core.callTool(caller, { service: service!.service, tool: "query", arguments: { projectId: 23, query } });
+    expect(result.status).toBe("ok");
+    expect(vendors.toolCalls).toEqual([{ url: expect.stringContaining("project_id=23"),
+      args: { name: "query-trends", arguments: { ...query, context: "Run a bounded read-only event trends query" } } }]);
   });
 
   it("refreshes and revokes the exact managed PostHog grant with Pipedream unavailable", async () => {

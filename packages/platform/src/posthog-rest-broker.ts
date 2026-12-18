@@ -1,5 +1,6 @@
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
-import { bindPostHogRestRegion, POSTHOG_REST_REGION, POSTHOG_REST_PRESETS, postHogRestRegionForPreset } from "@matrix-os/contracts/posthog-rest-integration";
+import { allowsPostHogRestScope, bindPostHogRestRegion, POSTHOG_REST_ACTIONS,
+  POSTHOG_REST_REGION, POSTHOG_REST_PRESETS, postHogRestRegionForPreset } from "@matrix-os/contracts/posthog-rest-integration";
 import type { PostHogRestConnectChoice } from "./posthog-rest-connect-choice.js";
 import type { ManagedMcpPresetBroker } from "./granola-preset-broker.js";
 import type { PostHogRestOAuth, PostHogRestStore } from "./posthog-rest-oauth.js";
@@ -46,7 +47,35 @@ export function createPostHogRestBroker({ db, oauth, fetcher, assertAllowed, cho
     return row?.id === connectionId && row.user_id === userId ? postHogRestRegionForPreset(row.preset_id) : undefined;
   }
 
+  async function regionalConnections(userId: string) {
+    const regional = await Promise.all(POSTHOG_REST_REGION.options.map(async region => {
+      const preset = POSTHOG_REST_PRESETS[region];
+      const row = await db.getCustomMcpPresetForBroker(preset.id, userId);
+      if (!row || row.user_id !== userId || row.preset_id !== preset.id || row.url !== preset.origin) return null;
+      const scopes = [...oauth.grantedScopes(row, region)];
+      return { id: row.id, service: POSTHOG_OAUTH_SERVICE_ID, account_label: row.name, account_email: null,
+        scopes, status: row.status === "ready" ? scopes.length ? "active" : "action_required" : row.status,
+        connected_at: row.discovered_at ?? row.created_at, last_used_at: null };
+    }));
+    return regional.filter(row => row !== null);
+  }
+
   function withManaged(managed: ManagedMcpPresetBroker): ManagedMcpPresetBroker {
+    // Discovery combines eligible actions. Dispatch still checks the exact selected account.
+    async function postHogCapabilities(userId: string) {
+      const [managedActions, regional] = await Promise.all([
+        managed.listActionCapabilities?.(userId, POSTHOG_OAUTH_SERVICE_ID),
+        regionalConnections(userId),
+      ]);
+      const capabilities: Record<string, readonly string[]> = { ...managedActions };
+      for (const [id, action] of Object.entries(POSTHOG_REST_ACTIONS)) {
+        if (!regional.some(row => row.status === "active" && allowsPostHogRestScope(row.scopes, action.scope))) continue;
+        const name = id === "update_insight" ? "update_insight_metadata" : id;
+        const params = Object.keys(action.schema.shape).filter(key => key !== "region");
+        capabilities[name] = [...new Set([...(capabilities[name] ?? []), ...params])];
+      }
+      return capabilities;
+    }
     return {
       ...managed,
       isPostHogRestAvailable: oauth.configured,
@@ -61,16 +90,20 @@ export function createPostHogRestBroker({ db, oauth, fetcher, assertAllowed, cho
         },
       } } : {}),
       async listConnections(userId) {
-        const regional = await Promise.all(POSTHOG_REST_REGION.options.map(async region => {
-          const preset = POSTHOG_REST_PRESETS[region];
-          const row = await db.getCustomMcpPresetForBroker(preset.id, userId);
-          if (!row || row.user_id !== userId || row.preset_id !== preset.id || row.url !== preset.origin) return null;
-          const scopes = [...oauth.grantedScopes(row, region)];
-          return { id: row.id, service: POSTHOG_OAUTH_SERVICE_ID, account_label: row.name, account_email: null,
-            scopes, status: row.status === "ready" ? scopes.length ? "active" : "action_required" : row.status,
-            connected_at: row.discovered_at ?? row.created_at, last_used_at: null };
-        }));
-        return [...await managed.listConnections(userId), ...regional.filter(row => row !== null)];
+        const [native, regional] = await Promise.all([managed.listConnections(userId), regionalConnections(userId)]);
+        return [...native, ...regional];
+      },
+      async listActionCapabilities(userId, serviceId) {
+        return serviceId === POSTHOG_OAUTH_SERVICE_ID ? postHogCapabilities(userId)
+          : managed.listActionCapabilities?.(userId, serviceId) ?? null;
+      },
+      async listAvailableActions(userId, serviceId) {
+        return serviceId === POSTHOG_OAUTH_SERVICE_ID ? Object.keys(await postHogCapabilities(userId))
+          : managed.listAvailableActions(userId, serviceId);
+      },
+      async listAvailableActionParams(userId, serviceId) {
+        return serviceId === POSTHOG_OAUTH_SERVICE_ID ? postHogCapabilities(userId)
+          : managed.listAvailableActionParams(userId, serviceId);
       },
       async connect(userId, service, label, selection) {
         const postHog = service && typeof service === "object" && "id" in service && service.id === POSTHOG_OAUTH_SERVICE_ID;

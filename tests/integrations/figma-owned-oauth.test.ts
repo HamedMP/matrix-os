@@ -319,7 +319,7 @@ describe("Matrix-owned Figma", () => {
     const consent = new URL((await (await connect()).json()).url);
     fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "access-token", refresh_token: "refresh-token", expires_in: 600, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "test-code");
-    const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
+    const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockRejectedValue(new Error("Missing MCP projection")) };
     const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
       figmaRest: { configured: oauth.configured, call: broker.callApproved } });
     const core = new CoreToolService({ broker: raw, approvals: db });
@@ -386,6 +386,43 @@ describe("Matrix-owned Figma", () => {
       })).toBeNull();
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(projection.upsert).not.toHaveBeenCalled();
+      expect(projection.read).not.toHaveBeenCalled();
+    } finally {
+      await raw.shutdown();
+    }
+  });
+
+  it("does not dispatch an approved comment if refresh narrows a different permission", async () => {
+    const { oauth, broker, connect } = fixture();
+    const consent = new URL((await (await connect()).json()).url);
+    fetcher.mockResolvedValueOnce(json({ access_token: "old", refresh_token: "refresh",
+      expires_in: 60, token_type: "bearer" }));
+    const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "fixture-code");
+    const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
+    const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
+      figmaRest: { configured: oauth.configured, call: broker.callApproved } });
+    try {
+      const core = new CoreToolService({ broker: raw, approvals: db });
+      const client = { userId, actorId: "clerk_figma", entryPoint: "external_mcp" as const, externalClientId: "test-client" };
+      const service = (await core.serviceSlugs(userId)).get(serverId)!;
+      const comment = { service, tool: "post_comment", arguments: { fileKey: "design_1", message: "One revision only" } };
+      const approve = async () => {
+        const pending = await core.callTool(client, comment);
+        if (pending.status !== "pending_approval") throw new Error("Expected a fresh approval");
+        const { approvalId } = pending;
+        await db.decideExternalCustomMcpToolApproval({ userId, approvalId, decision: "approve" });
+        return { ...comment, approvalId };
+      };
+      const first = await approve();
+      now = new Date(now.getTime() + 61_000);
+      fetcher.mockResolvedValueOnce(json({ access_token: "narrower", expires_in: 600, token_type: "bearer",
+        scope: "file_comments:write" }));
+      fetcher.mockResolvedValueOnce(json({ id: "newly-approved" }));
+      await expect(core.callTool(client, first)).rejects.toThrow();
+      await expect(core.callTool(client, first)).rejects.toThrow();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await expect(core.callTool(client, await approve())).resolves.toMatchObject({ status: "ok" });
+      expect(fetcher).toHaveBeenCalledTimes(3);
     } finally {
       await raw.shutdown();
     }

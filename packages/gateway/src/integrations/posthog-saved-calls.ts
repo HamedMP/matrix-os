@@ -1,5 +1,6 @@
 import { bindPostHogRestRegion, POSTHOG_REST_REGION, postHogRestAction, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
 import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
+import { resolveManagedIntegrationCall } from "./connection-selection.js";
 
 const actions = {
   list_projects: "list_projects",
@@ -42,6 +43,20 @@ export function savedPostHogParams(action: string, params: Record<string, unknow
 export interface PostHogRestAccountLookup {
   isPostHogRestAvailable?(region: PostHogRestRegion): boolean;
   postHogRestRegion?(userId: string, connectionId: string): Promise<PostHogRestRegion | undefined>;
+}
+
+// Read tools get an account label from inventory. Resolve that exact label before choosing
+// the schema. Legacy saved actions still need a persisted ID, even if their label matches.
+export async function selectPostHogAgentRead(
+  request: { service: string; action: string; label?: string; params?: Record<string, unknown> },
+  userId: string, broker?: PostHogRestAccountLookup & {
+    listConnections(id: string): Promise<readonly { id: string; service: string; account_label: string; status: string }[]>;
+  },
+) {
+  const { service, action, label, params } = request;
+  if (service !== POSTHOG_OAUTH_SERVICE_ID || !label || !broker?.postHogRestRegion
+    || Object.hasOwn(params ?? {}, "region") || postHogRestAction(action)?.risk !== "read") return;
+  return resolveManagedIntegrationCall({ service, label, listConnections: () => broker.listConnections(userId) });
 }
 
 export async function selectedPostHogRestAction(

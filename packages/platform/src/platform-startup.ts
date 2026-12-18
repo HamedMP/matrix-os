@@ -101,6 +101,7 @@ import { createFigmaPresetBroker } from './figma-preset-broker.js';
 import { createPostHogRestStartup } from './posthog-rest-startup.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
+import type { IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import {
@@ -197,7 +198,7 @@ interface GatewayCustomMcpModules {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
       getPreset(userId: string, presetId: string): Promise<any>;
-      refreshManagedOAuthPreset(userId: string, serverId: string): Promise<void>;
+      refreshManagedOAuthPreset(userId: string, serverId: string, expectedRevision?: number): Promise<void>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
       callSelectedTool(input: { userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>; approvalGranted: boolean }): Promise<unknown>;
@@ -289,6 +290,7 @@ type CreatePlatformApp = (deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   integrationRoutes?: Hono<any>;
+  integrationCutover?: IntegrationCutoverRuntime;
   gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
@@ -623,6 +625,7 @@ async function startPlatformServerWithCleanup(
   let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
+  let integrationCutover: IntegrationCutoverRuntime | undefined;
   let gmailLaunchRoutes: Hono | undefined;
   let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
@@ -873,14 +876,17 @@ async function startPlatformServerWithCleanup(
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
     const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
       start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
-      refresh: (userId, serverId) => broker.refreshManagedOAuthPreset(userId, serverId),
+      refresh: (userId, serverId, expectedRevision) => broker.refreshManagedOAuthPreset(userId, serverId, expectedRevision),
     } });
     const reviewedOAuth = postHogRest.broker.withManaged(managedOAuthBroker);
-    managedMcpPresetBroker = createManagedPresetRouter({
+    const managedPresets = {
       granola: granolaBroker, posthog_oauth: reviewedOAuth, loops: reviewedOAuth, lemlist: reviewedOAuth,
       figma: orgPresetGate.governPresetBroker(figmaBroker, FIGMA_REST_PRESET.url),
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
-    });
+    };
+    managedMcpPresetBroker = createManagedPresetRouter(managedPresets);
+    integrationCutover = { broker: managedMcpPresetBroker, figmaConfigured: figmaOAuth.configured,
+      registered: serviceId => Object.hasOwn(managedPresets, serviceId) };
     const managedOAuthFlow = managedLifecycle.oauth;
     const publicCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
@@ -1306,6 +1312,7 @@ async function startPlatformServerWithCleanup(
     clerkAuth,
     matrixProvisioner,
     integrationRoutes,
+    integrationCutover,
     gmailLaunchRoutes,
     internalIntegrationRoutes,
     previewDriveIntegration,

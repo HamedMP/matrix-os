@@ -5,11 +5,11 @@ import type { PlatformDb } from "../platform-db.js";
 import { admitGoogleCollection, type GoogleCollectionAdmission } from "./collection-hook.js";
 import { executeIntegrationAction } from "./action-execution.js";
 import { integrationActionFailure, integrationActionSuccess } from "./call-outcome.js";
-import { resolveIntegrationConnection } from "./connection-selection.js";
+import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection } from "./connection-selection.js";
 import { validateActionParams } from "./parameter-validation.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { getAction, getService } from "./registry.js";
-import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
+import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, selectPostHogAgentRead, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
 import { executeJevBoundRead, validateJevBoundRead, JevBoundReadError, JevReadBindingSchema } from "./jev-bound-read.js";
 import type { ServiceDefinition } from "./types.js";
 
@@ -67,15 +67,20 @@ export function createIntegrationReadCallRoutes(options: {
     if (binding && (requestedService !== "gmail" || label !== binding.accountLabel)) {
       return c.json({ error: "Action not permitted" }, 403);
     }
-    if (accountBinding && (requestedService !== accountBinding.service || label !== accountBinding.accountLabel)) {
+    if (accountBinding && (requestedService !== accountBinding.service || label !== accountBinding.accountLabel
+      || (connectionId && connectionId !== accountBinding.connectionId))) {
       return c.json({ error: "Action not permitted" }, 403);
     }
     const savedPostHog = savedPostHogAction(requestedService, requestedAction);
     const service = savedPostHog?.service ?? requestedService;
     const action = savedPostHog?.action ?? requestedAction;
-    const exactConnectionId = accountBinding?.connectionId ?? connectionId;
+    let exactConnectionId = accountBinding?.connectionId ?? connectionId;
     let rest: Awaited<ReturnType<typeof selectedPostHogRestAction>>;
     try {
+      const named = exactConnectionId ? undefined : await selectPostHogAgentRead(parsed.data, uid, options.presetBroker);
+      if (named?.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
+      if (named?.kind === "denied") return c.json({ error: "Integration account unavailable" }, 400);
+      if (named?.kind === "found") exactConnectionId = named.connectionId;
       rest = await selectedPostHogRestAction(service, action, requestedParams, uid, exactConnectionId, options.presetBroker);
     } catch (error: unknown) {
       return integrationActionFailure(c, error, service, action);
@@ -118,7 +123,7 @@ export function createIntegrationReadCallRoutes(options: {
             return c.json({ error: "Integration account changed. Select the account again." }, 403);
           }
         }
-        if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
+        if (exactConnectionId && selected.connection.id !== exactConnectionId) return c.json({ error: "Action not permitted" }, 403);
         const data = await options.presetBroker.call({ userId: uid, service: def, actionId: rest?.id ?? action, params, connectionId: selected.connection.id });
         return c.json({ data, service, action });
       } catch (err: unknown) {

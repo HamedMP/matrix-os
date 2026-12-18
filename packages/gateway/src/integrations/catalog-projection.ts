@@ -1,6 +1,7 @@
 import type { Context } from "hono";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { MATRIX_MCP_RUN_CONTEXT_KEY } from "../chat/matrix-mcp-launch.js";
-import type { ServiceDefinition } from "./types.js";
+import type { ServiceAction, ServiceDefinition } from "./types.js";
 import { INTEGRATION_READ_SCOPE_HEADER, hasIntegrationReadScope } from "./scope-provenance.js";
 
 export function isScopedReadCatalogRequest(c: Context): boolean {
@@ -14,6 +15,22 @@ interface CatalogPresetBroker {
   listActionCapabilities?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
   listAvailableActions?(userId: string, serviceId: string): Promise<readonly string[] | null>;
   listAvailableActionParams?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
+}
+
+function supportedParams(service: string, id: string, action: ServiceAction, supported: Record<string, readonly string[]>) {
+  if (!Object.hasOwn(supported, id)) return action.params;
+  const names = supported[id] ?? [];
+  const params = Object.fromEntries(Object.entries(action.params).filter(([name]) => names.includes(name)));
+  if (service !== POSTHOG_OAUTH_SERVICE_ID) return params;
+  // Discovery combines transports. Keep hosted validation strict and describe conditional fields.
+  if (id === "list_projects") {
+    if (names.includes("limit")) params.limit = { type: "number", minimum: 1, maximum: 100, description: "Regional REST accounts only." };
+    if (names.includes("offset")) params.offset = { type: "number", minimum: 0, maximum: 100_000, description: "Regional REST accounts only." };
+  }
+  if ((id === "get_insight" || id === "list_insights") && params.projectId) {
+    params.projectId = { ...params.projectId, description: "Required for regional REST accounts." };
+  }
+  return params;
 }
 
 /** Resolve advertised actions without expanding a scoped read bearer into preset or write authority. */
@@ -46,7 +63,7 @@ export async function projectIntegrationCatalog(options: {
           if (presetBroker.listAvailableActionParams) {
             const supported = capabilities ?? await presetBroker.listAvailableActionParams(uid, service.id);
             if (supported) actions = Object.fromEntries(Object.entries(actions).map(([id, action]) => [id, {
-              ...action, params: Object.hasOwn(supported, id) ? Object.fromEntries(Object.entries(action.params).filter(([name]) => supported[id]?.includes(name))) : action.params,
+              ...action, params: supportedParams(service.id, id, action, supported),
             }]));
           }
         } else if (authoritative) {

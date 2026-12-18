@@ -62,3 +62,11 @@ The platform starts Matrix-owned routes independently of legacy Pipedream setup.
 Register the exact platform `MCP_OAUTH_CALLBACK_URL` for the Matrix Figma REST app. Request `file_content:read`, `file_comments:read`, and `file_comments:write`. Cloud Run takes the client ID from `FIGMA_OAUTH_CLIENT_ID` and the credential from the configured version of `figma-oauth-client-secret`. The tagged platform preview uses the separate `FIGMA_PREVIEW_OAUTH_CLIENT_ID` and `figma-oauth-client-secret-preview` bindings. Configure the preview app for the tagged API callback before using a test account. Leave the Figma cutover deployment pending until those bindings and the applicable provider approval are verified.
 
 For Matrix Core, Figma file tools use the stored provider grant under the existing revision-bound tool policies. Posting a comment requires an owner approval for that exact request. No custom MCP projection or remote MCP registration is required for the Figma REST tools. Figma file permission and throttling errors surface through safe Matrix responses. Throttling carries only a validated retry delay.
+
+## Upgrade safety
+
+Before traffic moves, the tagged platform candidate must report its own revision and the authenticated integration check must pass. The check reads only whether affected connections exist. Non-revoked legacy installations need the corresponding Matrix broker, callback, Connect Apps and Core routes. Previously connected Figma accounts require the configured Figma client. The check must fail closed if installation state is unreadable. It never calls a provider or changes a connection.
+
+The launch-readiness route delegates the database check to the integration module. Keep future bootstrap checks there and extract the preset registry from platform startup before adding further provider wiring.
+
+For regional PostHog accounts, bind each installed region to its own client and pinned secret version. A missing US or EU configuration must block promotion only if that region already has an activated grant. Preview uses dedicated clients. An agent may read through an explicit, unique account label. A saved legacy call still requires its connection ID. Fresh hosted PostHog consent changes the Connect Apps selection ID so saved calls require deliberate reselection. Routine token refresh keeps that ID.

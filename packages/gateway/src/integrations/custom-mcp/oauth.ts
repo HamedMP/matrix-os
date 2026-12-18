@@ -1,8 +1,10 @@
 import {
   createHash,
   randomBytes,
+  randomUUID,
   timingSafeEqual,
 } from "node:crypto";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { remoteMcpCatalogEntryForUrl } from "@matrix-os/contracts/remote-mcp-catalog";
 import { createOAuthDeadline, withinOAuthDeadline, pinnedOAuthRequest as pinnedRequest } from "./oauth-request.js";
 import { resolveCustomMcpOAuthAuthorization } from "./oauth-refresh.js";
@@ -206,6 +208,8 @@ export class CustomMcpOAuthManager {
     const credential: CustomMcpCredential = {
       oauth: {
         ...(existingCredential.oauth?.clientIssuer && !sameIssuer ? {} : existingCredential.oauth),
+        ...(row.preset_id === POSTHOG_OAUTH_SERVICE_ID && existingCredential.oauth?.postHogConnectionId
+          ? { postHogConnectionId: existingCredential.oauth.postHogConnectionId } : {}),
         refreshing: undefined,
         refreshStartedAt: undefined,
         state,
@@ -394,6 +398,10 @@ export class CustomMcpOAuthManager {
         refreshing: undefined,
         refreshStartedAt: undefined,
         accessToken: token.access_token,
+        // Hosted MCP does not attest the PostHog account or region. A new consent
+        // after activation needs a new Connect Apps selection, even on the same server.
+        ...(row.preset_id === POSTHOG_OAUTH_SERVICE_ID && row.discovered_at
+          ? { postHogConnectionId: randomUUID() } : {}),
         refreshToken: token.refresh_token,
         grantedScopes: token.scope === undefined ? [...(oauth.scopes ?? [])] : token.scope.split(" ").filter(Boolean),
         expiresAt: token.expires_in
