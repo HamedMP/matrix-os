@@ -614,6 +614,25 @@ describe("native Codex account metadata", () => {
       expect(spawnProcess).toHaveBeenCalledTimes(2);
       expect(await verifyNativeAccountMetadata(first.metadata)).toBeNull();
     });
+    it("never serves a reused identity that is about to go stale, so the owner Codex route stays enabled", async () => {
+      // Fault: a reuse within the last milliseconds of the 30 s observation
+      // went stale before projection, closing the owner's Codex route
+      // (App AI reason "disabled", Chat "No AI model is ready").
+      let time = now.getTime();
+      const { reader, spawnProcess } = reuseReader({ clock: () => new Date(time), reuseMs: CODEX_IDENTITY_REUSE_MAX_MS });
+      const first = await reader.observeIdentity!(); await settle();
+      time += 30_000 - 5; // 5 ms of freshness left on the recorded observation
+      const reused = await reader.observeIdentity!(); await settle();
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+      expect(reused.state).toBe("observed");
+      expect(reused.metadata).not.toBe(first.metadata);
+      time += 250; // projection and admission run moments later
+      // The projector keeps the native account authenticated only while staleAfter is ahead.
+      expect(Date.parse(reused.metadata!.staleAfter)).toBeGreaterThan(time);
+      expect(await verifyNativeAccountMetadata(reused.metadata)).toBe(reused.metadata);
+      expect(await reader({ includeUsage: false })).toBe(reused.metadata);
+      expect(spawnProcess).toHaveBeenCalledTimes(1);
+    });
     it("never caches a failed or signed-out observation as reusable identity", async () => {
       let time = now.getTime();
       let result: unknown = { account: null };
