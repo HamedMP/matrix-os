@@ -243,7 +243,7 @@ describe("Matrix-owned Figma", () => {
     let requestRoutes = routes;
     let requestBody = JSON.stringify({ service: "figma", action: "get_file", label: "Figma", connectionId: serverId, params: file });
     if (path === "/core/call") {
-      const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
+      const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockRejectedValue(new Error("Missing MCP projection")) };
       const raw = new CustomMcpBroker({ db, encryptionKey: Buffer.alloc(32, 42), projection,
         figmaRest: { configured: oauth.configured, call: broker.callApproved } });
       const core = new CoreToolService({ broker: raw, approvals: db });
@@ -395,7 +395,7 @@ describe("Matrix-owned Figma", () => {
   it("does not dispatch an approved comment if refresh narrows a different permission", async () => {
     const { oauth, broker, connect } = fixture();
     const consent = new URL((await (await connect()).json()).url);
-    fetcher.mockResolvedValueOnce(json({ access_token: "old", refresh_token: "refresh",
+    fetcher.mockResolvedValueOnce(json({ user_id_string: figmaUserId, access_token: "old", refresh_token: "refresh",
       expires_in: 60, token_type: "bearer" }));
     const { serverId } = await oauth.complete(consent.searchParams.get("state")!, "fixture-code");
     const projection = { upsert: vi.fn(), remove: vi.fn(), read: vi.fn().mockResolvedValue(null) };
