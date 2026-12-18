@@ -294,7 +294,7 @@ describe('platform/guardian internal routes', () => {
       await ensureGuardianState(db, { clerkUserId: USER, now: NOW, handle: 'alice' });
       const config = {
         db, appOrigin: 'https://app.matrix-os.com', maxProvisionAttempts: 3, now: () => NOW,
-        resolveFreePlanEligibility: async () => true,
+        resolveFreePlanEligibility: async () => ({ eligible: true as const }),
       };
       const journeyApp = createJourneyRoutes({ ...config, resolveUserId: async () => USER });
       const guardianApp = routes({ loadJourneyState: createJourneyLoader(config) });

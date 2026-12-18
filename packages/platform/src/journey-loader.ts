@@ -1,5 +1,10 @@
 import type { PlatformDB } from './db.js';
-import { loadJourney, type JourneyReadinessAnnotation, type JourneyState } from './journey.js';
+import {
+  loadJourney,
+  type FreePlanEligibilityResolver,
+  type JourneyReadinessAnnotation,
+  type JourneyState,
+} from './journey.js';
 
 /**
  * Everything that decides a user's journey phase. `/api/journey` and the
@@ -14,7 +19,7 @@ export interface JourneyLoaderConfig {
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
   /** Free-plan eligibility (spec 2691); absent when the free tier is not configured. */
-  resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  resolveFreePlanEligibility?: FreePlanEligibilityResolver;
   resolveReadiness?: (clerkUserId: string) => Promise<JourneyReadinessAnnotation | undefined>;
 }
 

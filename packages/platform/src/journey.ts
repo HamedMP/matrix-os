@@ -17,6 +17,7 @@ import {
 import { getRuntimeAccessDecision, type BillingEntitlement } from './billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from './billing-entitlement-resolver.js';
 import { errorNameOf, logEvent } from './structured-log.js';
+import type { FreePlanEligibility } from './free-tier/provision-free-runtime.js';
 import {
   getActivePrebillingIntent,
   type PrebillingProvisioningIntent,
@@ -60,6 +61,12 @@ export interface JourneyState {
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
   readiness?: JourneyReadinessAnnotation;
+  /**
+   * Only on `plan_required`, for an owner who never had a plan, when the Free
+   * plan is offered here and an invite is all they lack (Native Mobile's
+   * invite-only screen). Absent everywhere else, and from older servers.
+   */
+  freePlan?: { status: 'invite_required' };
   /** The pre-VPS Guardian help card; only `GET /api/journey` sets it. */
   guardianMessage?: { id: string; text: string; createdAt: string; dismissible: true };
 }
@@ -85,6 +92,11 @@ export interface JourneyDerivationInputs {
    * plans and checkout and build their free metal runtime instead.
    */
   freePlanEligible?: boolean;
+  /**
+   * The owner would be eligible for the free plan if they held an invite:
+   * admission is open and needs one, and they have none (spec 2691).
+   */
+  freePlanInviteRequired?: boolean;
 }
 
 function plansUrl(appOrigin: string): string {
@@ -167,6 +179,10 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
       phase: 'plan_required',
       detail: 'Choose a plan to create your Matrix computer.',
       nextAction: { kind: 'open_plans', url: plansUrl(appOrigin) },
+      // A lapsed paid owner is sent back to their plan, not told about invites.
+      ...(inputs.freePlanInviteRequired && isPreActivationEntitlement(entitlement)
+        ? { freePlan: { status: 'invite_required' as const } }
+        : {}),
     };
   }
 
@@ -279,8 +295,12 @@ export interface LoadJourneyDeps {
   /** Records a telemetry event when the phase changes. Defaults to true. */
   recordTransition?: boolean;
   /** Free-plan eligibility (spec 2691); absent when the free tier is not configured. */
-  resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  resolveFreePlanEligibility?: FreePlanEligibilityResolver;
 }
+
+export type FreePlanEligibilityResolver = (clerkUserId: string, runtimeSlot: string) => Promise<FreePlanEligibility>;
+
+const FREE_PLAN_NOT_ASKED: FreePlanEligibility = { eligible: false, reason: 'ineligible' };
 
 /**
  * Fetches the inputs for a user and derives their journey state. Records a
@@ -298,10 +318,10 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
   ]);
 
   // Only owners without paid access are asked; a paid journey never consults the free tier.
-  const freePlanEligible = deps.resolveFreePlanEligibility
+  const freePlan = deps.resolveFreePlanEligibility
     && !getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate).runtimeProxyAllowed
     ? await deps.resolveFreePlanEligibility(clerkUserId, deps.runtimeSlot ?? 'primary')
-    : false;
+    : FREE_PLAN_NOT_ASKED;
 
   const state = deriveJourneyPhase({
     entitlement,
@@ -314,7 +334,8 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     maxProvisionAttempts: deps.maxProvisionAttempts,
     appOrigin: deps.appOrigin,
     readiness: deps.readiness,
-    freePlanEligible,
+    freePlanEligible: freePlan.eligible,
+    freePlanInviteRequired: !freePlan.eligible && freePlan.reason === 'invite_required',
   });
 
   if (deps.recordTransition !== false) {

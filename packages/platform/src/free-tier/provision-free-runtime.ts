@@ -91,6 +91,19 @@ export interface FreeRuntimeProvisionerDeps {
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
 }
 
+/**
+ * Whether the free plan is open to an owner and, when it is not, whether an
+ * invite is all that is missing: admission is open and needs an invite, every
+ * other check passes, and the owner has no invite at all (a consumed one does
+ * not count as missing). The journey uses the reason; billing reads the boolean.
+ */
+export type FreePlanEligibility =
+  | { eligible: true }
+  | { eligible: false; reason: 'invite_required' | 'ineligible' };
+
+const ELIGIBLE: FreePlanEligibility = { eligible: true };
+const INELIGIBLE: FreePlanEligibility = { eligible: false, reason: 'ineligible' };
+
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
 
 type RefusalKind = 'waitlisted' | 'busy' | 'runtime_exists' | 'plan_unavailable' | 'checkout_pending';
@@ -272,35 +285,43 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
     }
   }
 
+  /**
+   * Read-only: whether provisioning would admit or continue this owner on the
+   * free plan (ignoring the global ceiling, which `provision` answers as
+   * busy), and whether only an invite is missing. Writes nothing and takes no locks.
+   */
+  async function eligibility(clerkUserId: string, runtimeSlot: string = FREE_RUNTIME_SLOT): Promise<FreePlanEligibility> {
+    if (runtimeSlot !== FREE_RUNTIME_SLOT) return INELIGIBLE;
+    const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
+    if (current && current.substrate !== 'metal') return INELIGIBLE;
+    const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
+      .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+    const free = entitlement?.source === 'free';
+    const at = now();
+    const atIso = at.toISOString();
+    // The same order as admission, so the journey, billing status, and provisioning agree.
+    if (entitlement && !free && !await storedEntitlementEnded(db, clerkUserId, atIso)) return INELIGIBLE;
+    // A metal runtime without a free entitlement belongs to another plan.
+    if (!free && current && current.status !== 'failed') return INELIGIBLE;
+    if (await hasOtherLiveRuntime(db, clerkUserId)) return INELIGIBLE;
+    if (!await paidRightsEnded(db, clerkUserId, atIso)) return INELIGIBLE;
+    if (await paidCheckoutPending(db, clerkUserId, at)) return INELIGIBLE;
+    if (free) return ELIGIBLE;
+    // The Free offer is shown only while new admissions are open.
+    if (!await switches.admissionOpen(clerkUserId)) return INELIGIBLE;
+    if (!await switches.inviteRequired(clerkUserId)) return ELIGIBLE;
+    const invite = await getFreeTierInvite(db, clerkUserId);
+    if (!invite) return { eligible: false, reason: 'invite_required' };
+    return invite.consumedAt ? INELIGIBLE : ELIGIBLE;
+  }
+
   return {
-    /**
-     * Read-only: whether provisioning would admit or continue this owner on the
-     * free plan (ignoring the global ceiling, which `provision` answers as
-     * busy). The onboarding journey uses it to offer the free plan instead of
-     * checkout. Writes nothing and takes no locks.
-     */
+    /** The onboarding journey offers the free plan instead of checkout from it (see `eligibility`). */
+    eligibility,
+
+    /** `eligibility` as a boolean, for billing status and checkout. */
     async isEligible(clerkUserId: string, runtimeSlot: string = FREE_RUNTIME_SLOT): Promise<boolean> {
-      if (runtimeSlot !== FREE_RUNTIME_SLOT) return false;
-      const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
-      if (current && current.substrate !== 'metal') return false;
-      const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
-        .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
-      const free = entitlement?.source === 'free';
-      const at = now();
-      const atIso = at.toISOString();
-      // The same order as admission, so the journey, billing status, and provisioning agree.
-      if (entitlement && !free && !await storedEntitlementEnded(db, clerkUserId, atIso)) return false;
-      // A metal runtime without a free entitlement belongs to another plan.
-      if (!free && current && current.status !== 'failed') return false;
-      if (await hasOtherLiveRuntime(db, clerkUserId)) return false;
-      if (!await paidRightsEnded(db, clerkUserId, atIso)) return false;
-      if (await paidCheckoutPending(db, clerkUserId, at)) return false;
-      if (free) return true;
-      // The Free offer is shown only while new admissions are open.
-      if (!await switches.admissionOpen(clerkUserId)) return false;
-      if (!await switches.inviteRequired(clerkUserId)) return true;
-      const invite = await getFreeTierInvite(db, clerkUserId);
-      return Boolean(invite && !invite.consumedAt);
+      return (await eligibility(clerkUserId, runtimeSlot)).eligible;
     },
 
     /**

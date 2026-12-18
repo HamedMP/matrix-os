@@ -654,7 +654,7 @@ export function createApp(deps: {
     db, appOrigin: journeyAppOrigin, env: appEnv,
     maxProvisionAttempts: Number(appEnv.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || 3,
     settlingWindowMs: Number(appEnv.BILLING_SETTLING_WINDOW_MS) || undefined,
-    resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+    resolveFreePlanEligibility: deps.freeTier?.provisioner?.eligibility,
   };
   app.route('/', createJourneyRoutes({
     ...journeyLoaderConfig,

@@ -139,7 +139,7 @@ describe('/billing/status for the free plan on metal', () => {
     // 2. BootSequence then follows the journey, which starts the free build.
     const journey = createJourneyRoutes({
       db, resolveUserId: async () => OWNER, appOrigin: 'https://app.matrix-os.com', env: {}, maxProvisionAttempts: 3,
-      now: () => NOW, resolveFreePlanEligibility: freeProvisioner().isEligible,
+      now: () => NOW, resolveFreePlanEligibility: freeProvisioner().eligibility,
       provisionRuntime: async () => {
         await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, NOW));
         await insertUserMachine(db, {

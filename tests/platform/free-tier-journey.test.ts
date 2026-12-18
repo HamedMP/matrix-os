@@ -179,7 +179,7 @@ describe('onboarding journey on the free plan', () => {
       db,
       resolveUserId: async () => OWNER,
       provisionRuntime,
-      resolveFreePlanEligibility: freeTier?.provisioner?.isEligible,
+      resolveFreePlanEligibility: freeTier?.provisioner?.eligibility,
       reconcileStaleRuntime: freeTier?.provisioner?.reconcileStaleRuntime,
       appOrigin: APP_ORIGIN,
       env: {},
