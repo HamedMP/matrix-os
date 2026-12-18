@@ -119,7 +119,7 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let oauth: CustomMcpOAuthManager;
   let now: Date;
   let savedProjection: CustomMcpServerProjection | null;
-  let projectionFailure: "offline" | "lost_ack" | "partition" | undefined;
+  let projectionFailure: "offline" | "lost_ack" | "partition" | "drop_after_push" | "reject_push" | undefined;
   const encryptionKey = Buffer.alloc(32, 9);
 
   beforeEach(async () => {
@@ -135,8 +135,9 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
       projection: {
         upsert: async (_owner, row) => {
-          if (projectionFailure === "offline") throw new Error("Owner unreachable");
+          if (projectionFailure === "offline" || projectionFailure === "reject_push") throw new Error("Owner unreachable");
           savedProjection = row;
+          if (projectionFailure === "drop_after_push") projectionFailure = "partition";
           if (projectionFailure === "lost_ack" || projectionFailure === "partition") throw new Error("Response lost");
         },
         remove: async () => { savedProjection = null; },
@@ -267,6 +268,18 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(savedProjection).toMatchObject({ id: serverId, revision: original.revision + 1 });
     await expect(finish()).rejects.toThrow();
     expect((await current()).revision).toBe(original.revision + 1);
+
+    // A later authorization can open before a lost push is reconciled.
+    // Repair keeps that state valid exactly once for the unchanged grant.
+    const interrupted = await begin();
+    projectionFailure = "partition";
+    await expect(interrupted()).rejects.toThrow();
+    const next = await begin();
+    projectionFailure = undefined;
+    expect((await broker.getPreset(userId, "posthog_oauth"))?.revision).toBe(original.revision + 2);
+    await next();
+    await expect(next()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 3);
   });
 
   it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {

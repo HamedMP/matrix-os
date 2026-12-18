@@ -34,7 +34,7 @@ export interface PostHogReconnect {
 
 export interface CustomMcpCredential {
   /** Fingerprint only. Never persist a second access token while switching grants. */
-  pendingPostHogProjection?: { revision: number; digest: string; startedAt: number };
+  pendingPostHogProjection?: { revision: number; digest: string; observedDigest?: string; startedAt: number };
   pendingPostHog?: { revision: number; oauth: NonNullable<CustomMcpCredential["oauth"]> };
   authorization?: string;
   oauth?: {
@@ -346,10 +346,22 @@ export class CustomMcpBroker {
       // This independently committed reservation survives a lost POST and GET
       // (or a crash before COMMIT). The old grant and policy remain authoritative.
       const candidate = toProjection({ ...this.publicServer(row), ...update, revision: row.revision + 1 });
+      const active = this.readCredential(input.userId, row);
+      const previous = active.pendingPostHogProjection;
+      let observedDigest: string | undefined;
+      if (previous?.revision === row.revision) {
+        // A second callback can fail before it reaches the owner. Keep the
+        // exact prior write we actually saw, never an unbounded attempt list.
+        const local = await this.options.projection.read?.(input.userId, row.id);
+        if (!local) throw new CustomMcpBrokerError("upstream");
+        if (local.revision !== row.revision) {
+          if (!this.ownsStagedPolicy(row, previous, local)) throw new CustomMcpBrokerError("conflict");
+          observedDigest = customMcpArgumentsDigest({ ...local });
+        }
+      }
       const reserved = await this.saveProjectionWitness(row, {
-        ...this.readCredential(input.userId, row),
-        pendingPostHogProjection: { revision: row.revision, digest: customMcpArgumentsDigest({ ...candidate }),
-          startedAt: (this.options.now?.() ?? new Date()).getTime() },
+        ...active, pendingPostHogProjection: { revision: row.revision, digest: customMcpArgumentsDigest({ ...candidate }),
+          observedDigest, startedAt: now.getTime() },
       });
       return this.commitProjected(reserved, { ...update, encryptedCredentials: replacement.encryptedCredentials });
     }
@@ -384,12 +396,24 @@ export class CustomMcpBroker {
     return snapshot;
   }
 
+  private ownsStagedPolicy(row: CustomMcpServerBrokerRow,
+    attempt: NonNullable<CustomMcpCredential["pendingPostHogProjection"]>, local: CustomMcpServerProjection): boolean {
+    if (local.revision !== row.revision + 1 || row.revision !== attempt.revision) return false;
+    // Recovery itself can reach the owner and lose both responses. In that
+    // case the old, authoritative policy is already there at the next revision.
+    // Use persisted MCP tool names. Core may expose them as virtual actions.
+    const restored = toProjection({ ...this.publicServer(row), tools: row.tools, revision: row.revision + 1 });
+    if (isDeepStrictEqual(local, restored)) return true;
+    const digest = customMcpArgumentsDigest({ ...local });
+    return digest === attempt.digest || digest === attempt.observedDigest;
+  }
+
   private async reconcilePostHog(userId: string, row: CustomMcpServerBrokerRow): Promise<CustomMcpServerBrokerRow> {
     if (row.user_id !== userId || row.preset_id !== POSTHOG_OAUTH_SERVICE_ID || row.auth_mode !== "oauth"
       || !row.enabled || row.status !== "ready" || !row.encrypted_credentials) return row;
     const credential = this.readCredential(userId, row);
     const attempt = credential.pendingPostHogProjection;
-    if (!attempt || attempt.revision !== row.revision || credential.pendingPostHog
+    if (!attempt || attempt.revision !== row.revision
       || credential.oauth?.removing || credential.oauth?.refreshing) return row;
     let local: CustomMcpServerProjection | null | undefined;
     try {
@@ -408,9 +432,15 @@ export class CustomMcpBroker {
     }
     // Never trust a newer local policy as authorization. Only repair our own
     // uncommitted write, at its monotonic revision, with the still-active DB policy.
-    if (local.revision !== row.revision + 1 || customMcpArgumentsDigest({ ...local }) !== attempt.digest) return row;
+    if (!this.ownsStagedPolicy(row, attempt, local)) return row;
+    // The grant is unchanged. Preserve a newer consent for that grant across
+    // this policy-only bump, without extending its deadline or restoring used state.
+    const pending = clean.pendingPostHog;
+    const expires = Date.parse(pending?.oauth.stateExpiresAt ?? "");
+    const pendingPostHog = pending?.revision === row.revision && expires > (this.options.now?.() ?? new Date()).getTime()
+      ? { ...pending, revision: row.revision + 1 } : undefined;
     return this.commitProjected(row, { encryptedCredentials: encryptCustomMcpCredential(
-      clean, this.options.encryptionKey, { userId, serverId: row.id },
+      { ...clean, pendingPostHog }, this.options.encryptionKey, { userId, serverId: row.id },
     ) });
   }
 
