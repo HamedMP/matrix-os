@@ -81,6 +81,7 @@ function isTrustedConnectUrl(value: string, serviceId: string): boolean {
     if (serviceId === POSTHOG_OAUTH_SERVICE_ID) {
       return url.origin === "https://oauth.posthog.com" && url.pathname === "/oauth/authorize/";
     }
+    if (serviceId === "figma") return url.origin === "https://www.figma.com" && url.pathname === "/oauth";
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
     return url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1

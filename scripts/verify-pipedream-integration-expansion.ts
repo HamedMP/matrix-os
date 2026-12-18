@@ -11,7 +11,7 @@ import { executeIntegrationAction } from "../packages/gateway/src/integrations/r
 import { getAction, getService } from "../packages/gateway/src/integrations/registry.js";
 import { bindDiscoveredComponentKey } from "./lib/pipedream-integration-verification.js";
 
-const REQUIRED = ["google_docs", "notion", "figma", "jira", "stripe"] as const;
+const REQUIRED = ["google_docs", "notion", "jira", "stripe"] as const;
 const clientId = process.env.PIPEDREAM_CLIENT_ID;
 const clientSecret = process.env.PIPEDREAM_CLIENT_SECRET;
 const projectId = process.env.PIPEDREAM_PROJECT_ID;

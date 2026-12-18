@@ -92,7 +92,8 @@ import {
   createLaunchReadinessService,
   createPlatformLaunchEvidenceLoader,
 } from './launch-readiness.js';
-import { createLaunchReadinessRoutes, isIntegrationCutoverReady, type IntegrationCutoverRuntime } from './launch-readiness-routes.js';
+import { createLaunchReadinessRoutes } from './launch-readiness-routes.js';
+import { isIntegrationCutoverReady, type IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { mountHostBundleRoutes } from './host-bundle-composition.js';
 import { createPrivatePreviewRoutes } from './private-preview-routes.js';
 import { createPrivatePreviewAccess } from './private-preview-wiring.js';

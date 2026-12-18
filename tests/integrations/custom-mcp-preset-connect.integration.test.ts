@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
 import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
 import { decryptCustomMcpOAuthState } from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
@@ -6,6 +6,7 @@ import { createIntegrationRoutes } from "../../packages/gateway/src/integrations
 import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
 import { createManagedPresetLifecycle } from "../../packages/platform/src/managed-preset-lifecycle.js";
 import { createPlatformDb, type PlatformDb } from "../../packages/gateway/src/platform-db.js";
+import type { CustomMcpServerProjection } from "../../packages/gateway/src/integrations/custom-mcp/types.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
 import { CustomMcpOAuthManager } from "../../packages/gateway/src/integrations/custom-mcp/oauth.js";
 import { RemoteMcpClient, type RemoteMcpRequest } from "../../packages/gateway/src/integrations/custom-mcp/client.js";
@@ -117,6 +118,8 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let broker: CustomMcpBroker;
   let oauth: CustomMcpOAuthManager;
   let now: Date;
+  let savedProjection: CustomMcpServerProjection | null;
+  let projectionFailure: "offline" | "lost_ack" | "partition" | "drop_after_push" | "reject_push" | undefined;
   const encryptionKey = Buffer.alloc(32, 9);
 
   beforeEach(async () => {
@@ -124,11 +127,25 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     await db.migrate();
     userId = (await db.createUser({ clerkId: "member", handle: "member", displayName: "Member", email: "m@example.test", containerId: "member" })).id;
     vendors = new FakeVendors();
+    savedProjection = null;
+    projectionFailure = undefined;
     now = new Date();
     const registeredClients = RegisteredMcpOAuthClients.fromEnv({ MCP_OAUTH_GITHUB_CLIENT_ID: "gh-app", MCP_OAUTH_GITHUB_CLIENT_SECRET: GITHUB_SECRET });
     oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients });
     broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
-      projection: { upsert: async () => {}, remove: async () => {} },
+      projection: {
+        upsert: async (_owner, row) => {
+          if (projectionFailure === "offline" || projectionFailure === "reject_push") throw new Error("Owner unreachable");
+          savedProjection = row;
+          if (projectionFailure === "drop_after_push") projectionFailure = "partition";
+          if (projectionFailure === "lost_ack" || projectionFailure === "partition") throw new Error("Response lost");
+        },
+        remove: async () => { savedProjection = null; },
+        read: async (owner, id) => {
+          if (projectionFailure === "offline" || projectionFailure === "partition") throw new Error("Owner unreachable");
+          return owner === userId && savedProjection?.id === id ? savedProjection : null;
+        },
+      },
       client: new RemoteMcpClient({ requester: vendors.mcp }),
       resolveOAuthAuthorization: (owner, row) => oauth.resolveAuthorization(owner, row) });
     app = createCustomMcpRoutes({ broker, oauth, catalog: registeredClients, resolveUserId: async () => userId });
@@ -177,6 +194,92 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     const listed = await (await app.request("/")).text();
     expect(listed).not.toContain(GITHUB_SECRET);
     expect(listed).not.toContain("github-access-token");
+  });
+
+  it("keeps the original PostHog grant until a one-use replacement and its tools are both ready", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const begin = async () => {
+      const response = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(response.url, "posthog");
+      return (value = code) => lifecycle.oauth.complete(state, value);
+    };
+    const { serverId } = await (await begin())();
+    const current = async () => (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const original = await current();
+    const authority = await broker.getPresetWriteAuthorization(userId, "posthog_oauth");
+    const stillUsable = async () => {
+      const row = await current();
+      expect(row).toMatchObject({ status: "ready", enabled: true, revision: original.revision, url: original.url });
+      expect(await broker.getPresetWriteAuthorization(userId, "posthog_oauth")).toEqual(authority);
+      expect(await oauth.resolveAuthorization(userId, row)).toMatch(/^Bearer /);
+    };
+    const abandoned = await begin();
+    await stillUsable();
+    const rejected = await begin();
+    await expect(abandoned()).rejects.toThrow();
+    await expect(rejected("bad-code")).rejects.toThrow();
+    await expect(rejected()).rejects.toThrow();
+    await stillUsable();
+    const unavailable = await begin();
+    const failDiscovery = vi.spyOn(RemoteMcpClient.prototype, "discover").mockRejectedValueOnce(new Error("No tools"));
+    try {
+      await expect(unavailable()).rejects.toThrow("No tools");
+    } finally {
+      failDiscovery.mockRestore();
+    }
+    await stillUsable();
+    const offline = await begin();
+    const originalProjection = savedProjection;
+    projectionFailure = "offline";
+    await expect(offline()).rejects.toThrow();
+    // A failed recovery probe must not hide the original connection from Settings.
+    await expect(broker.getPreset(userId, "posthog_oauth")).resolves.toMatchObject({ id: serverId, revision: original.revision });
+    projectionFailure = undefined;
+    await expect(offline()).rejects.toThrow();
+    await stillUsable();
+    expect(savedProjection).toEqual(originalProjection);
+    expect((await current()).discovered_at).toEqual(original.discovered_at);
+    // A second consent can start after the token exchange and before the
+    // first tool catalog returns. Only that second state can still commit.
+    const stale = await begin();
+    let finish: Awaited<ReturnType<typeof begin>> | undefined;
+    const discover = RemoteMcpClient.prototype.discover;
+    const slow = vi.spyOn(RemoteMcpClient.prototype, "discover").mockImplementationOnce(
+      async function (this: RemoteMcpClient, ...args) {
+        finish = await begin();
+        return discover.apply(this, args);
+      });
+    try {
+      await expect(stale()).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      slow.mockRestore();
+    }
+    await stillUsable();
+    if (!finish) throw new Error("Replacement consent did not start");
+    // The owner persisted the exact candidate but its response never arrived.
+    projectionFailure = "lost_ack";
+    await finish();
+    projectionFailure = undefined;
+    expect(savedProjection).toMatchObject({ id: serverId, revision: original.revision + 1 });
+    await expect(finish()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 1);
+
+    // A later authorization can open before a lost push is reconciled.
+    // Repair keeps that state valid exactly once for the unchanged grant.
+    const interrupted = await begin();
+    projectionFailure = "partition";
+    await expect(interrupted()).rejects.toThrow();
+    const next = await begin();
+    projectionFailure = undefined;
+    expect((await broker.getPreset(userId, "posthog_oauth"))?.revision).toBe(original.revision + 2);
+    await next();
+    await expect(next()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 3);
   });
 
   it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {

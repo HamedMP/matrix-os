@@ -178,6 +178,8 @@ export interface UpdateCustomMcpServerInput {
   status?: CustomMcpStatus;
   tools?: CustomMcpTool[];
   encryptedCredentials?: string | null;
+  /** When supplied, fence a policy write against simultaneous credential rotation. */
+  expectedEncryptedCredentials?: string | null;
   pendingExpiresAt?: Date | null;
   actionRequiredReason?: string | null;
   discoveredAt?: Date;
@@ -229,6 +231,7 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
     userId: string,
     revision: number,
     update: UpdateCustomMcpServerInput,
+    beforeCommit?: (candidate: CustomMcpServer, row: CustomMcpServerBrokerRow) => Promise<void>,
   ): Promise<CustomMcpServer | null>;
   updateCustomMcpCredentials(
     id: string,
@@ -839,6 +842,7 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       userId: string,
       revision: number,
       update: UpdateCustomMcpServerInput,
+      beforeCommit?: (candidate: CustomMcpServer, row: CustomMcpServerBrokerRow) => Promise<void>,
     ): Promise<CustomMcpServer | null> {
       const values: Record<string, unknown> = {
         revision: sql`revision + 1`,
@@ -857,15 +861,26 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       if (update.actionRequiredReason !== undefined) values.action_required_reason = update.actionRequiredReason;
       if (update.discoveredAt !== undefined) values.discovered_at = update.discoveredAt;
 
-      const row = await kysely
-        .updateTable("custom_mcp_servers")
-        .set(values as never)
-        .where("id", "=", id)
-        .where("user_id", "=", userId)
-        .where("revision", "=", revision)
-        .returningAll()
-        .executeTakeFirst();
-      return row ? publicCustomMcpServer(row) : null;
+      const save = async (writer: Kysely<PlatformDatabase>) => {
+        let query = writer
+          .updateTable("custom_mcp_servers")
+          .set(values as never)
+          .where("id", "=", id)
+          .where("user_id", "=", userId)
+          .where("revision", "=", revision);
+        if (update.expectedEncryptedCredentials !== undefined) {
+          const encrypted = update.expectedEncryptedCredentials;
+          query = query.where("encrypted_credentials", encrypted === null ? "is" : "=", encrypted);
+        }
+        const row = await query.returningAll().executeTakeFirst();
+        if (!row) return null;
+        const candidate = publicCustomMcpServer(row);
+        if (beforeCommit) await beforeCommit(candidate, row);
+        return candidate;
+      };
+      // Only a reconnect needs to hold the winning row until the owner's
+      // bounded projection write completes. Ordinary mutations stay one query.
+      return beforeCommit ? kysely.transaction().execute(save) : save(kysely);
     },
 
     async deleteCustomMcpServer(id: string, userId: string): Promise<boolean> {

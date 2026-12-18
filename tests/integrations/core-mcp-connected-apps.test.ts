@@ -45,34 +45,34 @@ describe("Connect Apps adapter", () => {
 
   it("lets a dispatched write finish and report its real result after the caller cancels", async () => {
     // Fault: Core reports "cancelled" while the provider write still lands, inviting a duplicate retry.
-    const { db, connectionId } = store("figma");
+    const { db, connectionId } = store("google_docs");
     const provider = deferred();
     let dispatched = 0;
     const apps = createCoreConnectedApps({ db, pipedream: {} as PipedreamConnectClient,
       execute: () => { dispatched++; return provider.promise; } });
     const controller = new AbortController();
-    const call = apps.call({ userId, connectionId, action: "post_comment",
-      arguments: { fileKey: "F", message: "hi" }, signal: controller.signal });
+    const call = apps.call({ userId, connectionId, action: "create_document",
+      arguments: { title: "Draft" }, signal: controller.signal });
     await new Promise(resolve => setImmediate(resolve));
     controller.abort();
-    provider.resolve({ data: { id: "comment-1" } });
-    await expect(call).resolves.toEqual({ id: "comment-1" });
+    provider.resolve({ data: { id: "document-1" } });
+    await expect(call).resolves.toEqual({ id: "document-1" });
     expect(dispatched).toBe(1);
   });
 
   it("abandons a cancelled read and never dispatches after cancellation", async () => {
-    const { db, connectionId } = store("figma");
+    const { db, connectionId } = store("google_docs");
     const provider = deferred();
     let dispatched = 0;
     const apps = createCoreConnectedApps({ db, pipedream: {} as PipedreamConnectClient,
       execute: () => { dispatched++; return provider.promise; } });
     const controller = new AbortController();
-    const read = apps.call({ userId, connectionId, action: "get_file", arguments: { fileKey: "F" }, signal: controller.signal });
+    const read = apps.call({ userId, connectionId, action: "get_document", arguments: { documentId: "F" }, signal: controller.signal });
     await new Promise(resolve => setImmediate(resolve));
     controller.abort();
     await expect(read).rejects.toBeDefined();
 
-    await expect(apps.call({ userId, connectionId, action: "post_comment", arguments: { fileKey: "F", message: "x" },
+    await expect(apps.call({ userId, connectionId, action: "create_document", arguments: { title: "Draft" },
       signal: AbortSignal.abort() })).rejects.toBeDefined();
     expect(dispatched).toBe(1);
   });
@@ -85,13 +85,13 @@ describe("Connect Apps adapter", () => {
     expect(update.$schema).toBeUndefined();
     expect(update.properties.dueOn!.anyOf?.map(entry => entry.type)).toContain("null");
 
-    const figma = await createCoreConnectedApps({ db: store("figma").db, pipedream: {} as PipedreamConnectClient }).list(userId);
-    expect(figma[0]!.tools.find(tool => tool.name === "get_file")!.inputSchema).toMatchObject({ type: "object", required: ["fileKey"] });
-    expect(JSON.stringify(figma)).not.toContain("owner@example.test");
+    const docs = await createCoreConnectedApps({ db: store("google_docs").db, pipedream: {} as PipedreamConnectClient }).list(userId);
+    expect(docs[0]!.tools.find(tool => tool.name === "get_document")!.inputSchema).toMatchObject({ type: "object", required: ["documentId"] });
+    expect(JSON.stringify(docs)).not.toContain("owner@example.test");
   });
 
   it("refuses inherited property names as actions", async () => {
-    const { db, connectionId } = store("figma");
+    const { db, connectionId } = store("google_docs");
     const apps = createCoreConnectedApps({ db, pipedream: {} as PipedreamConnectClient,
       execute: async () => { throw new Error("must not dispatch"); } });
     await expect(apps.call({ userId, connectionId, action: "constructor", signal: new AbortController().signal }))

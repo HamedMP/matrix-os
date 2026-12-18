@@ -35,7 +35,7 @@ function validate(overrides: Record<string, string>) {
   });
 }
 
-function deploy(enabled: boolean) {
+function deploy(enabled: boolean, overrides: Record<string, string> = {}) {
   // Run the actual deployment command with a shell stub; never contact GCP.
   const script = step('Deploy tagged revision').split('candidate_url=')[0];
   return spawnSync('bash', ['-c', `gcloud() { if [ "$2 $3" = "services describe" ]; then return 1; fi; printf '%s\\n' "$@"; }\n${script}\nprintf '%s\\n' "$deploy_json"`], {
@@ -53,11 +53,43 @@ function deploy(enabled: boolean) {
       SLACK_ENABLED: 'false', METAL_HOSTS_ENABLED: '0', MATRIX_FREE_TIER_ENABLED: '0', MATRIX_FREE_TIER_SLEEP_ENABLED: '0', SLACK_TOKEN_ENCRYPTION_KEY_VERSION: '1',
       WHATSAPP_ADMISSION_MODE: 'allowlist', WHATSAPP_BUSINESS_PHONE_NUMBER: '',
       CUSTOM_MCP_ENABLED: String(enabled), MCP_OAUTH_CLIENT_ID: '', MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION: '1',
-      MCP_OAUTH_CALLBACK_URL: 'https://app.example.com/api/mcp-servers/oauth/callback' },
+      FIGMA_OAUTH_CLIENT_SECRET_VERSION: '1',
+      POSTHOG_REST_US_CLIENT_ID: '', POSTHOG_REST_US_CLIENT_SECRET_VERSION: '',
+      POSTHOG_REST_EU_CLIENT_ID: '', POSTHOG_REST_EU_CLIENT_SECRET_VERSION: '',
+      MCP_OAUTH_CALLBACK_URL: 'https://app.example.com/api/mcp-servers/oauth/callback', ...overrides },
   });
 }
 
 describe('Custom MCP Cloud Run deployment', () => {
+  it('binds only installed PostHog regions with separate pinned secrets when enabled', () => {
+    const us = { POSTHOG_REST_US_CLIENT_ID: 'us-client', POSTHOG_REST_US_CLIENT_SECRET_VERSION: '3' };
+    const eu = { POSTHOG_REST_EU_CLIENT_ID: 'eu-client', POSTHOG_REST_EU_CLIENT_SECRET_VERSION: '7' };
+    for (const key of Object.keys({ ...us, ...eu })) expect(workflow.jobs.deploy.env[key]).toContain(`vars.${key}`);
+    const result = deploy(true, { ...us, ...eu });
+    expect(result.status, result.stderr).toBe(0);
+    const args = result.stdout.trim().split('\n');
+    expect(args[args.indexOf('--set-env-vars') + 1].split('|')).toEqual(expect.arrayContaining([
+      'POSTHOG_REST_US_CLIENT_ID=us-client', 'POSTHOG_REST_EU_CLIENT_ID=eu-client']));
+    expect(args[args.indexOf('--set-secrets') + 1].split(',')).toEqual(expect.arrayContaining([
+      'POSTHOG_REST_US_CLIENT_SECRET=posthog-rest-us-client-secret:3',
+      'POSTHOG_REST_EU_CLIENT_SECRET=posthog-rest-eu-client-secret:7']));
+    const single = deploy(true, eu);
+    expect(single.status, single.stderr).toBe(0);
+    expect(single.stdout).not.toContain('POSTHOG_REST_US_');
+    expect(single.stdout).toContain('POSTHOG_REST_EU_CLIENT_ID=eu-client');
+    const disabled = deploy(false, us);
+    expect(disabled.status, disabled.stderr).toBe(0);
+    expect(disabled.stdout).not.toContain('POSTHOG_REST_');
+  });
+
+  it.each([['id', ''], ['', '2'], ['id', 'latest'], ['id', '0'], ['id|INJECT=true', '3']])(
+    'rejects incomplete or unsafe PostHog regional bindings before a build (%s, %s)', (id, version) => {
+      const result = validate({ CUSTOM_MCP_ENABLED: 'true', MCP_OAUTH_CALLBACK_URL: 'https://app.example.com/api/mcp-servers/oauth/callback',
+        POSTHOG_REST_US_CLIENT_ID: id, POSTHOG_REST_US_CLIENT_SECRET_VERSION: version });
+      expect(result.status).toBe(1);
+      expect(result.stderr).not.toContain('INJECT');
+    });
+
   it('keeps fixture environment names aligned with workflow inputs', () => {
     expect(Object.keys(baseEnv).filter((name) => !(name in workflow.jobs.deploy.env))).toEqual([]);
   });
@@ -120,6 +152,15 @@ describe('Custom MCP Cloud Run deployment', () => {
     `], { encoding: 'utf8', env: { PATH: process.env.PATH, ...baseEnv,
       MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION: '1', TEST_STATE: String(state), TEST_MEMBER: String(member) } });
     expect(result.status, result.stderr).toBe(status);
+  });
+
+  it('requires a pinned Figma secret version when a client is installed', () => {
+    const env = { CUSTOM_MCP_ENABLED: 'true', FIGMA_OAUTH_CLIENT_ID: 'figma_client',
+      MCP_OAUTH_CALLBACK_URL: 'https://app.example.com/api/mcp-servers/oauth/callback' };
+    expect(validate({ ...env, FIGMA_OAUTH_CLIENT_SECRET_VERSION: '17' }).status).toBe(0);
+    for (const version of ['latest', '0', '1,OTHER=unrelated:1']) {
+      expect(validate({ ...env, FIGMA_OAUTH_CLIENT_SECRET_VERSION: version }).status).not.toBe(0);
+    }
   });
 
   it('refuses an unavailable replacement, wrong revision or failed cutover check before promotion', () => {

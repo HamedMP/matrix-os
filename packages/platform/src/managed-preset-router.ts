@@ -6,12 +6,22 @@ export function createManagedPresetRouter(brokers: Readonly<Record<string, Manag
     return brokers[id]!;
   };
   const unique = [...new Set(Object.values(brokers))];
+  const updateConnection = async (operation: (broker: ManagedMcpPresetBroker) => Promise<string | null> | undefined) => {
+    for (const broker of unique) {
+      const serviceId = await operation(broker);
+      if (serviceId) return serviceId;
+    }
+    return null;
+  };
   return {
+    isServiceAvailable: serviceId => brokers[serviceId]?.isServiceAvailable?.(serviceId) ?? true,
+    refresh: (userId, connectionId) => updateConnection(broker => broker.refresh?.(userId, connectionId)),
+    rename: (userId, connectionId, label) => updateConnection(broker => broker.rename?.(userId, connectionId, label)),
     listConnections: async userId => (await Promise.all(unique.map(b => b.listConnections(userId)))).flat(),
     listActionCapabilities: async (userId, serviceId) => brokers[serviceId]?.listActionCapabilities?.(userId, serviceId) ?? null,
     listAvailableActions: async (userId, serviceId) => brokers[serviceId]?.listAvailableActions(userId, serviceId) ?? null,
     listAvailableActionParams: async (userId, serviceId) => brokers[serviceId]?.listAvailableActionParams(userId, serviceId) ?? null,
-    connect: (userId, service) => select(service).connect(userId, service),
+    connect: (userId, service, label) => select(service).connect(userId, service, label),
     call: input => select(input.service).call(input),
     disconnect: async (userId, connectionId) => {
       for (const b of unique) if (await b.disconnect(userId, connectionId)) return true;

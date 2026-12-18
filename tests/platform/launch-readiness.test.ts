@@ -354,7 +354,13 @@ describe('platform/launch-readiness', () => {
     try {
       const base = { db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret',
         env: { K_REVISION: revision } as NodeJS.ProcessEnv };
-      const runtime = { registered: vi.fn((service: string) => service === 'posthog_oauth') };
+      const runtime = {
+        figmaConfigured: false, registered: vi.fn((_service: string) => true),
+        broker: {
+          isServiceAvailable: vi.fn((service: string) => service === 'figma'),
+          isPostHogRestAvailable: vi.fn((_region: 'us' | 'eu') => false),
+        },
+      };
       const integrations = new Hono().post('/connect', c => c.text('ok')).post('/call', c => c.text('ok'));
       const app = createApp({ ...base, integrationCutover: runtime, integrationRoutes: integrations,
         internalIntegrationRoutes: integrations, customMcpRoutes: new Hono().get('/oauth/callback', c => c.text('ok')),
@@ -369,20 +375,57 @@ describe('platform/launch-readiness', () => {
       await sql`INSERT INTO connected_services VALUES ('figma','revoked','old'),('posthog','active',''),('other','active','x')`.execute(db.executor);
       await check(200);
       await sql`INSERT INTO connected_services VALUES ('posthog','active',' ')`.execute(db.executor);
-      await check(503, createApp(base));
+      await check(503);
+      await sql`INSERT INTO connected_services VALUES ('posthog','expired','private-legacy-id')`.execute(db.executor);
+      await check(503);
+      runtime.broker.isServiceAvailable.mockReturnValue(true);
+      await check(503, createApp({ ...base, integrationCutover: runtime }));
       runtime.registered.mockReturnValueOnce(false);
       await check(503);
-      await check(503, createApp({ ...base, integrationCutover: runtime }));
       await check(200);
-      await sql`UPDATE connected_services SET status = 'revoked'`.execute(db.executor);
-      await sql`CREATE TABLE custom_mcp_servers(preset_id text, status text, discovered_at timestamptz)`.execute(db.executor);
-      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_oauth','pending',NULL)`.execute(db.executor);
-      await check(200, createApp(base));
-      await sql`UPDATE custom_mcp_servers SET discovered_at = now(), status = 'disabled'`.execute(db.executor);
-      await check(503, createApp(base));
+      await sql`INSERT INTO connected_services VALUES ('figma','active','private-figma-id')`.execute(db.executor);
+      await check(503);
+      runtime.figmaConfigured = true;
       await check(200);
       await sql`ALTER TABLE connected_services RENAME COLUMN status TO unreadable`.execute(db.executor);
       await check(503);
+    } finally {
+      await destroyTestPlatformDb(db);
+    }
+  });
+
+  it('requires only previously activated grants, including an expired regional authorization', async () => {
+    const { db } = await createTestPlatformDb();
+    try {
+      await sql`CREATE TABLE custom_mcp_servers(preset_id text, status text, discovered_at timestamptz)`.execute(db.executor);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_rest_eu','auth_required',NULL),('figma_rest','pending',NULL)`.execute(db.executor);
+      const runtime = { figmaConfigured: false, registered: vi.fn((_service: string) => true), broker: {
+        isServiceAvailable: vi.fn((_service: string) => false),
+        isPostHogRestAvailable: vi.fn((_region: 'us' | 'eu') => false),
+      } };
+      const integrations = new Hono().post('/connect', c => c.text('ok')).post('/call', c => c.text('ok'));
+      const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret',
+        env: { K_REVISION: revision } as NodeJS.ProcessEnv, integrationCutover: runtime, integrationRoutes: integrations,
+        internalIntegrationRoutes: integrations, customMcpRoutes: new Hono().get('/oauth/callback', c => c.text('ok')),
+        internalCustomMcpRoutes: new Hono().post('/core/call', c => c.text('ok')) });
+      const status = async () => (await app.request(cutover, { headers })).status;
+      expect(await status()).toBe(200);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_oauth','ready',now())`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isServiceAvailable.mockReturnValue(true);
+      expect(await status()).toBe(200);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_rest_us','action_required',now())`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isPostHogRestAvailable.mockImplementation(region => region === 'us');
+      expect(await status()).toBe(200);
+      await sql`UPDATE custom_mcp_servers SET discovered_at = now() WHERE preset_id = 'posthog_rest_eu'`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isPostHogRestAvailable.mockReturnValue(true);
+      expect(await status()).toBe(200);
+      await sql`UPDATE custom_mcp_servers SET discovered_at = now(), status = 'disabled' WHERE preset_id = 'figma_rest'`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.figmaConfigured = true;
+      expect(await status()).toBe(200);
     } finally {
       await destroyTestPlatformDb(db);
     }

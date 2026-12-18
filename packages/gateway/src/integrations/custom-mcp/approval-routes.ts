@@ -73,7 +73,7 @@ export function createCustomMcpApprovalRoutes(options: {
 
   /** Same resolver as Core call_tool (ambiguity check included), so the approval binds the tool that will run. */
   async function coreTarget(userId: string, service: string, tool: string): Promise<{ serverId: string; toolName: string }> {
-    try { return resolveCoreCallTarget(await options.broker.list(userId), service, tool); }
+    try { return resolveCoreCallTarget(await options.broker.listCoreServers(userId), service, tool); }
     catch (error: unknown) {
       if (error instanceof CoreToolsError) throw new CustomMcpBrokerError(error.code === "not_found" ? "not_found" : "invalid");
       throw error;

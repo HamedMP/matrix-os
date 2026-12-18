@@ -33,3 +33,16 @@ Exercise Web Canvas, Web Desktop, Electron Desktop, Web Mobile, and Native Mobil
 | Provider OAuth callback | Exact registered HTTPS callback. Exchange a validated code only after claiming expiring, owner-bound state. |
 
 The platform starts Matrix-owned routes independently of legacy Pipedream setup. Managed apps use the encrypted credential store and existing owner-bound dispatch. Provider traffic uses fixed HTTPS endpoints, bounded reads, timeouts, and safe errors. No database transaction spans a provider request. Compare-and-swap claims fence token exchanges, refresh, and disconnect. A failed or expired claim cannot publish an active account. Teardown reuses the owner account-deletion path.
+
+
+## OAuth deployment
+
+Register the exact platform `MCP_OAUTH_CALLBACK_URL` for the Matrix Figma REST app. Request `file_content:read`, `file_comments:read`, and `file_comments:write`. Cloud Run takes the client ID from `FIGMA_OAUTH_CLIENT_ID` and the credential from the configured version of `figma-oauth-client-secret`. The tagged platform preview uses the separate `FIGMA_PREVIEW_OAUTH_CLIENT_ID` and `figma-oauth-client-secret-preview` bindings. Configure the preview app for the tagged API callback before using a test account. Leave the Figma cutover deployment pending until those bindings and the applicable provider approval are verified.
+
+For Matrix Core, Figma file tools use the stored provider grant under the existing revision-bound tool policies. Posting a comment requires an owner approval for that exact request. No custom MCP projection or remote MCP registration is required for the Figma REST tools.
+
+## Upgrade safety
+
+Before traffic moves, the tagged platform candidate must report its own revision and the authenticated integration check must pass. The check reads only whether affected connections exist. Non-revoked legacy installations need the corresponding Matrix broker, callback, Connect Apps and Core routes. Previously connected Figma accounts require the configured Figma client. The check must fail closed if installation state is unreadable. It never calls a provider or changes a connection.
+
+The launch-readiness route delegates the database check to the integration module. Keep future bootstrap checks there and extract the preset registry from platform startup before adding further provider wiring.

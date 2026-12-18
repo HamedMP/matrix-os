@@ -146,6 +146,9 @@ export interface IntegrationRoutesOpts {
   broadcast?: IntegrationBroadcast;
   verifiedConnectedWebhook?: VerifiedConnectedWebhookAdmission;
   mcpPresetBroker?: {
+    isServiceAvailable?(serviceId: string): boolean;
+    refresh?(userId: string, connectionId: string): Promise<string | null>;
+    rename?(userId: string, connectionId: string, label: string): Promise<string | null>;
     listConnections(userId: string): Promise<Array<{
       id: string;
       service: string;
@@ -158,7 +161,7 @@ export interface IntegrationRoutesOpts {
     }>>;
     listAvailableActions?(userId: string, serviceId: string): Promise<readonly string[] | null>;
     listAvailableActionParams?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
-    connect(userId: string, service: ServiceDefinition): Promise<{ url: string }>;
+    connect(userId: string, service: ServiceDefinition, label?: string): Promise<{ url: string }>;
     call(input: {
       userId: string;
       service: ServiceDefinition;
@@ -548,9 +551,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     }
 
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
-      if (!mcpPresetBroker) return c.json({ error: "Service connection unavailable" }, 503);
+      if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false) return c.json({ error: "Service connection unavailable" }, 503);
       try {
-        const result = await mcpPresetBroker.connect(uid, def);
+        const result = await mcpPresetBroker.connect(uid, def, label);
         return c.json({ url: result.url, service });
       } catch (err) {
         console.error("[integrations] MCP preset connect failed:", err instanceof Error ? err.message : String(err));
@@ -692,7 +695,6 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     const id = c.req.param("id");
     const result = await requireOwnedService(c, id, uid);
     if (result === "invalid") return c.json({ error: "Invalid ID" }, 400);
-    if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
 
     let body: unknown;
@@ -708,29 +710,42 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Invalid request body", details: parsed.error.issues }, 400);
     }
 
+    const { label } = parsed.data;
     try {
-      await db.updateAccountLabel(id, parsed.data.label);
+      if (!result) {
+        const service = await mcpPresetBroker?.rename?.(uid, id, label);
+        return service ? c.json({ id, account_label: label, service }) : c.json({ error: "Not found" }, 404);
+      }
+      await db.updateAccountLabel(id, label);
     } catch (err) {
       console.error("[integrations] updateAccountLabel failed:", err instanceof Error ? err.message : err);
       return c.json({ error: "Failed to update label" }, 500);
     }
 
-    return c.json({ id, account_label: parsed.data.label, service: result.service });
+    return c.json({ id, account_label: label, service: result.service });
   });
 
   // -----------------------------------------------------------------------
   // POST /:id/refresh -- force token refresh
   // -----------------------------------------------------------------------
 
-  app.post("/:id/refresh", async (c) => {
+  app.post("/:id/refresh", bodyLimit({ maxSize: 1024 }), async (c) => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
     const id = c.req.param("id");
     const result = await requireOwnedService(c, id, uid);
     if (result === "invalid") return c.json({ error: "Invalid ID" }, 400);
-    if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
+    if (result === null) {
+      try {
+        const service = await mcpPresetBroker?.refresh?.(uid, id);
+        return service ? c.json({ id, status: "active", service }) : c.json({ error: "Not found" }, 404);
+      } catch (error: unknown) {
+        console.warn("[integrations] managed refresh failed", error instanceof Error ? error.name : "unknown");
+        return c.json({ error: "Connection unavailable" }, 502);
+      }
+    }
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
 
     if (requiresMatrixReconnect(result)) return c.json({ error: "Reconnect with Matrix" }, 409);

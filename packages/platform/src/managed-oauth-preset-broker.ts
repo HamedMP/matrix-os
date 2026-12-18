@@ -8,7 +8,10 @@ interface Runtime extends Omit<GranolaPresetRuntime, "callSelectedTool"> {
 }
 export function createManagedOAuthPresetBroker(deps: {
   broker: Runtime;
-  oauth: { start(userId: string, serverId: string, options?: { scopes?: readonly string[]; managedWriteAccess?: boolean }): Promise<string> };
+  oauth: {
+    start(userId: string, serverId: string, options?: { scopes?: readonly string[]; managedWriteAccess?: boolean }): Promise<string>;
+    refresh?(userId: string, serverId: string): Promise<void>;
+  };
 }): ManagedMcpPresetBroker {
   const preset = (service: unknown) => {
     const id = service && typeof service === "object" ? (service as { id?: unknown }).id : undefined;
@@ -69,6 +72,17 @@ export function createManagedOAuthPresetBroker(deps: {
       if (!row || row.status !== "ready" || (connectionId && row.id !== connectionId)) throw new Error("Integration account unavailable");
       const plan = planManagedOAuthAction(p.id, actionId, params, row.tools, await authorization(userId, p.id));
       return deps.broker.callManagedPresetTool({ userId, serverId: row.id, presetId: p.id, ...plan });
+    },
+    refresh: async (userId, connectionId) => {
+      if (!deps.oauth.refresh) return null;
+      for (const p of Object.values(MANAGED_INTEGRATIONS)) {
+        const row = await ready(userId, p.id);
+        if (row?.id !== connectionId) continue;
+        if (row.status !== "ready") throw new Error("Integration account unavailable");
+        await deps.oauth.refresh(userId, connectionId);
+        return p.id;
+      }
+      return null;
     },
     disconnect: async (userId, connectionId) => {
       for (const p of Object.values(MANAGED_INTEGRATIONS)) {

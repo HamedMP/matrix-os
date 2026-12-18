@@ -21,7 +21,7 @@ function setup(options: {
   previewResponse?: () => Promise<Response>;
   maxPendingFanOuts?: number;
 } = {}) {
-  const fetchFn = vi.fn(async (url: string) => {
+  const fetchFn = vi.fn(async (url: string, _init?: RequestInit) => {
     if (!url.includes('203.0.113.1') && options.previewResponse) return options.previewResponse();
     return new Response('{}', {
       status: url.includes('203.0.113.1') ? options.primaryStatus ?? 200 : options.previewStatus ?? 200,
@@ -44,6 +44,27 @@ function setup(options: {
 }
 
 describe('Custom MCP projection fan-out to Private Previews', () => {
+  it('publishes a reconnect only to the primary until the broker commits it', async () => {
+    const { projection, hosts } = setup();
+    const primaryOnly = await projection.prepareReconnect('user-id');
+    const server = { id: 'server', revision: 4 };
+    await primaryOnly.upsert(server);
+    await primaryOnly.read(server.id);
+    await projection.drain();
+    expect(hosts()).toEqual(['203.0.113.1', '203.0.113.1']);
+    primaryOnly.committed(server);
+    await projection.drain();
+    expect(hosts()).toEqual(['203.0.113.1', '203.0.113.1', '203.0.113.2']);
+  });
+
+  it('does not queue a failed reconnect for previews', async () => {
+    const { projection, hosts } = setup({ primaryStatus: 503 });
+    const primaryOnly = await projection.prepareReconnect('user-id');
+    await expect(primaryOnly.upsert({ id: 'server', revision: 4 })).rejects.toThrow();
+    await projection.drain();
+    expect(hosts()).toEqual(['203.0.113.1']);
+  });
+
   it('pushes to the primary and then to the owner\'s eligible Private Previews', async () => {
     const { projection, fetchFn, hosts } = setup();
     await projection.upsert('user-id', { id: 'server', revision: 3 });
@@ -115,7 +136,7 @@ describe('Custom MCP projection fan-out to Private Previews', () => {
     await projection.remove('user-id', 'server');
     const previewMethods = () => fetchFn.mock.calls
       .filter(([url]) => String(url).includes('203.0.113.2'))
-      .map(([, init]) => (init as RequestInit).method);
+      .map(([, init]) => init?.method);
     await vi.waitFor(() => expect(previewMethods()).toEqual(['POST']));
     release();
     await projection.drain();
@@ -126,7 +147,7 @@ describe('Custom MCP projection fan-out to Private Previews', () => {
     let releasePrimary!: () => void;
     const heldPrimary = new Promise<void>((resolve) => { releasePrimary = resolve; });
     let primaryCalls = 0;
-    const fetchFn = vi.fn(async (url: string) => {
+    const fetchFn = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes('203.0.113.1')) {
         primaryCalls += 1;
         if (primaryCalls === 1) await heldPrimary;
@@ -149,7 +170,7 @@ describe('Custom MCP projection fan-out to Private Previews', () => {
     await projection.drain();
     const previewMethods = fetchFn.mock.calls
       .filter(([url]) => String(url).includes('203.0.113.2'))
-      .map(([, init]) => (init as RequestInit).method);
+      .map(([, init]) => init?.method);
     expect(previewMethods).toEqual(['POST', 'DELETE']);
   });
 

@@ -3,6 +3,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { remoteMcpCatalogEntryForUrl } from "@matrix-os/contracts/remote-mcp-catalog";
 import { createOAuthDeadline, withinOAuthDeadline, pinnedOAuthRequest as pinnedRequest } from "./oauth-request.js";
 import { resolveCustomMcpOAuthAuthorization } from "./oauth-refresh.js";
@@ -16,7 +17,7 @@ import {
   encryptCustomMcpCredential,
 } from "./crypto.js";
 import { validateCustomMcpUrl } from "./security.js";
-import { CustomMcpBrokerError, CustomMcpRefreshPendingError, isCustomMcpRefreshClaimActive, type CustomMcpCredential } from "./broker.js";
+import { CustomMcpBrokerError, CustomMcpRefreshPendingError, isCustomMcpRefreshClaimActive, type CustomMcpCredential, type PostHogReconnect } from "./broker.js";
 
 const STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -196,7 +197,10 @@ export class CustomMcpOAuthManager {
       ? registeredClientPlan(registered, options?.scopes)
       : await this.discoverPlan(row, existingCredential, now(), request, validateUrl, signal, options?.scopes);
     const { client, clientIssuer, scopes } = plan;
-    const state = encryptCustomMcpOAuthState({ userId, serverId }, this.options.encryptionKey);
+    const reconnect = row.preset_id === POSTHOG_OAUTH_SERVICE_ID && row.enabled && row.status === "ready";
+    const state = encryptCustomMcpOAuthState({
+      userId, serverId, ...(reconnect ? { kind: "posthog_reconnect" } : {}),
+    }, this.options.encryptionKey);
     const verifier = randomBytes(64).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const issuedAt = now();
@@ -205,7 +209,7 @@ export class CustomMcpOAuthManager {
       && existingCredential.oauth?.registeredClient === plan.registeredClient;
     const credential: CustomMcpCredential = {
       oauth: {
-        ...(existingCredential.oauth?.clientIssuer && !sameIssuer ? {} : existingCredential.oauth),
+        ...(reconnect || (existingCredential.oauth?.clientIssuer && !sameIssuer) ? {} : existingCredential.oauth),
         refreshing: undefined,
         refreshStartedAt: undefined,
         state,
@@ -228,11 +232,13 @@ export class CustomMcpOAuthManager {
       },
     } as CustomMcpCredential;
     signal.throwIfAborted();
-    const encrypted = encryptCustomMcpCredential(credential, this.options.encryptionKey, { userId, serverId: row.id });
-    // Refresh claims/rotation preserve policy revision. Fence the exact grant
-    // snapshot too, then invalidate the old tool policy once for reconnect.
+    // Keep the active grant usable during consent. There is only one pending
+    // attempt per connection, and every start supersedes the previous attempt.
+    const saved: CustomMcpCredential = reconnect ? { ...existingCredential,
+      pendingPostHog: { revision: row.revision, oauth: credential.oauth! } } : credential;
+    const encrypted = encryptCustomMcpCredential(saved, this.options.encryptionKey, { userId, serverId: row.id });
     if (!await withinOAuthDeadline(this.options.db.updateCustomMcpCredentialsIfCurrent(
-      row.id, userId, row.revision, row.encrypted_credentials ?? null, encrypted, "auth_required", true,
+      row.id, userId, row.revision, row.encrypted_credentials ?? null, encrypted, reconnect ? "ready" : "auth_required", !reconnect,
     ), signal)) throw new CustomMcpBrokerError("conflict");
 
     const authorizationUrl = new URL(plan.authorizationEndpoint);
@@ -326,7 +332,9 @@ export class CustomMcpOAuthManager {
     };
   }
 
-  async complete(state: string, code: string): Promise<{ serverId: string; revision?: number }> {
+  async complete(state: string, code: string,
+    activatePostHog?: (revision: number, replacement: PostHogReconnect) => Promise<number>,
+  ): Promise<{ serverId: string; revision?: number }> {
     let binding: { userId: string; serverId: string };
     try {
       const decoded = decryptCustomMcpOAuthState<unknown>(state, this.options.encryptionKey);
@@ -348,10 +356,13 @@ export class CustomMcpOAuthManager {
       throw new CustomMcpBrokerError("invalid");
     }
     const credential = this.decrypt(userId, row);
-    if (!exactStateMatch(credential.oauth?.state, state) || !credential.oauth) {
-      throw new CustomMcpBrokerError("invalid");
-    }
-    const oauth = credential.oauth as NonNullable<CustomMcpCredential["oauth"]> & {
+    const attempt = credential.pendingPostHog;
+    if (attempt && (!activatePostHog || row.preset_id !== POSTHOG_OAUTH_SERVICE_ID || row.user_id !== userId
+      || !row.enabled || row.status !== "ready" || row.revision !== attempt.revision
+      || credential.oauth?.removing || credential.oauth?.refreshing)) throw new CustomMcpBrokerError("invalid");
+    const selected = attempt ? attempt.oauth : credential.oauth;
+    if (!selected || !exactStateMatch(selected.state, state)) throw new CustomMcpBrokerError("invalid");
+    const oauth = selected as NonNullable<CustomMcpCredential["oauth"]> & {
       clientId: string;
       redirectUri: string;
       scopes?: string[];
@@ -361,22 +372,24 @@ export class CustomMcpOAuthManager {
       || !oauth.verifier || !oauth.tokenEndpoint || !oauth.resource) {
       throw new CustomMcpBrokerError("invalid");
     }
-    // Consume state before contacting the token endpoint. The optimistic
-    // revision update makes concurrent/replayed callbacks one-time; a failed
-    // exchange requires the user to restart authorization with fresh state.
-    const claimedCredential: CustomMcpCredential = {
-      oauth: { ...oauth, state: undefined, stateExpiresAt: undefined },
-    };
-    const encryptedClaim = encryptCustomMcpCredential(
-      claimedCredential,
-      this.options.encryptionKey,
-      { userId, serverId: row.id },
-    );
-    const claimed = await this.options.db.updateCustomMcpServer(row.id, userId, row.revision, {
-      encryptedCredentials: encryptedClaim,
-      status: "auth_required",
-    });
-    if (!claimed) throw new CustomMcpBrokerError("invalid");
+    // Consume state once, including across concurrent callbacks. The encrypted
+    // claim also fences refresh, removal and a new attempt during exchange.
+    const claimedCredential: CustomMcpCredential = attempt
+      ? { ...credential, pendingPostHog: undefined }
+      : { oauth: { ...oauth, state: undefined, stateExpiresAt: undefined } };
+    const encryptedClaim = encryptCustomMcpCredential(claimedCredential, this.options.encryptionKey, { userId, serverId });
+    let revision = row.revision;
+    if (attempt) {
+      if (!await this.options.db.updateCustomMcpCredentialsIfCurrent(
+        serverId, userId, revision, row.encrypted_credentials, encryptedClaim, "ready", false,
+      )) throw new CustomMcpBrokerError("invalid");
+    } else {
+      const claimed = await this.options.db.updateCustomMcpServer(serverId, userId, revision, {
+        encryptedCredentials: encryptedClaim, status: "auth_required",
+      });
+      if (!claimed) throw new CustomMcpBrokerError("invalid");
+      revision = claimed.revision;
+    }
     const token = await this.exchangeToken(oauth.tokenEndpoint, {
       grant_type: "authorization_code",
       code,
@@ -401,8 +414,13 @@ export class CustomMcpOAuthManager {
           : undefined,
       },
     };
-    await this.persistCredential(userId, { ...row, revision: claimed.revision }, next, "disabled");
-    return { serverId: row.id, revision: claimed.revision };
+    if (attempt && activatePostHog) {
+      const encryptedCredentials = encryptCustomMcpCredential(next, this.options.encryptionKey, { userId, serverId });
+      revision = await activatePostHog(revision, { serverId, expectedEncryptedCredentials: encryptedClaim, encryptedCredentials });
+    } else {
+      await this.persistCredential(userId, { ...row, revision }, next, "disabled");
+    }
+    return { serverId, revision };
   }
 
   async resolveAuthorization(userId: string, row: CustomMcpServerBrokerRow): Promise<string | undefined> {
