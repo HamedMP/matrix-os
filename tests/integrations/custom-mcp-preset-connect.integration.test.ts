@@ -148,7 +148,7 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let figmaOAuth: ReturnType<typeof createFigmaOAuthManager>;
   let now: Date;
   let savedProjection: CustomMcpServerProjection | null;
-  let projectionFailure: "offline" | "lost_ack" | "partition" | undefined;
+  let projectionFailure: "offline" | "lost_ack" | "partition" | "drop_after_push" | "reject_push" | undefined;
   const encryptionKey = Buffer.alloc(32, 9);
 
   beforeEach(async () => {
@@ -172,8 +172,9 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
       projection: {
         upsert: async (_owner, row) => {
-          if (projectionFailure === "offline") throw new Error("Owner unreachable");
+          if (projectionFailure === "offline" || projectionFailure === "reject_push") throw new Error("Owner unreachable");
           savedProjection = row;
+          if (projectionFailure === "drop_after_push") projectionFailure = "partition";
           if (projectionFailure === "lost_ack" || projectionFailure === "partition") throw new Error("Response lost");
         },
         remove: async () => { savedProjection = null; },
@@ -307,6 +308,18 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(savedProjection).toMatchObject({ id: serverId, revision: original.revision + 1 });
     await expect(finish()).rejects.toThrow();
     expect((await current()).revision).toBe(original.revision + 1);
+
+    // A later authorization can open before a lost push is reconciled.
+    // Repair keeps that state valid exactly once for the unchanged grant.
+    const interrupted = await begin();
+    projectionFailure = "partition";
+    await expect(interrupted()).rejects.toThrow();
+    const next = await begin();
+    projectionFailure = undefined;
+    expect((await broker.getPreset(userId, "posthog_oauth"))?.revision).toBe(original.revision + 2);
+    await next();
+    await expect(next()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 3);
   });
 
   it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {
@@ -409,6 +422,51 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect((await write(oldId)).status).toBe(200);
     expect(vendors.toolCalls).toHaveLength(2);
   });
+
+  it.each(["second outage", "abandoned", "expired", "completed", "another failed grant", "push rejected"] as const)(
+    "reconciles interrupted hosted PostHog recovery after %s", async scenario => {
+      const { routes, authorize, startConsent, read, write } = hostedPostHog();
+      const { serverId } = await authorize();
+      const inventory = async () => parseConnectedIntegrations(await (await routes.request("/")).json());
+      const before = await inventory();
+      const oldId = before[0]!.id;
+      const original = savedProjection!;
+      const oldGrant = vendors.issued.get("posthog")!;
+      vendors.postHogAccount = "B";
+      vendors.postHogCatalog = posthogTools.filter(tool => tool.name !== "insight-create");
+      projectionFailure = "partition";
+      await expect(authorize()).rejects.toThrow();
+      expect(savedProjection!.tools).not.toEqual(original.tools);
+      const restored = { ...original, revision: original.revision + 1 };
+      projectionFailure = "offline";
+      if (scenario === "second outage") {
+        projectionFailure = "drop_after_push";
+        await inventory();
+        expect((await db.getCustomMcpServerForBroker(serverId, userId))!.revision).toBe(original.revision);
+        expect(savedProjection).toEqual(restored);
+      }
+      const consent = scenario === "second outage" ? undefined : await startConsent();
+      if (scenario === "expired") now = new Date(now.getTime() + 11 * 60_000);
+      if (scenario === "another failed grant" || scenario === "push rejected") {
+        if (scenario === "push rejected") projectionFailure = "reject_push";
+        vendors.postHogCatalog = [];
+        await expect(consent!()).rejects.toThrow();
+      }
+      projectionFailure = undefined;
+      vendors.issued.set("posthog", oldGrant);
+      expect((await read(oldId)).status).toBe(200);
+      expect((await write(oldId)).status).toBe(200);
+      expect(await inventory()).toEqual(before);
+      expect(savedProjection).toEqual(restored);
+      expect((await db.getCustomMcpServerForBroker(serverId, userId))!.revision).toBe(restored.revision);
+      if (scenario === "expired") await expect(consent!()).rejects.toThrow();
+      if (scenario === "completed") {
+        await consent!();
+        await expect(consent!()).rejects.toThrow();
+        expect((await inventory())[0]!.id).not.toBe(oldId);
+        expect((await read(oldId)).status).toBe(403);
+      }
+    });
 
   it("reports hosted PostHog reconnect while requiring saved reads and writes to rebind to the new grant", async () => {
     const { routes, authorize, read, write } = hostedPostHog();
