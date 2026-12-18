@@ -42,6 +42,7 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
     "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing",
     "installedApps", "notificationLinks", "notifications", `
     let invalidateAppCapabilities;
+    const desktopLink = null;
     const onAuthChanged = ${callback};
     return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
       onAuthChanged, bind(nativeAppBridge) { ${binding}; } };

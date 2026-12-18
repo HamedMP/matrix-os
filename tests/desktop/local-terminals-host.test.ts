@@ -9,7 +9,7 @@ import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@matrix-os/herdr-core-client/sessions";
 import { createLocalTerminalHost, localShellEnv, type LocalTerminalHostOptions } from "@desktop/main/local-terminals/host";
-import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
+import { hasLocalTerminalBackend, localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 
 describe("local shell environment", () => {
@@ -53,6 +53,14 @@ describe("local terminal shell", () => {
 
 describe("local terminal runtime location", () => {
   const base = { resourcesPath: "/app/resources", userData: "/Users/neo/Library/Application Support/Matrix OS", home: "/Users/neo" };
+  it("detects a supported executable backend without treating Windows as a Unix terminal host", () => {
+    expect(hasLocalTerminalBackend("win32", process.execPath)).toBe(false);
+    expect(hasLocalTerminalBackend("darwin", null)).toBe(false);
+    expect(hasLocalTerminalBackend("linux", "/nonexistent/matrix-tests/hc")).toBe(false);
+    expect(hasLocalTerminalBackend("darwin", tmpdir())).toBe(false);
+    expect(hasLocalTerminalBackend("darwin", process.execPath)).toBe(true);
+    expect(hasLocalTerminalBackend("linux", process.execPath)).toBe(true);
+  });
   it("uses only the bundled binary in a packaged app, ignoring any override", () => {
     const runtime = resolveLocalTerminalRuntime({ ...base, isPackaged: true, env: { MATRIX_DESKTOP_HC_PATH: "/usr/local/bin/hc" }, exists: () => true });
     expect(runtime.binaryPath).toBe("/app/resources/herdr/hc");

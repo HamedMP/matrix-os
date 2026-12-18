@@ -77,6 +77,7 @@ interface AppMenuTemplateOptions {
   openMacActivity?(): void;
   openMacPairing?(): void;
   openMacVerification?(): void;
+  desktopLinkAvailable?: boolean;
   /** Opens the licence texts of bundled third-party components, when this build ships any. */
   openThirdPartyNotices?(): void;
   /** Each registry action shows its first binding as its accelerator. */
@@ -105,6 +106,7 @@ export function createAppMenuTemplate({
   openMacActivity,
   openMacPairing,
   openMacVerification,
+  desktopLinkAvailable,
   openThirdPartyNotices,
   shortcuts,
   runShortcut,
@@ -231,6 +233,10 @@ export function createAppMenuTemplate({
             ...newItems,
             { type: "separator" },
             ...settingsItems,
+            ...(openMacPairing ? [{
+              label: desktopLinkAvailable ? "Pair This Desktop…" : "Desktop Pairing…",
+              click: openMacPairing,
+            }] : []),
             updateItem,
             { type: "separator" },
             ...closeAppItems,

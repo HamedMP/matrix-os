@@ -19,6 +19,7 @@ const SAFE_TEXT = /^[^\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]*$/;
 export const DesktopLinkNameSchema = z.string().trim().min(1).max(64).regex(SAFE_TEXT);
 
 export const DESKTOP_LINK_PATH = "/ws/desktop-link";
+export const DESKTOP_LINK_TERMINAL_WS_PATH = "/ws/desktop-link/terminal-v2";
 export const DESKTOP_LINK_ADMISSION_HEADER = "x-matrix-desktop-link-admission";
 export function desktopLinkAdmissionMessage(ownerId: string, machineId: string, expiresAt: number): string {
   return JSON.stringify(["desktop-link-admission", ownerId, machineId, expiresAt]);
@@ -133,6 +134,27 @@ function proofMessage(domain: string, parts: readonly (string | number)[]): stri
 /** Signed on every link connect, over that connection's challenge. */
 export function desktopLinkProofMessage(input: DesktopLinkProof & { revision: number }): string {
   return proofMessage("matrix-desktop-link-v1", [input.ownerId, input.machineId, input.deviceId, input.revision, input.nonce]);
+}
+
+// --- Terminal refs ----------------------------------------------------------
+
+/**
+ * Terminals on a linked desktop report under a workspace id of their own per desktop,
+ * so refs from two desktops (both with a `t1`) never collide, and every OS view
+ * can tell a desktop terminal from a Matrix one by its id alone. Ten zero digits
+ * then "mac" in hex, which random workspace ids practically never start with,
+ * then the first 16 hex digits of the device id.
+ */
+export const DESKTOP_LINK_WORKSPACE_PREFIX = "tws_000000000064736b";
+const DESKTOP_LINK_WORKSPACE = /^tws_000000000064736b([0-9a-f]{16})$/;
+
+export function desktopLinkWorkspaceId(deviceId: string): string {
+  return `${DESKTOP_LINK_WORKSPACE_PREFIX}${deviceId.slice(0, 16)}`;
+}
+
+/** The device-id prefix a desktop workspace id names, or null for any other workspace. */
+export function desktopLinkDevicePrefix(workspaceId: string | null | undefined): string | null {
+  return workspaceId ? DESKTOP_LINK_WORKSPACE.exec(workspaceId)?.[1] ?? null : null;
 }
 
 // --- What the desktop exposes -------------------------------------------------
