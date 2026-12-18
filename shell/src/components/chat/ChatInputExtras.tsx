@@ -1,4 +1,5 @@
-import {chatResourceKey} from "@matrix-os/ui";
+import { chatResourceKey, useChatMentionPermission, type ChatAgentClient } from "@matrix-os/ui";
+import type { ChatComposerDraft } from "./useChatComposerDraft";
 import { Button } from "@/components/ui/button";
 import { MicIcon, MicOffIcon, Loader2Icon } from "@/lib/hugeicons";
 import type { CanonicalChatResourceReference } from "@matrix-os/contracts";
@@ -34,4 +35,18 @@ export function FailedChatMessage({ text, canRetry, sending, unconfirmed, onRetr
     <Button type="button" size="sm" variant="outline" disabled={!canRetry} onClick={onRetry}>Retry message</Button>
     <Button type="button" size="sm" variant="ghost" disabled={sending} onClick={onDiscard}>{unconfirmed ? "Dismiss retry" : "Discard failed message"}</Button>
   </div>;
+}
+
+/** Retried submissions keep their original payload and cannot borrow a new draft's consent. */
+export function useChatRequestPermission(scope: string, composer: ChatComposerDraft,
+  botResources: CanonicalChatResourceReference[], mode: string, client?: ChatAgentClient) {
+  const { failedSend } = composer;
+  const retry = failedSend?.options.permissionMode === "full_access" && failedSend.permissionMode !== "full_access"
+    ? failedSend : undefined;
+  const resources = retry
+    ? retry.submission?.resources ?? retry.options.resources
+    : [...composer.resources, ...botResources];
+  const identity = retry ? `retry:${retry.options.clientRequestId}` : composer.permissionIdentity;
+  const permission = useChatMentionPermission(scope, resources, mode, identity, client);
+  return { ...permission, resources, retry: Boolean(retry), canRetry: !retry || permission.confirmed };
 }

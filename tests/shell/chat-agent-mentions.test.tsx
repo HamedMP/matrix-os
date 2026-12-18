@@ -221,13 +221,19 @@ it("resets optional Full access when a website handoff replaces a draft with the
   render(<Workspace />);
   const editor = () => screen.getByRole("textbox", { name: "Message chat" }) as HTMLTextAreaElement;
   await waitFor(() => expect(editor().disabled).toBe(false));
-  fireEvent.click(screen.getByRole("checkbox", { name: /Allow Full access/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   fireEvent.change(editor(), { target: { value: "First recipe with my details" } });
+  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Replace recipe" }));
   expect(editor().value).toBe("Replacement recipe");
-  expect((screen.getByRole("checkbox", { name: /Allow Full access/ }) as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("Replacement recipe", undefined,
+    expect.objectContaining({ permissionMode: "supervised" })));
 });
 
 
