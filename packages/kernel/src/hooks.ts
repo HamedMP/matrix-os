@@ -278,8 +278,6 @@ export const MANAGED_WRITE_ACTIONS = new Set([
   "microsoft_outlook/create_draft",
   "microsoft_outlook_calendar/create_event",
   "microsoft_teams/create_channel",
-  "posthog/create_insight",
-  "posthog/update_insight",
   "quickbooks/create_customer",
   "quickbooks/update_customer",
   "stripe/create_customer",

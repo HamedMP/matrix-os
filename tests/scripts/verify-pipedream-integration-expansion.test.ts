@@ -52,7 +52,6 @@ describe("Pipedream integration expansion verification", () => {
 
   it.each([
     ["figma", "get_file"],
-    ["posthog", "list_projects"],
     ["jira", "list_projects"],
   ])("leaves reviewed direct API action %s.%s unchanged", (serviceId, actionId) => {
     const action = getAction(serviceId, actionId)!;

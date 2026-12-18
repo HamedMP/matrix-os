@@ -1,18 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
-import { DRIVE_UPLOAD_ACTION, JIRA_ACTIONS, POSTHOG_ACTIONS } from "./missing-managed-actions.js";
+import { DRIVE_UPLOAD_ACTION, JIRA_ACTIONS } from "./missing-managed-actions.js";
 import type { ServiceAction } from "./types.js";
 
 import { createBoundedIntegrationProxy, BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";
 export { BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";
 
 const identity = z.strictObject({ externalUserId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/),
-  accountId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/), serviceId: z.enum(["google_drive", "jira", "posthog"]),
+  accountId: z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/), serviceId: z.enum(["google_drive", "jira"]),
   actionId: z.string().min(1).max(64), params: z.record(z.string(), z.unknown()).optional() });
 const resources = z.array(z.object({ id: z.uuid() })).max(100);
 
 const managedActions: Record<string, Record<string, ServiceAction>> = {
-  google_drive: { upload_file: DRIVE_UPLOAD_ACTION }, jira: JIRA_ACTIONS, posthog: POSTHOG_ACTIONS,
+  google_drive: { upload_file: DRIVE_UPLOAD_ACTION }, jira: JIRA_ACTIONS,
 };
 export function isBoundedManagedAction(serviceId: string, actionId: string): boolean {
   return Object.hasOwn(managedActions, serviceId) && Object.hasOwn(managedActions[serviceId], actionId);
@@ -27,7 +27,7 @@ export function createBoundedManagedAction(options: {
   projectId: string; environment: "development" | "production"; getAccessToken: () => Promise<string>;
   fetcher?: (url: string, init: RequestInit) => Promise<Response>;
 }): (input: unknown, callerSignal?: AbortSignal) => Promise<unknown> {
-  const proxy = createBoundedIntegrationProxy({ ...options, allowedOrigins: ["https://www.googleapis.com", "https://api.atlassian.com", "https://us.posthog.com", "https://eu.posthog.com"] });
+  const proxy = createBoundedIntegrationProxy({ ...options, allowedOrigins: ["https://www.googleapis.com", "https://api.atlassian.com"] });
   return async (rawInput, callerSignal) => {
     try {
       const input = identity.parse(rawInput);

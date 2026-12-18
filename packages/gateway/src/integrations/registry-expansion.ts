@@ -1,4 +1,4 @@
-import { JIRA_ACTIONS, POSTHOG_ACTIONS } from "./missing-managed-actions.js";
+import { JIRA_ACTIONS } from "./missing-managed-actions.js";
 import { NOTION_DEPTH_ACTIONS, STRIPE_DEPTH_ACTIONS, NOTION_SEARCH_SCHEMA, NOTION_DATABASE_QUERY_SCHEMA } from "./finance-notion-depth.js";
 import type { IntegrationActionRisk, ServiceAction, ServiceDefinition } from "./types.js";
 
@@ -204,16 +204,6 @@ export const EXPANSION_SERVICE_REGISTRY: Record<string, ExpansionService> = {
         },
       },
     },
-  },
-
-  posthog: {
-    id: "posthog",
-    name: "PostHog (API key)",
-    category: "analytics",
-    pipedreamApp: "posthog",
-    icon: "chart",
-    logoUrl: `${LOGO_BASE}/posthog/logo/48`,
-    actions: POSTHOG_ACTIONS,
   },
 
   jira: {

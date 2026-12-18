@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KyselyPGlite } from "kysely-pglite";
+import { hasCompletedIntegrationConnection, parseConnectedIntegrations } from "../../packages/contracts/src/integration-connections.js";
+import { decryptCustomMcpOAuthState } from "../../packages/gateway/src/integrations/custom-mcp/crypto.js";
+import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
+import { createManagedPresetLifecycle } from "../../packages/platform/src/managed-preset-lifecycle.js";
 import { createPlatformDb, type PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
 import { CustomMcpOAuthManager } from "../../packages/gateway/src/integrations/custom-mcp/oauth.js";
@@ -80,14 +85,18 @@ class FakeVendors {
     return { state: url.searchParams.get("state")!, code };
   }
 
+  postHogCatalog?: unknown[];
   mcp = async (request: RemoteMcpRequest) => {
-    const vendor = request.url === posthogUrl ? "posthog" : request.url.includes("linear") ? "linear" : "github";
+    const url = new URL(request.url);
+    const vendor = url.origin === new URL(posthogUrl).origin ? "posthog" : request.url.includes("linear") ? "linear" : "github";
+    const tool = vendor === "posthog" && url.searchParams.has("tools") ? "projects-get" : `${vendor}_list`;
     if (request.headers.authorization !== `Bearer ${this.issued.get(vendor)}`) return { status: 401, headers: {}, body: undefined };
     const body = request.body as { id?: number; method?: string } | undefined;
     if (!body?.id) return { status: 202, headers: {}, body: undefined };
     const result = body.method === "initialize"
       ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: vendor, version: "1" } }
-      : { tools: [{ name: `${vendor}_list`, description: `List ${vendor} items`, inputSchema: { type: "object" } }] };
+      : { tools: [{ name: tool, description: `List ${vendor} items`, inputSchema: { type: "object" } },
+        ...(vendor === "posthog" && url.searchParams.has("tools") ? this.postHogCatalog ?? [] : [])] };
     return { status: 200, headers: {}, body: { jsonrpc: "2.0", id: body.id, result } };
   };
 
@@ -106,16 +115,19 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
   let app: ReturnType<typeof createCustomMcpRoutes>;
   let userId: string;
   let broker: CustomMcpBroker;
+  let oauth: CustomMcpOAuthManager;
+  let now: Date;
+  const encryptionKey = Buffer.alloc(32, 9);
 
   beforeEach(async () => {
     db = createPlatformDb({ dialect: (await KyselyPGlite.create()).dialect });
     await db.migrate();
     userId = (await db.createUser({ clerkId: "member", handle: "member", displayName: "Member", email: "m@example.test", containerId: "member" })).id;
     vendors = new FakeVendors();
-    const encryptionKey = Buffer.alloc(32, 9);
+    now = new Date();
     const registeredClients = RegisteredMcpOAuthClients.fromEnv({ MCP_OAUTH_GITHUB_CLIENT_ID: "gh-app", MCP_OAUTH_GITHUB_CLIENT_SECRET: GITHUB_SECRET });
-    const oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients });
-    broker = new CustomMcpBroker({ db, encryptionKey, validateUrl,
+    oauth = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, request: vendors.oauth, validateUrl, registeredClients });
+    broker = new CustomMcpBroker({ db, encryptionKey, validateUrl, now: () => now,
       projection: { upsert: async () => {}, remove: async () => {} },
       client: new RemoteMcpClient({ requester: vendors.mcp }),
       resolveOAuthAuthorization: (owner, row) => oauth.resolveAuthorization(owner, row) });
@@ -167,11 +179,83 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(listed).not.toContain("github-access-token");
   });
 
+  it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const authorize = async () => {
+      const consent = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(consent.url, "posthog");
+      return lifecycle.oauth.complete(state, code);
+    };
+    const { serverId } = await authorize();
+    const installed = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const legacy = "https://mcp.posthog.com/mcp?tools=projects-get,project-get,insights-list,insight-get,insight-update";
+    await db.updateCustomMcpServer(serverId, userId, installed.revision, { url: legacy });
+    const original = await db.getCustomMcpServerForBroker(serverId, userId);
+    const offline = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, validateUrl,
+      request: async () => { throw new Error("Discovery unavailable"); } });
+    const retry = createManagedOAuthPresetBroker({ broker, oauth: offline });
+    await expect(retry.connect(userId, { id: "posthog_oauth" })).rejects.toThrow("Discovery unavailable");
+    expect(await db.getCustomMcpServerForBroker(serverId, userId)).toEqual(original);
+    expect((await connector.listConnections(userId))[0]).toMatchObject({ status: "active" });
+    await authorize();
+    const updated = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    expect(updated).toMatchObject({ enabled: true, status: "ready", url: installed.url });
+    expect(updated.revision).toBeGreaterThan(original!.revision);
+  });
+
   it("connects PostHog with read scopes even when the provider advertises 160 scopes", async () => {
     const { authorizationUrl, server } = await connectPreset("posthog");
     expect(authorizationUrl.href).toMatch(/^https:\/\/oauth\.posthog\.com\/oauth\/authorize\//);
     expect(authorizationUrl.searchParams.get("scope")).toBe("project:read organization:read insight:read");
     expect(server).toMatchObject({ status: "ready", tools: [{ name: "posthog_list" }] });
+  });
+
+  it("activates a managed PostHog account with its large trends definition", async () => {
+    const schema = { type: "object", properties: {}, description: "" };
+    schema.description = "x".repeat(53_584 - Buffer.byteLength(JSON.stringify(schema)));
+    vendors.postHogCatalog = [{ name: "query-trends", inputSchema: schema }];
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const consent = await connector.connect(userId, { id: "posthog_oauth" });
+    const { state, code } = vendors.consent(consent.url, "posthog");
+    const { serverId } = await lifecycle.oauth.complete(state, code);
+    const row = await db.getCustomMcpServerForBroker(serverId, userId);
+    expect(row).toMatchObject({ status: "ready", enabled: true });
+    expect(row?.tools.find(tool => tool.name === "query-trends")?.inputSchema).toEqual(schema);
+  });
+
+  it("reports a managed PostHog reconnect that finishes between inventory polls", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: connector });
+    const authorize = async () => {
+      const start = await routes.request("/connect", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ service: "posthog_oauth" }) });
+      expect(start.status).toBe(200);
+      const { state, code } = vendors.consent((await start.json()).url, "posthog");
+      return lifecycle.oauth.complete(state, code);
+    };
+    const first = await authorize();
+    const before = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(before).toMatchObject([{ id: first.serverId, service: "posthog_oauth", status: "active" }]);
+
+    const second = await authorize();
+    expect(second.serverId).toBe(first.serverId);
+    const after = parseConnectedIntegrations(await (await routes.request("/")).json());
+    expect(hasCompletedIntegrationConnection(before, "posthog_oauth", after)).toBe(true);
   });
 
   it("withholds the Figma preset while Matrix needs provider approval", async () => {

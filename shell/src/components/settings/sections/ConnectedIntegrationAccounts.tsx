@@ -85,7 +85,7 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
           <div className="space-y-4">
             {Array.from(groupByService(connected)).map(([serviceId, accounts]) => {
               const def = available.find((s) => s.id === serviceId);
-              const serviceName = def?.name ?? serviceId;
+              const serviceName = def?.name ?? (serviceId === "posthog" ? "PostHog" : serviceId);
               const category = def?.category ?? "developer";
               const hasMultiple = accounts.length > 1;
               return (
@@ -145,7 +145,7 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
                             )}
                             <StatusDot status={conn.status} />
                             <span className="text-xs text-muted-foreground capitalize">
-                              {conn.status}
+                              {conn.status === "reconnect_required" ? "Reconnect through Connect Apps" : conn.status}
                             </span>
                           </div>
                           {conn.account_email && (

@@ -71,7 +71,7 @@ describe("managed OAuth bounded writes", () => {
     expect(oauth.start).not.toHaveBeenCalled();
     await b.connect("owner", { id: "posthog_oauth", url: "https://evil.example" });
     expect(broker.ensurePreset).toHaveBeenCalledWith(expect.objectContaining({ url: MANAGED_INTEGRATIONS.posthog_oauth!.url }));
-    expect(oauth.start).toHaveBeenCalledWith("owner", "server", { scopes: ["project:read", "organization:read", "insight:read", "insight:write"], managedWriteAccess: true });
+    expect(oauth.start).toHaveBeenCalledWith("owner", "server", { scopes: ["project:read", "organization:read", "insight:read", "query:read", "insight:write"], managedWriteAccess: true });
   });
   it("requires the full discovered provider schema to accept reviewed bodies", () => {
     const incompatible = structuredClone(tools.loops);

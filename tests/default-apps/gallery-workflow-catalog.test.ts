@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import catalog from "../../home/system/app-gallery.json";
 import { AppGalleryCatalogSchema, deriveGalleryReadiness } from "../../packages/contracts/src/app-gallery";
-import { importPrompt } from "../../home/app-templates/connected-starter/src/import";
+import { importContextLabel, importPrompt } from "../../home/app-templates/connected-starter/src/import";
 import type { Definition } from "../../home/app-templates/connected-starter/src/types";
 import { getAction } from "../../packages/gateway/src/integrations/registry";
 
@@ -16,6 +16,17 @@ describe("research-backed gallery workflows", () => {
     for (const app of catalog.apps) for (const service of app.services) for (const action of service.actions) {
       expect(getAction(service.id, action)?.risk, `${app.id}/${service.id}/${action}`).toBe("read");
     }
+  });
+  it("imports analytics through the selected Matrix-owned PostHog account", () => {
+    const app = catalog.apps.find(app => app.id === "analytics")!;
+    const service = "posthog_oauth";
+    const inventory = [{ id: "posthog_owner", service, account_label: "Work", account_email: null, status: "active" }];
+    expect(deriveGalleryReadiness(app as never, inventory).status).toBe("ready");
+    expect(importContextLabel([service])).toBe("Project");
+    expect(importPrompt(app as Definition, {
+      accounts: [{ service, label: "Work", connectionId: "posthog_owner", expectedEmail: null }],
+      start: "2026-07-01", end: "2026-07-07", context: "Project 23",
+    }, inventory)).toContain('"accountBinding":{"service":"posthog_oauth","accountLabel":"Work","connectionId":"posthog_owner","expectedEmail":null}');
   });
   it("keeps inferred dates distinct from confirmed renewal and invoice deadlines", () => {
     const subscriptions = catalog.apps.find(app => app.id === "subscriptions")!;

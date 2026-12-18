@@ -553,6 +553,19 @@ export function buildBridgeScript(
 	        .then(function(r) { return r.json(); })
 	        .then(function(d) {
           if (!Array.isArray(d) || d.length > 2000) throw new Error("Connection inventory unavailable");
+          // Older installed Analytics definitions use the original service ID.
+          if (${inventoryIdentity === "analytics"}) {
+            var activePostHog = d.filter(function(row) {
+              return row && row.service === "posthog_oauth" && row.status === "active";
+            });
+            // A partial list can turn a shared account label into a false unique match.
+            // Keep the complete native inventory when the aliases cannot all fit.
+            if (d.length + activePostHog.length <= 2000) {
+              return d.concat(activePostHog.map(function(row) {
+                return Object.assign({}, row, { service: "posthog" });
+              }));
+            }
+          }
           return d;
         });
       }

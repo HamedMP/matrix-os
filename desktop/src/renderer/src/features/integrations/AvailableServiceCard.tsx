@@ -77,6 +77,7 @@ export function AvailableServiceCard({
             {connections.map((account) => (
               <div key={account.id} className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
                 <span className="font-medium">{displayIntegrationName(account.accountLabel)}</span>
+                {account.status === "reconnect_required" ? <span>Reconnect in Connect Apps</span> : null}
                 {account.service === "gmail" ? (
                   <span
                     aria-label={`Connection method: ${integrationConnectionMethodLabel(account.service, account.connectionMethod)}`}

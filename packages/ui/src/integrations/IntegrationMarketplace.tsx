@@ -53,7 +53,7 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
   const failed = new Set(failedIds);
   const catalog = groupPostHogMarketplaceEntries(services, connectedIds);
   const sections = buildIntegrationSections(catalog.services, {
-    query, oauthOnly, connectedOnly, connectedIds: oauthOnly ? connectedIds : catalog.connectedIds,
+    query, oauthOnly, connectedOnly, connectedIds: oauthOnly && catalog.postHogApiKey ? connectedIds : catalog.connectedIds,
     postHogApiKey: catalog.postHogApiKey,
     ...(leadingSection ? { leading: leadingSection } : {}),
   });

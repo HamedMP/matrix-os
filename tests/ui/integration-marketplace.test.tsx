@@ -100,6 +100,15 @@ describe("integration marketplace", () => {
     expect(screen.queryByRole("button", { name: "Advanced options for PostHog" })).toBeNull();
   });
 
+  it("keeps a retired PostHog account visible under Connected with direct reconnect available", () => {
+    render(<IntegrationMarketplace services={[{ id: "posthog_oauth", name: "PostHog", category: "analytics" }]}
+      connectedIds={["posthog"]} onConnect={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Connected (1)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Sign in without API keys" }));
+    expect(screen.getByRole("button", { name: "Connect PostHog", exact: true })).toBeTruthy();
+    expect(screen.queryByText("✓ Connected")).toBeNull();
+  });
+
   it.each(["API key", "PostHog (API key)"])("finds the grouped PostHog entry when searching for %s", query => {
     render(<IntegrationMarketplace services={[
       { id: "posthog", name: "PostHog (API key)", category: "analytics" },

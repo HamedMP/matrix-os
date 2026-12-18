@@ -1,5 +1,10 @@
+import { runInNewContext } from "node:vm";
 import { describe, it, expect, vi } from "vitest";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
+import { buildBridgeScript } from "../../shell/src/lib/os-bridge";
+import { parseGalleryInventory } from "../../home/app-templates/connected-starter/src/generated-inventory";
+import { uniqueConnection } from "../../home/app-templates/connected-starter/src/import";
+
 describe("gallery bridge permission", () => {
   it("grants only exact catalog GET and safe install POST to gallery", () => {
     expect(
@@ -53,6 +58,56 @@ describe("gallery bridge permission", () => {
     expect(
       isAllowedBridgeFetchUrl("app-gallery", "/api/integrations?x=1", "GET"),
     ).toBe(false);
+  });
+  function inventoryFor(app: string, inventory: unknown[]) {
+    class Channel {
+      port1 = { close: vi.fn(), onmessage: undefined as undefined | ((event: unknown) => void) };
+      port2 = { reply: (data: unknown) => this.port1.onmessage?.({ data }) };
+    }
+    const window = { MatrixOS: undefined as undefined | { integrations(): Promise<unknown> }, addEventListener: vi.fn(), parent: {
+      postMessage(message: { payload: { url: string } }, _origin: string, ports: Channel["port2"][]) {
+        expect(message.payload.url).toBe("/api/integrations");
+        ports[0]!.reply({ ok: true, body: inventory });
+      },
+    } };
+    runInNewContext(buildBridgeScript(app), {
+      window, document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild: vi.fn() } },
+      MessageChannel: Channel, setTimeout, clearTimeout, console,
+    });
+    return window.MatrixOS!.integrations();
+  }
+
+  const hosted = { id: "hosted", service: "posthog_oauth", account_label: "Hosted", status: "active" };
+  const us = { ...hosted, id: "us", account_label: "PostHog US API" };
+  const eu = { ...hosted, id: "eu", account_label: "PostHog EU API", account_email: "eu@example.test" };
+  const archived = { id: "legacy", service: "posthog", account_label: "Legacy", status: "reconnect_required" };
+
+  it("offers each active PostHog account with its original identity to installed Analytics only", async () => {
+    const inventory = [hosted, archived, us, { ...eu, id: "expired", status: "auth_required" }, eu];
+    const rows = parseGalleryInventory(await inventoryFor("analytics", inventory));
+    expect(rows.slice(0, inventory.length)).toEqual(inventory);
+    expect(rows.filter(row => row.service === "posthog" && row.status === "active")).toEqual([
+      { ...hosted, service: "posthog" },
+      { ...us, service: "posthog" },
+      { ...eu, service: "posthog" },
+    ]);
+    expect(uniqueConnection(rows, "posthog", eu.account_label)).toBe(true);
+    await expect(inventoryFor("folio", inventory)).resolves.toEqual(inventory);
+  });
+
+  it("keeps shared labels ambiguous instead of selecting the first PostHog account", async () => {
+    const rows = parseGalleryInventory(await inventoryFor("analytics", [us, { ...eu, account_label: us.account_label }]));
+    expect(rows.filter(row => row.service === "posthog").map(row => row.id)).toEqual(["us", "eu"]);
+    expect(uniqueConnection(rows, "posthog", us.account_label)).toBe(false);
+  });
+
+  it("never exposes only part of the legacy account list at the inventory limit", async () => {
+    const filler = Array.from({ length: 1996 }, (_, index) => ({ ...archived, id: "old-" + index }));
+    const full = [us, ...filler, eu];
+    expect(parseGalleryInventory(await inventoryFor("analytics", full))).toHaveLength(2000);
+    const nearLimit = [...full, archived];
+    await expect(inventoryFor("analytics", nearLimit)).resolves.toEqual(nearLimit);
+    await expect(inventoryFor("folio", nearLimit)).resolves.toEqual(nearLimit);
   });
 });
 

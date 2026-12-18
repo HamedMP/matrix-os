@@ -7,7 +7,7 @@ import type { PipedreamConnectClient } from "../../packages/gateway/src/integrat
 const apps = ["asana", "airtable", "clickup", "todoist", "dropbox", "box", "microsoft_outlook", "microsoft_onedrive", "microsoft_teams", "hubspot", "zoom", "google_slides"];
 describe("OAuth marketplace expansion", () => {
   it("exposes the expanded OAuth catalog with executable actions", () => {
-    expect(listServices()).toHaveLength(38);
+    expect(listServices()).toHaveLength(37);
     for (const id of apps) {
       const service = getService(id)!;
       expect(service.authType).toBe("oauth");
@@ -24,12 +24,13 @@ describe("OAuth marketplace expansion", () => {
     for (const service of listServices()) {
       if (service.id === "twitter") expect(service.logoUrl).toBe("/integration-logos/x.svg");
       else if (service.id === "granola") expect(service.logoUrl).toBe("https://www.granola.ai/favicon/favicon-96x96.png");
+      else if (service.id === "posthog_oauth") expect(service.logoUrl).toBe("https://posthog.com/favicon.ico");
       else if (service.id === "bokio") expect(service.logoUrl).toBe("https://www.bokio.se/assets/images/icons/favicon.ico");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });
   it("keeps credential-based integrations truthful", () => {
-    expect(getService("posthog")?.authType).toBe("keys");
+    expect(getService("posthog_oauth")?.authType).toBe("oauth");
     expect(getService("stripe")?.authType).toBe("keys");
   });
   it("uses the OAuth Airtable app and safely encodes validated resource ids", () => {

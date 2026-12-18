@@ -39,7 +39,9 @@ export function createIntegrationReadCallRoutes(options: {
   pipedream?: PipedreamConnectClient;
   resolveUserId: (c: Context) => Promise<string | null>;
   presetBroker?: {
-    listConnections(userId: string): Promise<Array<{ id: string; service: string; account_label: string; status: string }>>;
+    listConnections(userId: string): Promise<Array<{
+      id: string; service: string; account_label: string; account_email?: string | null; status: string;
+    }>>;
     call(input: { userId: string; service: ServiceDefinition; actionId: string; params?: Record<string, unknown>; connectionId?: string }): Promise<unknown>;
   };
 }): Hono {
@@ -60,13 +62,16 @@ export function createIntegrationReadCallRoutes(options: {
     }
     const parsed = ReadCallBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "Invalid request body" }, 400);
-    const { service, action, label, params, binding, accountBinding, connectionId } = parsed.data;
-    if (binding && (service !== "gmail" || label !== binding.accountLabel)) {
+    const { service: requestedService, action, label, params, binding, accountBinding, connectionId, galleryImport } = parsed.data;
+    if (binding && (requestedService !== "gmail" || label !== binding.accountLabel)) {
       return c.json({ error: "Action not permitted" }, 403);
     }
-    if (accountBinding && (service !== accountBinding.service || label !== accountBinding.accountLabel)) {
+    if (accountBinding && (requestedService !== accountBinding.service || label !== accountBinding.accountLabel)) {
       return c.json({ error: "Action not permitted" }, 403);
     }
+    // Installed Analytics apps can carry the old definition. Their exact
+    // account snapshot still selects only a current Matrix-owned grant.
+    const service = galleryImport && requestedService === "posthog" ? "posthog_oauth" : requestedService;
     const def = getService(service);
     const actionDef = getAction(service, action);
     if (!def || !actionDef) return c.json({ error: "Unknown integration action" }, 400);
@@ -78,13 +83,20 @@ export function createIntegrationReadCallRoutes(options: {
     }
 
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
-      if (!options.presetBroker || binding || accountBinding) return c.json({ error: "Integration unavailable" }, 503);
+      if (!options.presetBroker || binding) return c.json({ error: "Integration unavailable" }, 503);
       try {
         const selected = resolveIntegrationConnection(
           (await options.presetBroker.listConnections(uid)).filter(connection => connection.status === "active"), service, label,
         );
         if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
         if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
+        if (accountBinding) {
+          const { id, account_email: email } = selected.connection;
+          if (email === undefined) return c.json({ error: "Integration unavailable" }, 503);
+          if (id !== accountBinding.connectionId || email !== accountBinding.expectedEmail) {
+            return c.json({ error: "Integration account changed. Select the account again." }, 403);
+          }
+        }
         if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
         const data = await options.presetBroker.call({ userId: uid, service: def, actionId: action, params, connectionId: selected.connection.id });
         return c.json({ data, service, action });

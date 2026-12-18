@@ -8,6 +8,10 @@ import type { CustomMcpTool } from "./types.js";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_SCHEMA_BYTES = 32 * 1024;
+const MAX_MANAGED_POSTHOG_SCHEMA_BYTES = 64 * 1024;
+// Only the broker can grant this per-discovery allowance. JSON inputs cannot
+// supply the symbol and the grant is never stored on a cached MCP session.
+export const MANAGED_POSTHOG_TRENDS = Symbol("managed-posthog-trends");
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 export const MAX_CUSTOM_MCP_TOOLS = 100;
 const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -199,7 +203,7 @@ export class RemoteMcpClient {
     this.now = options.now ?? Date.now;
   }
 
-  async discover(connection: RemoteMcpConnection): Promise<CustomMcpTool[]> {
+  async discover(connection: RemoteMcpConnection, activation?: typeof MANAGED_POSTHOG_TRENDS): Promise<CustomMcpTool[]> {
     const session = await this.getSession(connection);
     let response;
     try {
@@ -221,7 +225,9 @@ export class RemoteMcpClient {
         throw new Error("Custom MCP returned an invalid tool name");
       }
       const schema = tool.inputSchema ?? { type: "object" };
-      if (byteLength(schema) > MAX_SCHEMA_BYTES) throw new Error("Custom MCP schema limit exceeded");
+      const limit = activation === MANAGED_POSTHOG_TRENDS && tool.name === "query-trends"
+        ? MAX_MANAGED_POSTHOG_SCHEMA_BYTES : MAX_SCHEMA_BYTES;
+      if (byteLength(schema) > limit) throw new Error("Custom MCP schema limit exceeded");
       const description = typeof tool.description === "string"
         ? tool.description.slice(0, 8_192)
         : "";
