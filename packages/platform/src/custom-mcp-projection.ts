@@ -61,28 +61,33 @@ async function sendCustomMcpProjection(options: {
   return response.status === 204 ? undefined : response.json();
 }
 
-export function createCustomMcpProjectionRequest(options: {
+interface PrimaryOptions {
   getUser(userId: string): Promise<CustomMcpProjectionUser | null>;
   getMachine(user: CustomMcpProjectionUser): Promise<ProjectionMachine | null | undefined>;
   platformSecret: string;
   dispatcher?: Agent;
   fetchFn?: typeof fetch;
-}) {
-  return async (userId: string, method: ProjectionMethod, serverId?: string, body?: unknown): Promise<unknown> => {
-    const user = await options.getUser(userId);
-    if (!user) throw new Error('Custom MCP owner is unavailable');
-    const machine = await options.getMachine(user);
-    if (!machine || machine.clerkUserId !== user.clerk_id) {
-      throw new Error('Custom MCP owner runtime is unavailable');
-    }
-    return sendCustomMcpProjection({
-      machine, user, method, serverId, body,
-      platformSecret: options.platformSecret,
-      dispatcher: options.dispatcher,
-      fetchFn: options.fetchFn,
-      timeoutMs: PRIMARY_TIMEOUT_MS,
-    });
-  };
+}
+
+async function preparePrimary(options: PrimaryOptions, userId: string) {
+  const user = await options.getUser(userId);
+  if (!user) throw new Error('Custom MCP owner is unavailable');
+  const machine = await options.getMachine(user);
+  if (!machine || machine.clerkUserId !== user.clerk_id) {
+    throw new Error('Custom MCP owner runtime is unavailable');
+  }
+  return (method: ProjectionMethod, serverId?: string, body?: unknown) => sendCustomMcpProjection({
+    machine, user, method, serverId, body,
+    platformSecret: options.platformSecret,
+    dispatcher: options.dispatcher,
+    fetchFn: options.fetchFn,
+    timeoutMs: PRIMARY_TIMEOUT_MS,
+  });
+}
+
+export function createCustomMcpProjectionRequest(options: PrimaryOptions) {
+  return async (userId: string, method: ProjectionMethod, serverId?: string, body?: unknown): Promise<unknown> =>
+    (await preparePrimary(options, userId))(method, serverId, body);
 }
 
 /**
@@ -159,6 +164,16 @@ export function createCustomMcpProjection<PreviewMachine extends ProjectionMachi
   }
 
   return {
+    // Resolve ownership before the broker takes the credential row lock. No
+    // nested DB checkout during the push, and no previews of a rolled-back grant.
+    async prepareReconnect(userId: string) {
+      const send = await preparePrimary(options, userId);
+      return {
+        upsert: async (server: unknown) => { await send('POST', undefined, server); },
+        read: (serverId: string) => send('GET', serverId),
+        committed: (server: unknown) => queueFanOut(userId, 'POST', undefined, server),
+      };
+    },
     upsert: (userId: string, server: unknown) => write(userId, 'POST', undefined, server),
     remove: (userId: string, serverId: string) => write(userId, 'DELETE', serverId),
     read: (userId: string, serverId: string) => primary(userId, 'GET', serverId),
