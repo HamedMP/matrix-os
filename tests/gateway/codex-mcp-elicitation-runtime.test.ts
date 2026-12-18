@@ -140,6 +140,7 @@ it("cancels outstanding MCP confirmation on interruption and rejects a late deci
 it.each([
   { ...elicitation.params, mode: "url", url: "https://example.com/authorize", elicitationId: "auth-1" },
   { ...elicitation.params, requestedSchema: { type: "object", properties: { password: { type: "string" } }, required: ["password"] } },
+  { ...elicitation.params, requestedSchema: { type: "object", properties: { amount: { type: "number", minimum: 0.5 } }, required: ["amount"] } },
 ])("cancels unsupported MCP forms instead of granting empty consent or hanging", async params => {
   const runtime = await start([{ ...elicitation, params }]);
   try {
