@@ -26,7 +26,7 @@ baseEnv.MATRIX_FUNDED_AI_RUNTIME_ENABLED = 'false';
 baseEnv.MATRIX_FUNDED_HOST_CONFIG_ENABLED = 'false';
 baseEnv.MATRIX_FUNDED_AI_ADDON_CHECKOUT_ENABLED = 'false';
 
-function validate(overrides: Record<string, string>) {
+function validate(overrides: NodeJS.ProcessEnv) {
   return spawnSync('bash', ['-c', step('Validate deployment configuration')], {
     encoding: 'utf8', env: { PATH: process.env.PATH, ...baseEnv,
       DEPLOY_ENVIRONMENT: 'staging', GOLDEN_SNAPSHOT_BUILDS_ENABLED: 'false',

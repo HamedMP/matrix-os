@@ -1,7 +1,9 @@
 /** HTTP boundary for the Matrix Core MCP tools; mounted inside the Custom MCP routes. */
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { z } from "zod/v4";
+import { integrationActionFailure } from "../call-outcome.js";
 import { CORE_SEARCH_MAX_LIMIT } from "./core-catalog.js";
 import { CORE_MAX_RESULT_BYTES, CORE_MIN_RESULT_BYTES, CoreToolsError, type CoreCaller, type CoreToolService } from "./core-tools.js";
 import { CoreEntryPointSchema, CoreHarnessSchema } from "./core-usage.js";
@@ -112,7 +114,12 @@ export function registerCoreMcpRoutes(app: Hono, options: CoreRouteOptions): voi
         approvalReceipt: parsed.data.approvalReceipt, maxResultBytes: parsed.data.maxResultBytes,
         signal: context.req.raw.signal,
       }));
-    } catch (error: unknown) { return coreError(context, error); }
+    } catch (error: unknown) {
+      if (error instanceof FigmaConnectionError && (error.code === "forbidden" || error.code === "rate_limited")) {
+        return integrationActionFailure(context, error, FIGMA_SERVICE_ID, parsed.data.tool);
+      }
+      return coreError(context, error);
+    }
   });
 
   app.get("/core/approvals/:approvalId", async (context) => {

@@ -81,7 +81,7 @@ export type NativePlatformFixtureManager = NativeFixtureManager<PlatformDB>;
 export function createNativePlatformFixtureManager(overrides: Partial<Dependencies> = {}): NativePlatformFixtureManager {
   const dependencies: Dependencies = { createPool: config => new pg.Pool(config), createPlatformDb,
     createFallback: createPGliteDb, ...overrides };
-  return createNativeFixtureManager({ createPool: dependencies.createPool,
+  return createNativeFixtureManager<PlatformDB>({ createPool: dependencies.createPool,
     createDb: dependencies.createPlatformDb, createFallback: dependencies.createFallback, destroyFallback: destroyPGliteDb });
 }
 

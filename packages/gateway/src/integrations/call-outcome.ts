@@ -1,3 +1,4 @@
+import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { NativeGmailHistoryExpiredError } from "./native-gmail/request.js";
 import type { Context } from "hono";
 import type { PlatformDb } from "../platform-db.js";
@@ -86,7 +87,7 @@ export async function integrationActionSuccess(c: Context, input: {
 }
 
 /** Preserve general call's safe provider failure mapping for scoped reads. */
-export function integrationActionFailure(c: Context, err: unknown, _service: string, _action: string): Response {
+export function integrationActionFailure(c: Context, err: unknown, service: string, _action: string): Response {
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
@@ -109,6 +110,9 @@ export function integrationActionFailure(c: Context, err: unknown, _service: str
     return c.json({ error: "Action not available" }, 501);
   }
   const upstreamStatus = getErrorStatusCode(err);
+  if (service === FIGMA_SERVICE_ID && upstreamStatus === 403) {
+    return c.json({ error: "File access was denied. Check the connected account's permissions." }, 403);
+  }
   if (upstreamStatus === 429) {
     const retryAfter = getRetryAfterSeconds(err);
     return c.json(
