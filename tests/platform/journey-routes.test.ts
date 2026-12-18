@@ -9,6 +9,7 @@ import {
   getOnboardingFirstRun,
   claimCheckoutAttempt,
   insertUserMachine,
+  upsertOnboardingFirstRun,
   upsertBillingOverride,
   type PlatformDB,
 } from '../../packages/platform/src/db.js';
@@ -87,6 +88,29 @@ describe('platform/journey-routes', () => {
       expect(invalid.status).toBe(400);
       await expect(invalid.json()).resolves.toEqual({ error: 'Invalid request' });
       expect((await app.request('/api/journey?runtimeSlot=studio-')).status).toBe(400);
+    });
+
+    it('lets a running connected server through without a plan when it is asked about by its slot', async () => {
+      const slot = 'owned-0a1b2c3d';
+      await insertUserMachine(db, {
+        machineId: 'm-primary', clerkUserId: 'user_123', handle: 'alice', runtimeSlot: 'primary',
+        status: 'running', publicIPv4: '203.0.113.10', provisionedAt: '2026-06-01T00:00:00.000Z',
+      });
+      // Connected servers have no subscription of their own (spec 2707).
+      await insertUserMachine(db, {
+        machineId: '4f7c2d1e-5a6b-4c3d-8e9f-0a1b2c3d4e5f', clerkUserId: 'user_123', handle: 'alice', runtimeSlot: slot,
+        provisioningClass: 'owned', substrate: 'owned', status: 'running',
+        privateAddress: '0123456789abcdef.m.example.net', lastSeenAt: '2026-06-11T11:59:30.000Z',
+        provisionedAt: '2026-06-10T00:00:00.000Z',
+      });
+      await upsertOnboardingFirstRun(db, { clerkUserId: 'user_123', completedAt: '2026-06-02T00:00:00.000Z', goal: null, source: 'gateway_ws' });
+      const app = routes();
+
+      const connected = await app.request(`/api/journey?runtimeSlot=${slot}`);
+      expect(connected.status).toBe(200);
+      expect(await connected.json()).toMatchObject({ phase: 'ready', nextAction: { kind: 'open_shell' } });
+      // The account's own answer is unchanged: without a plan it still asks for one.
+      expect((await (await app.request('/api/journey')).json()).phase).toBe('plan_required');
     });
 
     it('503 when a journey dependency fails (no phase guessing)', async () => {

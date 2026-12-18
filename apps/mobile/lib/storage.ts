@@ -95,6 +95,16 @@ export function getMobileJourneyGatewayUrl(selectedGatewayUrl: string): string {
   return isHostedGatewayUrl(selectedGatewayUrl) ? HOSTED_GATEWAY_URL : selectedGatewayUrl;
 }
 
+/**
+ * The slot a journey request names so its answer is about the selected
+ * computer. The main computer is left unnamed, as on the web: the platform
+ * answers about it, with the account's plan, when no slot is given.
+ */
+export function getMobileJourneyRuntimeSlot(selectedGatewayUrl: string): string | undefined {
+  const slot = parseHostedGatewayUrl(selectedGatewayUrl)?.runtimeSlot;
+  return slot && slot !== "primary" ? slot : undefined;
+}
+
 /** Hosted app-session tokens route the request to their computer from the canonical app path. */
 export function resolveMobileAppSessionLaunchUrl(selectedGatewayUrl: string, launchUrl: string): string {
   if (launchUrl.startsWith("http")) return launchUrl;

@@ -22,6 +22,15 @@ export const UserMachineProvisioningClassSchema = z.enum(['customer', 'preview',
 
 export type UserMachineProvisioningClass = z.infer<typeof UserMachineProvisioningClassSchema>;
 
+/**
+ * Classes whose runtime needs no plan: owned machines are free (spec 2707);
+ * Preview and Private Preview machines are platform-funded and bounded by
+ * their own quotas. The runtime route and the journey both decide by this.
+ */
+export function provisioningClassNeedsNoPlan(provisioningClass: string | undefined): boolean {
+  return provisioningClass === 'owned' || provisioningClass === 'preview' || provisioningClass === 'private-preview';
+}
+
 const NullableProviderActionIdSchema = z.coerce.number().int().positive()
   .max(Number.MAX_SAFE_INTEGER).nullable();
 

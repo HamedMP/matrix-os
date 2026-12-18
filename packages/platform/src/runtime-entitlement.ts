@@ -4,6 +4,7 @@ import { deriveEntitlementAccess, EntitlementStatusSchema, type EntitlementAcces
 import { getRuntimeAccessDecision, type BillingEntitlement, type RuntimeAccessDecision } from './billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from './billing-entitlement-resolver.js';
 import { FREE_RUNTIME_SLOT } from './free-tier/free-entitlement.js';
+import { provisioningClassNeedsNoPlan } from './database/user-machine-records.js';
 
 export function getRuntimeEntitlementDecision(env: NodeJS.ProcessEnv = process.env): EntitlementAccessDecision {
   const rawStatus = env.MATRIX_PAID_BETA_ENTITLEMENT_STATUS?.trim();
@@ -69,10 +70,9 @@ export async function getRuntimeEntitlementDecisionForUser(
       remediation: existing ? null : 'Account deletion is pending.',
     };
   }
-  // Spec 2707: owned machines are free. The account-deletion check above still
-  // applies; the three-machine cap is enforced when a machine is approved.
-  // Preview and Private Preview machines are platform-funded and bounded by their own quotas.
-  if (provisioningClass === 'owned' || provisioningClass === 'preview' || provisioningClass === 'private-preview') {
+  // The account-deletion check above still applies; the owned three-machine
+  // cap is enforced when a machine is approved.
+  if (provisioningClassNeedsNoPlan(provisioningClass)) {
     return {
       status: 'active',
       runtimeProxyAllowed: true,

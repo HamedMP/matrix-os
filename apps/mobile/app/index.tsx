@@ -1,14 +1,21 @@
 import "@/lib/hermes-polyfills";
 import { Linking } from "react-native";
-import { useRouter } from "expo-router";
+import { useNavigationContainerRef, useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useRef, useState } from "react";
-import { HOSTED_GATEWAY_URL, getMobileJourneyGatewayUrl, getSelectedGatewayConnection, isHostedGatewayUrl } from "@/lib/storage";
+import {
+  HOSTED_GATEWAY_URL,
+  getMobileJourneyGatewayUrl,
+  getMobileJourneyRuntimeSlot,
+  getSelectedGatewayConnection,
+  isHostedGatewayUrl,
+} from "@/lib/storage";
 import { JourneyGate } from "@/components/JourneyGate";
 import { StartupLoading } from "@/components/StartupScreen";
 import { SignInScreen } from "@/components/auth/SignInScreen";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart, type JourneyFetchResult } from "@/lib/journey";
 import { forgetJourneyConnectable, rememberJourneyConnectable, wasJourneyConnectable } from "@/lib/journey-cache";
+import { showGateFromRoot } from "@/lib/root-navigation";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
@@ -22,6 +29,9 @@ const JOURNEY_POLL_INTERVAL_MS = 5_000;
 // onboarding phase (plan / settling / building / retry) instead of a broken shell.
 function SignedInJourneyGate() {
   const router = useRouter();
+  // An answer that sends the user back here can arrive after the shell has
+  // replaced this screen, so the way back goes through the root stack.
+  const navigation = useNavigationContainerRef();
   const { getToken, signOut, userId } = useAuth();
   const [result, setResult] = useState<JourneyFetchResult | null>(null);
   const [working, setWorking] = useState(false);
@@ -66,7 +76,13 @@ function SignedInJourneyGate() {
           router.replace("/(drawer)" as any);
         }
         const token = await getTokenRef.current();
-        const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
+        // Asked about the selected computer: an account's other computers can
+        // be down while this one runs.
+        const next = await fetchMobileJourney(
+          getMobileJourneyGatewayUrl(gateway.url),
+          token,
+          getMobileJourneyRuntimeSlot(gateway.url),
+        );
         // With a remembered answer the shell has been open while this was in
         // flight, so by now another account may be signed in.
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
@@ -88,7 +104,7 @@ function SignedInJourneyGate() {
           // session on screen is not sent to the gate by an answer about a
           // different account or computer.
           if (selected.url !== gateway.url || !stillSignedIn()) return;
-          router.replace("/" as any);
+          showGateFromRoot(navigation);
           return;
         }
         if (!active) return;
@@ -109,7 +125,7 @@ function SignedInJourneyGate() {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [router, nonce, userId]);
+  }, [router, navigation, nonce, userId]);
 
   function reload() {
     setResult(null);
@@ -133,7 +149,9 @@ function SignedInJourneyGate() {
     let refusal: string | null;
     try {
       // A refused start says why; the journey's next answer shows the real state.
-      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken());
+      // The start is for the computer whose state the gate shows.
+      const gateway = await getSelectedGatewayConnection();
+      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken(), getMobileJourneyRuntimeSlot(gateway.url));
     } catch (err: unknown) {
       // getToken() (Clerk token refresh) can reject.
       console.warn("[mobile] retry-provision failed", err instanceof Error ? err.name : typeof err);

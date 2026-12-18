@@ -35,15 +35,17 @@ export type JourneyFetchResult =
 const JOURNEY_TIMEOUT_MS = 10_000;
 
 /**
- * Fetches the caller's journey state. Distinguishes auth failure (401/403 →
- * re-sign-in) from transient unreachability so the gate can react correctly.
+ * Fetches the caller's journey state, for the computer in `runtimeSlot` when
+ * one is selected. Distinguishes auth failure (401/403 → re-sign-in) from
+ * transient unreachability so the gate can react correctly.
  */
-export async function fetchMobileJourney(baseUrl: string, token: string | null): Promise<JourneyFetchResult> {
+export async function fetchMobileJourney(baseUrl: string, token: string | null, runtimeSlot?: string): Promise<JourneyFetchResult> {
   if (!token) return { status: "unauthorized" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), JOURNEY_TIMEOUT_MS);
+  const query = runtimeSlot ? `?runtimeSlot=${encodeURIComponent(runtimeSlot)}` : "";
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/journey`, {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/journey${query}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
       signal: controller.signal,
     });
@@ -109,17 +111,18 @@ function provisionStartErrorMessage(status: number, code: string | null): string
 }
 
 /**
- * Asks the platform to start (or retry) the caller's build. Returns a fixed,
- * user-safe message when the start was not accepted, or null when there is
- * nothing to explain (accepted, or a state the journey reload will show).
+ * Asks the platform to start (or retry) the caller's build, for the computer
+ * in `runtimeSlot` when one is selected. Returns a fixed, user-safe message
+ * when the start was not accepted, or null when there is nothing to explain
+ * (accepted, or a state the journey reload will show).
  */
-export async function requestMobileProvisionStart(baseUrl: string, token: string | null): Promise<string | null> {
+export async function requestMobileProvisionStart(baseUrl: string, token: string | null, runtimeSlot?: string): Promise<string | null> {
   if (!token) return null;
   try {
     const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/journey/retry-provision`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(runtimeSlot ? { runtimeSlot } : {}),
       signal: AbortSignal.timeout(PROVISION_START_TIMEOUT_MS),
     });
     if (res.ok) return null;
