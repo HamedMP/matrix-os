@@ -34,19 +34,20 @@ async function open({ env, ingress }: Deployment) {
   vi.stubEnv("GATEWAY_URL", "http://127.0.0.1:4000");
   vi.doMock("@clerk/nextjs/server", () => ({ clerkMiddleware: () => () => new Response(null, { status: 401 }) }));
   const { proxy } = await import("../../../shell/src/proxy");
-  const { app } = createGateway(home);
+  const { app } = createGateway(home, { streams: true });
   const installation = await installationOf(home, "term");
   const requests: [string, string, object?][] = [
     ["POST", "/api/app-os/call", { app: "term", operation: "os.describe", input: {} }],
     ["GET", "/api/app-grants"],
+    ["GET", `/ws/app-os?app=term&installation=${installation}`],
     ["POST", "/api/app-grants", { app: "term", scope: "terminal.control", installation }],
     ["DELETE", "/api/app-grants/term/terminal.control"],
   ];
-  return async (page: (method: string) => Headers_) => {
+  return async (page: (method: string, path: string) => Headers_) => {
     const statuses = new Set<number>();
     for (const [method, path, body] of requests) {
       const init = { method, ...(body ? { body: JSON.stringify(body) } : {}) };
-      const headers = ingress({ ...(body ? { "content-type": "application/json" } : {}), ...page(method) });
+      const headers = ingress({ ...(body ? { "content-type": "application/json" } : {}), ...page(method, path) });
       statuses.add((await app.request(path, { ...init, headers })).status);
       const rewritten = await proxy(new NextRequest(`http://127.0.0.1:3000${path}`, { method, headers }) as never, {} as never) as Response;
       const forwarded = rewritten.headers.get("x-middleware-override-headers")!.split(",")
@@ -58,8 +59,8 @@ async function open({ env, ingress }: Deployment) {
   };
 }
 /** What a browser sends for a page: no Origin on the page's own GETs, and Sec-Fetch headers only from secure pages. */
-const own = (shell: string) => (method: string): Headers_ => ({
-  ...(method !== "GET" ? { origin: shell } : {}), ...(shell.startsWith("https") ? { "sec-fetch-site": "same-origin" } : {}),
+const own = (shell: string) => (method: string, path: string): Headers_ => ({
+  ...(method !== "GET" || path.startsWith("/ws") ? { origin: shell } : {}), ...(shell.startsWith("https") ? { "sec-fetch-site": "same-origin" } : {}),
 });
 
 describe.each(Object.entries(deployments))("who may use the host-only routes of %s", (_name, deployment) => {
