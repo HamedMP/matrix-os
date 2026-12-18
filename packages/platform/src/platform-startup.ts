@@ -101,6 +101,7 @@ import { createFigmaPresetBroker } from './figma-preset-broker.js';
 import { createPostHogRestStartup } from './posthog-rest-startup.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
+import type { IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import {
@@ -289,6 +290,7 @@ type CreatePlatformApp = (deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   integrationRoutes?: Hono<any>;
+  integrationCutover?: IntegrationCutoverRuntime;
   gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
@@ -623,6 +625,7 @@ async function startPlatformServerWithCleanup(
   let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
+  let integrationCutover: IntegrationCutoverRuntime | undefined;
   let gmailLaunchRoutes: Hono | undefined;
   let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
@@ -876,11 +879,14 @@ async function startPlatformServerWithCleanup(
       refresh: (userId, serverId) => broker.refreshManagedOAuthPreset(userId, serverId),
     } });
     const reviewedOAuth = postHogRest.broker.withManaged(managedOAuthBroker);
-    managedMcpPresetBroker = createManagedPresetRouter({
+    const managedPresets = {
       granola: granolaBroker, posthog_oauth: reviewedOAuth, loops: reviewedOAuth, lemlist: reviewedOAuth,
       figma: orgPresetGate.governPresetBroker(figmaBroker, FIGMA_REST_PRESET.url),
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
-    });
+    };
+    managedMcpPresetBroker = createManagedPresetRouter(managedPresets);
+    integrationCutover = { broker: managedMcpPresetBroker, figmaConfigured: figmaOAuth.configured,
+      registered: serviceId => Object.hasOwn(managedPresets, serviceId) };
     const managedOAuthFlow = managedLifecycle.oauth;
     const publicCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
@@ -1306,6 +1312,7 @@ async function startPlatformServerWithCleanup(
     clerkAuth,
     matrixProvisioner,
     integrationRoutes,
+    integrationCutover,
     gmailLaunchRoutes,
     internalIntegrationRoutes,
     previewDriveIntegration,

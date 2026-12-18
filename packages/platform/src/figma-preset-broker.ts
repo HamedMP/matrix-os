@@ -49,6 +49,10 @@ export function createFigmaPresetBroker({ db, oauth, fetcher }: {
       throw new FigmaConnectionError("unavailable");
     }
     const grant = await oauth.resolveGrant(userId, row.id, false, expectedRevision ?? row.revision);
+    // Refresh may narrow the grant after Core has consumed the approval.
+    if (expectedRevision !== undefined && grant.revision !== expectedRevision) {
+      throw new FigmaConnectionError("conflict");
+    }
     const current = await rowForOwner(userId);
     if (!current || current.id !== row.id || current.status !== "ready" || current.revision !== grant.revision || !grant.scopes.includes(plan.scope)) {
       throw new FigmaConnectionError("unavailable");

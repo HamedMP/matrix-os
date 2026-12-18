@@ -106,6 +106,7 @@ class FakeVendors {
     return { state: url.searchParams.get("state")!, code };
   }
 
+  postHogCatalog?: unknown[];
   mcp = async (request: RemoteMcpRequest) => {
     const url = new URL(request.url);
     const vendor = url.origin === new URL(posthogUrl).origin ? "posthog" : request.url.includes("linear") ? "linear" : "github";
@@ -123,7 +124,7 @@ class FakeVendors {
     const result = body.method === "initialize"
       ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: vendor, version: "1" } }
       : { tools: [{ name: tool, description: `List ${vendor} items`, inputSchema: { type: "object" } },
-        ...(managedPostHog && toolsMode ? posthogTools : [])] };
+        ...(managedPostHog && toolsMode ? this.postHogCatalog ?? posthogTools : [])] };
     return { status: 200, headers: {}, body: { jsonrpc: "2.0", id: body.id, result } };
   };
 
@@ -228,6 +229,24 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(authorizationUrl.href).toMatch(/^https:\/\/oauth\.posthog\.com\/oauth\/authorize\//);
     expect(authorizationUrl.searchParams.get("scope")).toBe("project:read organization:read insight:read");
     expect(server).toMatchObject({ status: "ready", tools: [{ name: "posthog_list" }] });
+  });
+
+  it("activates a managed PostHog account with its large trends definition", async () => {
+    const schema = { type: "object", properties: {}, description: "" };
+    schema.description = "x".repeat(53_584 - Buffer.byteLength(JSON.stringify(schema)));
+    vendors.postHogCatalog = [{ name: "query-trends", inputSchema: schema }];
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const consent = await connector.connect(userId, { id: "posthog_oauth" });
+    const { state, code } = vendors.consent(consent.url, "posthog");
+    const { serverId } = await lifecycle.oauth.complete(state, code);
+    const row = await db.getCustomMcpServerForBroker(serverId, userId);
+    expect(row).toMatchObject({ status: "ready", enabled: true });
+    expect(row?.tools.find(tool => tool.name === "query-trends")?.inputSchema).toEqual(schema);
   });
 
   it("reports a managed PostHog reconnect that finishes between inventory polls", async () => {

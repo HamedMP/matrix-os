@@ -10,7 +10,7 @@ import {
   decryptCustomMcpCredential,
   encryptCustomMcpCredential,
 } from "./crypto.js";
-import { MAX_CUSTOM_MCP_TOOLS, RemoteMcpClient } from "./client.js";
+import { MANAGED_POSTHOG_TRENDS, MAX_CUSTOM_MCP_TOOLS, RemoteMcpClient } from "./client.js";
 import { customMcpArgumentsDigest } from "./approval-digest.js";
 import type { McpProgressListener } from "./tool-progress.js";
 import { validateCustomMcpUrl } from "./security.js";
@@ -285,12 +285,17 @@ export class CustomMcpBroker {
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
     if (row.status === "ready" && row.enabled) return row;
     if (row.status === "auth_required") return row;
-    const discovered = await this.client.discover({
-      serverId: row.id,
-      url: row.url,
-      authorization: await this.readAuthorization(input.userId, row),
-    });
     const allowed = new Set(input.allowedTools);
+    const authorization = await this.readAuthorization(input.userId, row);
+    const preset = MANAGED_INTEGRATIONS[POSTHOG_OAUTH_SERVICE_ID];
+    const allowLargeTrendsSchema = preset && input.presetId === preset.id && row.preset_id === preset.id
+      && row.user_id === input.userId && row.revision === input.expectedRevision && row.url === preset.url
+      && row.auth_mode === "oauth" && authorization?.startsWith("Bearer ")
+      && allowed.has("query-trends") && preset.actions.query?.tools.includes("query-trends");
+    const discovered = await this.client.discover(
+      { serverId: row.id, url: row.url, authorization },
+      allowLargeTrendsSchema ? MANAGED_POSTHOG_TRENDS : undefined,
+    );
     const tools = discovered.map((tool) => ({
       ...tool,
       enabled: allowed.has(tool.name),
@@ -482,7 +487,7 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    return this.executeTool(input);
+    return this.executeTool(input, async () => input.localProjection);
   }
 
   private planPostHogCore(row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
@@ -522,9 +527,10 @@ export class CustomMcpBroker {
   private async executeTool(input: {
     onProgress?: McpProgressListener; signal?: AbortSignal;
     userId: string; serverId: string; toolName: string;
-    arguments?: Record<string, unknown>; localProjection: CustomMcpServerProjection | null;
+    arguments?: Record<string, unknown>;
     approvalGranted?: boolean; approvalReceipt?: string; externalApprovalId?: string; actorId?: string; runId?: string;
-  }, managedPresetId?: string, projectId?: number): Promise<unknown> {
+  }, readProjection: () => Promise<CustomMcpServerProjection | null | undefined>,
+  managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
     const row = await this.requirePrivate(input.userId, input.serverId);
     const rest = this.planManagedRest(row, input.toolName, input.arguments);
@@ -551,7 +557,8 @@ export class CustomMcpBroker {
     };
     enforceGrant(row);
     const tool = row.enforcement_projection.find((candidate) => candidate.name === toolName);
-    const projection = rest ? toProjection(this.publicServer(row)) : input.localProjection;
+    // Only MCP servers have a VPS projection. REST policy comes from the validated owner row.
+    const projection = rest ? toProjection(this.publicServer(row)) : await readProjection();
     const localTool = projection?.tools.find((candidate) => candidate.name === toolName);
     if (!tool?.enabled
       || !localTool?.enabled
@@ -625,10 +632,7 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId)
-      : null;
-    return this.callTool({ ...input, localProjection });
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId));
   }
 
   async callManagedPresetTool(input: {
@@ -637,9 +641,8 @@ export class CustomMcpBroker {
   }): Promise<unknown> {
     if (input.presetId === POSTHOG_OAUTH_SERVICE_ID && input.projectId === undefined
       && ["query-trends", "insight-create", "insight-update"].includes(input.toolName)) throw new CustomMcpBrokerError("forbidden");
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId) : null;
-    return this.executeTool({ ...input, localProjection }, input.presetId, input.projectId);
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId),
+      input.presetId, input.projectId);
   }
 
   async prepareToolApproval(input: {
