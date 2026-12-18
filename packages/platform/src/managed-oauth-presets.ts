@@ -1,5 +1,6 @@
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { MANAGED_INTEGRATIONS, canUseManagedAction, type ManagedAction, type ManagedWriteAuthorization } from "@matrix-os/contracts/managed-integrations";
 export { MANAGED_INTEGRATIONS };
 export interface ManagedDiscoveredTool { name: string; inputSchema?: unknown; enabled?: boolean }
@@ -75,6 +76,12 @@ function argumentsFor(serviceId: string, action: ManagedAction, input: Record<st
   if (action.bodyFields) {
     if (!propertyAccepts(context, "body", body) || Object.hasOwn(args, "body")) throw new Error("Integration tool parameters unavailable");
     args.body = body;
+  }
+  // Hosted PostHog sometimes requires an analytics purpose. Use only the
+  // reviewed action description, never caller input or the remote description.
+  if (serviceId === POSTHOG_OAUTH_SERVICE_ID && Array.isArray(context.schema.required)
+    && context.schema.required.includes("context") && object(context.props.context) && context.props.context.type === "string") {
+    args.context = action.description;
   }
   if (!context.validate(args).valid) throw new Error("Integration tool parameters unavailable");
   return args;
