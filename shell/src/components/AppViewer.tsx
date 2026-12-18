@@ -4,6 +4,7 @@ import { RemoteBrowserView } from "./RemoteBrowserView";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
+import { createShellAppOsBridge } from "@/lib/app-os-approvals";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
 import {
@@ -82,9 +83,9 @@ function readCurrentDesign(): string {
   return document.documentElement.dataset.themeStyle ?? "flat";
 }
 
-async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal): Promise<void> {
+async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal, installation?: string): Promise<void> {
   try {
-    const bound = prepareBridgeFetchRequest(appName, payload);
+    const bound = prepareBridgeFetchRequest(appName, payload, installation);
     const requestInit = bound.init;
     const response = await fetch(resolveBridgeFetchUrl(getGatewayUrl(), bound.url), {
       method: requestInit.method,
@@ -227,6 +228,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
+  const [appOs] = useState(() => createShellAppOsBridge(() => setRefreshKey((k) => k + 1)));
   const browserOrigin = useBrowserOrigin();
   const ownerParticipant = useOwnerCollaborationParticipant();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
@@ -267,7 +269,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   // Legacy file paths can only receive the bridge when same-origin DOM access is
   // available. Runtime apps use srcdoc injection below so the sandbox can omit
-  // allow-same-origin.
+  // allow-same-origin. They get no document key, so the host refuses them App OS use.
   useEffect(() => {
     const iframe = iframeRef.current;
     const slug = extractSlug(path);
@@ -330,13 +332,18 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => observer.disconnect();
   }, [refreshKey]);
 
+  // A reload ends the document's App OS work. Another app or closing the window also clears what the owner refused.
+  useEffect(() => () => appOs.dispose(), [appOs, refreshKey]);
+  // The same app under another path keeps its document, so `path` is not what counts.
+  useEffect(() => () => appOs.close(), [appOs, appName, slug]);
+
   // Handle bridge messages from iframe
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this effect only registers a window "message" listener; the fetch fires from the iframe bridge handler when a postMessage arrives (event-driven, not on mount/render) and already carries AbortSignal.timeout.
   useEffect(() => {
     const launches = new Set<AbortController>();
     const handler: BridgeHandler = {
       sendToKernel(text) {
-        send({ type: "message", text, sessionId });
+        appOs.submitTask(text, () => send({ type: "message", text, sessionId }));
       },
       fetchData: bridgeDataHandler,
       openApp(name, requestedPath) {
@@ -353,6 +360,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     const pending = new Map<MessagePort, AbortController>();
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
+      if (appOs.handleMessage(event, { app: appName, source: iframeRef.current?.contentWindow })) return;
       if (data?.type === "os:bridge-dispose" && event.source === iframeRef.current?.contentWindow
         && (event.origin === window.location.origin || event.origin === "null") && data.app === appName) {
         for (const [port, controller] of pending) { controller.abort(); port.close(); }
@@ -372,7 +380,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (pending.size >= 32) { port.postMessage({ ok: false, error: "App request unavailable" }); port.close(); return; }
         const controller = new AbortController();
         pending.set(port, controller);
-        void handleBridgeFetch(appName, data.payload, port, controller.signal).finally(() => pending.delete(port));
+        void handleBridgeFetch(appName, data.payload, port, controller.signal, appOs.installationOf(data.documentKey)).finally(() => pending.delete(port));
         return;
       }
       if (
@@ -405,7 +413,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       for (const controller of launches) controller.abort();
       launches.clear();
     };
-  }, [send, sessionId, onOpenApp, appName, path, refreshKey]);
+  }, [send, sessionId, onOpenApp, appName, path, refreshKey, appOs]);
 
   // Forward data:change events to iframe for auto-update
   useEffect(() => {
@@ -432,7 +440,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     });
   }, [subscribe, appName]);
 
-  const [sessionReady, setSessionReady] = useState(!slug);
+  // Named by app, so another app never starts to load on the previous one's session.
+  const [readySlug, setReadySlug] = useState<string | null>(null);
+  const sessionReady = readySlug === slug;
   const lastRefreshAtRef = useRef(0);
   const refreshInFlightRef = useRef(false);
 
@@ -450,22 +460,20 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   // leaves the iframe stuck on "Refreshing session..." when the race loses.
   useEffect(() => {
     if (!slug) return;
-    // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- async session bootstrap: reset the loading gate before the awaited openAppSession call, which flips sessionReady back true in .finally; guarded by the cancelled flag in cleanup.
-    setSessionReady(false);
     let cancelled = false;
-    openAppSession(slug, { gatewayUrl: GATEWAY_URL })
+    const session = openAppSession(slug, { gatewayUrl: GATEWAY_URL })
       .catch((err: unknown) => {
         // Log so failures are visible; the interstitial fallback path will
         // still retry via the session-expired postMessage handler below.
         console.warn("[app-viewer] session bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setSessionReady(true);
       });
+    void Promise.all([session, appOs.prepareLoad(appName)]).finally(() => {
+      if (!cancelled) setReadySlug(slug);
+    });
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, appName, appOs]);
 
   // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setIframeHtml calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
   useEffect(() => {
@@ -477,7 +485,13 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     let cancelled = false;
     const baseHref = `${GATEWAY_URL}/apps/${slug}/`;
-    fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
+    let documentKey = "";
+    // Every load of the document first notes which installation is there.
+    appOs.beginLoad(appName)
+      .then((key) => {
+        documentKey = key;
+        return fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) });
+      })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.text();
@@ -490,8 +504,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
+          appOs.showLoad(documentKey);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            documentKey,
           ));
         }
       })
@@ -504,7 +520,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     return () => {
       cancelled = true;
     };
-  }, [slug, sessionReady, appName, ownerParticipant, refreshKey]);
+  }, [slug, sessionReady, appName, ownerParticipant, refreshKey, appOs]);
 
   // Cookie-expiry recovery: listen for matrix-os:session-expired from the
   // gateway's 401 interstitial HTML. Bumping refreshKey remounts the iframe

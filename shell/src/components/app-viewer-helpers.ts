@@ -77,8 +77,9 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  documentKey?: string,
 ): string {
-  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
+  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant, documentKey)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
   const escapedBaseHref = baseHref.replace(/"/g, "&quot;");
   const injection = [

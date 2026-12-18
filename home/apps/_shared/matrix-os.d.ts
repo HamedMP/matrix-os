@@ -272,6 +272,162 @@ export interface MatrixOSCollaboration {
   onChange(callback: () => void): () => void;
 }
 
+// ---------------------------------------------------------------- App OS
+
+/** Every `os` and `terminal` method rejects with `name: "AppOsError"`, one of these codes and fixed text. */
+export type MatrixOSErrorCode =
+  | "invalid_request"
+  | "undeclared"
+  | "approval_required"
+  | "denied"
+  | "not_found"
+  | "conflict"
+  | "busy"
+  | "too_large"
+  | "unavailable";
+
+/** The powers the owner is asked about, once per app. */
+export type MatrixOSRiskyScope =
+  | "terminal.observe" | "terminal.control" | "agents.run" | "apps.write"
+  | "chats.send" | "chats.approve" | "chats.delete" | "desktop.replace" | "settings.write";
+
+export interface MatrixOSTerminalRef {
+  workspaceId: string;
+  tabId: string;
+}
+
+export type MatrixOSAgentStatus = "idle" | "working" | "done" | "blocked" | "error";
+
+export interface MatrixOSTerminalTab {
+  ref: MatrixOSTerminalRef;
+  name: string;
+  projectId?: string;
+  state: "live" | "finished";
+  exitCode?: number | null;
+  agentStatus?: MatrixOSAgentStatus;
+}
+
+export interface MatrixOSTerminalSize {
+  cols: number;
+  rows: number;
+}
+
+/**
+ * Every operation an app can use, by name. It repeats the registry in
+ * packages/contracts/src/app-os/operations.ts, and a type test there fails when
+ * the two differ. A newer Matrix may add fields.
+ */
+export interface MatrixOSOperations {
+  "permissions.request": { input: { scope: MatrixOSRiskyScope }; output: { granted: true } };
+  "terminal.tabs.list": {
+    input: Record<string, never>;
+    output: {
+      workspaces: {
+        id: string;
+        scope: "main" | "project";
+        projectId?: string;
+        status: "maintenance" | "starting" | "running" | "degraded" | "stopped";
+        tabs: { ref: MatrixOSTerminalRef; name: string; status: "starting" | "running" | "idle" | "exited" | "failed" | "unavailable"; exitCode?: number | null }[];
+      }[];
+    };
+  };
+  "terminal.events": {
+    input: Record<string, never>;
+    event:
+      | { type: "snapshot"; seq: number; tabs: MatrixOSTerminalTab[] }
+      | {
+          type: "event";
+          seq: number;
+          event:
+            | { kind: "created"; ref: MatrixOSTerminalRef; tab: MatrixOSTerminalTab }
+            | { kind: "removed"; ref: MatrixOSTerminalRef }
+            | { kind: "finished"; ref: MatrixOSTerminalRef; exitCode: number | null }
+            | { kind: "status"; ref: MatrixOSTerminalRef; status: MatrixOSAgentStatus | null }
+            | { kind: "title"; ref: MatrixOSTerminalRef; name: string };
+        }
+      /** Some changes were skipped; a new snapshot follows. */
+      | { type: "missed"; seq: number };
+  };
+  "terminal.tab.attach": {
+    input: { ref: MatrixOSTerminalRef; mode: "observe" | "control"; cols: number; rows: number; fromSeq?: number };
+    event:
+      | { type: "attached"; canonicalSize: MatrixOSTerminalSize; nextSeq: number; ownership?: "writer" | "observer" }
+      | {
+          type: "snapshot";
+          canonicalSize: MatrixOSTerminalSize;
+          seq: number;
+          ansi: string;
+          viewport: { top: number; rows: number };
+          presentationRevision?: number;
+        }
+      | { type: "output"; seq: number; data: string }
+      | { type: "replay-start"; fromSeq: number }
+      | { type: "replay-evicted"; fromSeq: number; nextSeq: number }
+      | { type: "replay-gap"; fromSeq: number; nextSeq: number }
+      | { type: "replay-end"; nextSeq: number; toSeq?: number | null }
+      | { type: "canonical-size"; canonicalSize: MatrixOSTerminalSize }
+      /** Another client took over input. Attach again to take it back. */
+      | { type: "lease-revoked" }
+      | { type: "exit"; exitCode: number | null }
+      | { type: "error"; code: MatrixOSErrorCode; message: string };
+    send:
+      | { type: "input"; data: string }
+      | { type: "binary"; dataBase64: string }
+      | { type: "resize"; size: MatrixOSTerminalSize; mode?: "soft" };
+  };
+}
+export type MatrixOSCallName = { [N in keyof MatrixOSOperations]: MatrixOSOperations[N] extends { output: unknown } ? N : never }[keyof MatrixOSOperations];
+export type MatrixOSSubscribeName = Exclude<keyof MatrixOSOperations, MatrixOSCallName>;
+
+/** Without a name: for an operation this file does not type. Check its events before use. */
+export interface MatrixOSStreamHandlers<N extends MatrixOSSubscribeName | null = null> {
+  onEvent?(event: N extends MatrixOSSubscribeName ? MatrixOSOperations[N]["event"] : unknown): void;
+  /** Called once. Subscribe again to go on; nothing reconnects by itself. */
+  onClose?(reason: string): void;
+}
+
+export interface MatrixOSStream<N extends MatrixOSSubscribeName | null = null> {
+  send(frame: N extends MatrixOSSubscribeName ? (MatrixOSOperations[N] extends { send: infer S } ? S : never) : unknown): void;
+  close(): void;
+}
+
+/** The input can be left out only when `{}` is valid. */
+type MatrixOSCallArgs = {
+  [N in MatrixOSCallName]: Record<string, never> extends MatrixOSOperations[N]["input"]
+    ? [operation: N, input?: MatrixOSOperations[N]["input"]]
+    : [operation: N, input: MatrixOSOperations[N]["input"]];
+}[MatrixOSCallName];
+
+/**
+ * Matrix capabilities under the scopes in `permissions` of matrix.json. A risky
+ * one asks the owner once per app.
+ */
+export interface MatrixOSSystem {
+  describe(): Promise<{
+    version: number;
+    operations: { name: string; state: "available" | "needs_approval" | "undeclared" | "denied" | "unavailable" }[];
+  }>;
+  call<A extends MatrixOSCallArgs>(...args: A): Promise<MatrixOSOperations[A[0]]["output"]>;
+  subscribe<N extends MatrixOSSubscribeName>(
+    operation: N, input: MatrixOSOperations[N]["input"], handlers: MatrixOSStreamHandlers<N>,
+  ): Promise<MatrixOSStream<N>>;
+  /** For operations `describe()` names but this file does not type. */
+  dynamic: {
+    call(operation: string, input?: unknown): Promise<unknown>;
+    subscribe(operation: string, input: unknown, handlers: MatrixOSStreamHandlers): Promise<MatrixOSStream>;
+  };
+}
+
+type MatrixOSSubscribeHelper<N extends MatrixOSSubscribeName> = (
+  input: MatrixOSOperations[N]["input"], handlers: MatrixOSStreamHandlers<N>,
+) => Promise<MatrixOSStream<N>>;
+
+export interface MatrixOSTerminal {
+  tabs: { list(input?: Record<string, never>): Promise<MatrixOSOperations["terminal.tabs.list"]["output"]> };
+  events: MatrixOSSubscribeHelper<"terminal.events">;
+  tab: { attach: MatrixOSSubscribeHelper<"terminal.tab.attach"> };
+}
+
 // ---------------------------------------------------------------- bridge
 
 export interface MatrixOSBridge {
@@ -282,7 +438,12 @@ export interface MatrixOSBridge {
   /** Active design id, also set as `data-matrix-design` on the root element. */
   design: string;
 
-  /** Sends `context` to the agent as a task from this app. Returns nothing. */
+  /** Absent on older hosts and in shared apps. Check for it before use. */
+  os?: MatrixOSSystem;
+  /** Typed helpers over `os`. */
+  terminal?: MatrixOSTerminal;
+
+  /** Sends `context` to the agent as a task from this app, once the owner allowed that. Returns nothing. */
   generate(context: string): void;
   /** Asks the agent to go to `route`, with optional context. */
   navigate(route: string, context?: string): void;
