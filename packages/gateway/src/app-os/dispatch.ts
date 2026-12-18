@@ -8,7 +8,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
 import type { AppOsAuthorization } from "./authorize.js";
 
-export interface AppOsTerminal { listWorkspaces(): Promise<TerminalWorkspace[]> }
+export interface AppOsTerminal { listWorkspaces(options?: { timeoutMs?: number }): Promise<TerminalWorkspace[]> }
 export interface AppOsDispatchDeps {
   /** Null when this gateway has no terminal runtime. */
   terminal: AppOsTerminal | null;
