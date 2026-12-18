@@ -1,5 +1,5 @@
 import { hasCompletedIntegrationConnection, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
-import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
+import { PREVIEW_INTEGRATIONS_UNAVAILABLE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 
 export interface ConnectedService {
   id: string;
@@ -19,7 +19,7 @@ export class IntegrationsUnavailableError extends Error {
 }
 
 export const INTEGRATIONS_UNAVAILABLE_NOTICE = "Some app connections are unavailable. You can still connect MCP servers and review external approvals below.";
-export const PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE = "App connections are unavailable on this preview computer. You can still connect MCP servers and review external approvals below.";
+export const PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE = `${PREVIEW_INTEGRATIONS_UNAVAILABLE} You can still connect MCP servers and review external approvals below.`;
 
 type ConnectionState = Pick<ConnectedService, "id" | "service" | "status" | "connected_at">;
 function connectionSnapshot(connection: ConnectionState): IntegrationConnectionSnapshot {
