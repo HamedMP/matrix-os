@@ -225,6 +225,94 @@ describe("preset connect through platform routes, broker, and fake vendors", () 
     expect(listed).not.toContain("github-access-token");
   });
 
+  it("keeps the original PostHog grant until a one-use replacement and its tools are both ready", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const begin = async () => {
+      const response = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(response.url, "posthog");
+      return (value = code) => lifecycle.oauth.complete(state, value);
+    };
+    const { serverId } = await (await begin())();
+    const current = async () => (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const original = await current();
+    const authority = await broker.getPresetWriteAuthorization(userId, "posthog_oauth");
+    const stillUsable = async () => {
+      const row = await current();
+      expect(row).toMatchObject({ status: "ready", enabled: true, revision: original.revision, url: original.url });
+      expect(await broker.getPresetWriteAuthorization(userId, "posthog_oauth")).toEqual(authority);
+      expect(await oauth.resolveAuthorization(userId, row)).toMatch(/^Bearer /);
+    };
+    const abandoned = await begin();
+    await stillUsable();
+    const rejected = await begin();
+    await expect(abandoned()).rejects.toThrow();
+    await expect(rejected("bad-code")).rejects.toThrow();
+    await expect(rejected()).rejects.toThrow();
+    await stillUsable();
+    const unavailable = await begin();
+    const failDiscovery = vi.spyOn(RemoteMcpClient.prototype, "discover").mockRejectedValueOnce(new Error("No tools"));
+    try {
+      await expect(unavailable()).rejects.toThrow("No tools");
+    } finally {
+      failDiscovery.mockRestore();
+    }
+    await stillUsable();
+    // A second consent can start after the token exchange and before the
+    // first tool catalog returns. Only that second state can still commit.
+    const stale = await begin();
+    let finish: Awaited<ReturnType<typeof begin>> | undefined;
+    const discover = RemoteMcpClient.prototype.discover;
+    const slow = vi.spyOn(RemoteMcpClient.prototype, "discover").mockImplementationOnce(
+      async function (this: RemoteMcpClient, ...args) {
+        finish = await begin();
+        return discover.apply(this, args);
+      });
+    try {
+      await expect(stale()).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      slow.mockRestore();
+    }
+    await stillUsable();
+    if (!finish) throw new Error("Replacement consent did not start");
+    await finish();
+    await expect(finish()).rejects.toThrow();
+    expect((await current()).revision).toBe(original.revision + 1);
+  });
+
+  it("preserves the installed PostHog policy when reconnect discovery fails and upgrades only on success", async () => {
+    const connector = createManagedOAuthPresetBroker({ broker, oauth });
+    const lifecycle = createManagedPresetLifecycle({
+      db, oauth, bokioOAuth: oauth, bokioBroker: { disconnect: async () => false },
+      activatePreset: input => broker.activatePreset(input),
+      decodeState: state => decryptCustomMcpOAuthState(state, encryptionKey),
+    });
+    const authorize = async () => {
+      const consent = await connector.connect(userId, { id: "posthog_oauth" });
+      const { state, code } = vendors.consent(consent.url, "posthog");
+      return lifecycle.oauth.complete(state, code);
+    };
+    const { serverId } = await authorize();
+    const installed = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    const legacy = "https://mcp.posthog.com/mcp?tools=projects-get,project-get,insights-list,insight-get,insight-update";
+    await db.updateCustomMcpServer(serverId, userId, installed.revision, { url: legacy });
+    const original = await db.getCustomMcpServerForBroker(serverId, userId);
+    const offline = new CustomMcpOAuthManager({ db, encryptionKey, redirectUri, validateUrl,
+      request: async () => { throw new Error("Discovery unavailable"); } });
+    const retry = createManagedOAuthPresetBroker({ broker, oauth: offline });
+    await expect(retry.connect(userId, { id: "posthog_oauth" })).rejects.toThrow("Discovery unavailable");
+    expect(await db.getCustomMcpServerForBroker(serverId, userId)).toEqual(original);
+    expect((await connector.listConnections(userId))[0]).toMatchObject({ status: "active" });
+    await authorize();
+    const updated = (await db.getCustomMcpServerForBroker(serverId, userId))!;
+    expect(updated).toMatchObject({ enabled: true, status: "ready", url: installed.url });
+    expect(updated.revision).toBeGreaterThan(original!.revision);
+  });
+
   it("connects PostHog with read scopes even when the provider advertises 160 scopes", async () => {
     const { authorizationUrl, server } = await connectPreset("posthog");
     expect(authorizationUrl.href).toMatch(/^https:\/\/oauth\.posthog\.com\/oauth\/authorize\//);
