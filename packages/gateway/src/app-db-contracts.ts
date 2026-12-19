@@ -1,6 +1,8 @@
 import { z } from "zod/v4";
 import { isSafeName, normalizeAppStorageSlug } from "./app-db-types.js";
 
+import { WhiteboardSceneSaveSchema } from "./whiteboard-storage.js";
+
 const SafeNameSchema = z.string().refine(isSafeName, { message: "invalid app database name" });
 const AppIdentitySchema = z.string().min(1).transform(normalizeAppStorageSlug).pipe(SafeNameSchema);
 const IdSchema = z.string().min(1).max(512);
@@ -44,11 +46,13 @@ export const BridgeQueryBodySchema = z.discriminatedUnion("action", [
   z.object({
     ...AppTableSchema,
     action: z.literal("find"),
+    columns: z.array(SafeNameSchema).min(1).max(64).optional(),
     filter: FilterSchema.optional(),
     orderBy: OrderBySchema.optional(),
     limit: z.number().int().min(0).max(10_000).optional(),
     offset: z.number().int().min(0).optional(),
   }).strict(),
+  z.strictObject({ app: z.literal("whiteboard"), action: z.literal("saveWhiteboardScene"), input: WhiteboardSceneSaveSchema }),
   z.object({ ...AppTableSchema, action: z.literal("findOne"), id: IdSchema }).strict(),
   z.object({ ...AppTableSchema, action: z.literal("insert"), data: AppDataRecordSchema }).strict(),
   z.object({

@@ -19,6 +19,9 @@ describe("app payload compare and swap contract", () => {
     expect(BridgeQueryBodySchema.safeParse({ ...body, data: {} }).success).toBe(false);
     expect(BridgeQueryBodySchema.safeParse({ ...body, data: { "bad column": 1 } }).success).toBe(false);
     expect(BridgeQueryBodySchema.safeParse({ ...body, unexpected: true }).success).toBe(false);
+    const select = { action: "find", app: "starter", table: "scenes", columns: ["id", "name"] };
+    expect(BridgeQueryBodySchema.safeParse(select).success).toBe(true);
+    expect(BridgeQueryBodySchema.safeParse({ ...select, columns: ["id; drop table scenes"] }).success).toBe(false);
   });
 });
 
@@ -49,6 +52,37 @@ describe("atomic app payload compare and swap", () => {
     expect(results.filter((result) => !result.ok)).toHaveLength(1);
     const saved = await engine.findOne("starter", "records", id);
     expect(saved?.payload).toEqual(results[0].ok ? first : competing);
+  });
+
+  it("commits image assets with the scene and only for the winning board revision", async () => {
+    await db.createAppSchema("whiteboard");
+    await db.createTable("whiteboard", "scenes", { name: "text", doc: "jsonb", revision: "jsonb" });
+    await db.createTable("whiteboard", "assets", { board_id: "uuid", asset_key: "text", file_id: "text", data_url: "text" }, ["board_id"], ["asset_key"]);
+    const { id } = await engine.insert("whiteboard", "scenes", { name: "Board", doc: { version: 1 } });
+    const dataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDuYAAAAASUVORK5CYII=";
+    const save = (fileId: string) => engine.saveWhiteboardScene({
+      id, expectedRevision: null, revision: fileId,
+      scene: { version: 2, elements: [{ id: "image", type: "image", fileId }], background: "#ffffff" },
+      files: [{ id: fileId, dataUrl }],
+    });
+    await expect(save("stored")).resolves.toEqual({ ok: true });
+    await expect(save("stale")).resolves.toEqual({ ok: false });
+    expect(await engine.find("whiteboard", "assets", { filter: { board_id: id }, columns: ["file_id"] })).toEqual([{ file_id: "stored" }]);
+    await expect(engine.find("whiteboard", "scenes", { columns: ["id", "name"] })).resolves.toEqual([{ id, name: "Board" }]);
+    await expect(engine.update("whiteboard", "scenes", id, { doc: { version: 1 } })).rejects.toThrow("Whiteboard document has changed");
+    await expect(engine.findOne("whiteboard", "scenes", id)).resolves.toMatchObject({ doc: { elements: [{ fileId: "stored" }] } });
+    const copyId = "6c58d378-47ba-4fa9-8f56-412bd68aea07";
+    const copy = {
+      id: copyId, createName: "Imported board", expectedRevision: null, revision: "copy",
+      scene: { version: 2 as const, elements: [{ id: "image", type: "image", fileId: "stored" }], background: "#ffffff" },
+      files: [{ id: "stored", dataUrl }],
+    };
+    await expect(engine.saveWhiteboardScene(copy)).resolves.toEqual({ ok: true });
+    await expect(engine.saveWhiteboardScene(copy)).resolves.toEqual({ ok: true });
+    await expect(engine.findOne("whiteboard", "scenes", copyId)).resolves.toMatchObject({ name: "Imported board" });
+    await expect(engine.find("whiteboard", "assets", { filter: { board_id: copyId }, columns: ["file_id"] })).resolves.toEqual([{ file_id: "stored" }]);
+    await engine.delete("whiteboard", "scenes", id);
+    await expect(engine.find("whiteboard", "assets", { filter: { board_id: id } })).resolves.toEqual([]);
   });
 
   it("matches JSON structure rather than key order and returns false for a missing row", async () => {

@@ -586,6 +586,7 @@ export function buildBridgeScript(
         var body = { app: app, action: "find", table: table };
         if (opts) {
           if (opts.where) body.filter = opts.where;
+          if (opts.columns) body.columns = opts.columns;
           if (opts.orderBy) body.orderBy = opts.orderBy;
           if (opts.limit) body.limit = opts.limit;
           if (opts.offset) body.offset = opts.offset;
@@ -636,6 +637,14 @@ export function buildBridgeScript(
 	          body: JSON.stringify({ app: app, action: "update", table: table, id: id, data: data })
 	        }, 10000).then(function(r) { return r.json(); });
 	      },
+
+      saveWhiteboardScene: function(input) {
+        return parentFetch("/api/bridge/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ app: app, action: "saveWhiteboardScene", input: input })
+        }, 10000).then(function(r) { return r.json(); });
+      },
 
       compareAndSwap: function(table, id, expectedPayload, data) {
         return parentFetch("/api/bridge/query", {

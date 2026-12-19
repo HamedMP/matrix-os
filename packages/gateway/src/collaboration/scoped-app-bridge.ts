@@ -84,6 +84,7 @@ export function createScopedAppBridge(options: {
       if (!action.success || action.data.action === "listApps" || action.data.app !== input.namespace) {
         throw new ProjectAppAdapterError("invalid_action");
       }
+      if (action.data.action === "saveWhiteboardScene") throw new ProjectAppAdapterError("forbidden");
       if (action.data.action === "appInfo") return { installedVersion: record.installedVersion };
       if (action.data.action === "schema") return record.tables;
       if (!Object.hasOwn(record.tables, action.data.table) || !isSafeName(action.data.table)) {
@@ -97,7 +98,10 @@ export function createScopedAppBridge(options: {
           const order = orderClause(action.data.orderBy);
           const limit = Math.min(action.data.limit ?? 100, 100);
           const offset = action.data.offset ?? 0;
-          const result = await sql<Record<string, unknown>>`SELECT * FROM ${table}${where}${order} LIMIT ${limit} OFFSET ${offset}`.execute(trx);
+          const projection = action.data.columns
+            ? sql.join(action.data.columns.map((column) => sql.id(validIdentifier(column))))
+            : sql`*`;
+          const result = await sql<Record<string, unknown>>`SELECT ${projection} FROM ${table}${where}${order} LIMIT ${limit} OFFSET ${offset}`.execute(trx);
           return result.rows;
         }
         case "findOne": {

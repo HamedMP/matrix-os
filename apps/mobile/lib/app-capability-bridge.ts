@@ -18,6 +18,9 @@ function requestFor(app: string, kind: unknown, input: unknown): { path: string;
   if (kind === "ai.routes") return { path: `/api/bridge/ai/routes?app=${encodeURIComponent(app)}`, init: { method: "GET" } };
   if (kind === "db" && input && typeof input === "object" && !Array.isArray(input)) {
     const value = input as Record<string, unknown>;
+    if (value.action === "saveWhiteboardScene" && app === "whiteboard") {
+      return { path: "/api/bridge/query", init: { method: "POST", body: JSON.stringify({ action: value.action, input: value.input, app }) } };
+    }
     if ((value.action !== "appInfo" && value.action !== "schema" && (typeof value.table !== "string" || !SAFE_DATABASE_TABLE.test(value.table))) || !["find", "findOne", "insert", "update", "delete", "bulkInsert", "bulkUpdate", "count", "appInfo", "schema"].includes(String(value.action))) throw new Error("Invalid app request");
     return { path: "/api/bridge/query", init: { method: "POST", body: JSON.stringify({ ...value, app }) } };
   }
@@ -121,7 +124,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
     if(window.top && window.top!==window)return;
     var app=${JSON.stringify(app)}, launch=${JSON.stringify(launchId)}, documentId=Math.random().toString(36).slice(2)+Date.now().toString(36), pending={}, count=0, seq=0, subscriptions=[];
     function utf8Bytes(value){return encodeURIComponent(value).replace(/%[A-F0-9]{2}/gi,"x").length;}
-    function mutate(table,input){return call("db",input).then(function(result){subscriptions.slice().forEach(function(item){if(item.table===table){try{item.callback({table:table});}catch(error){console.warn("[mobile-app-bridge] data change callback failed",error&&error.name);}}});return result;});}
+    function mutate(table,input){return call("db",input).then(function(result){if(input.action==="saveWhiteboardScene"&&result?.ok!==true)return result;subscriptions.slice().forEach(function(item){if(item.table===table){try{item.callback({table:table});}catch(error){console.warn("[mobile-app-bridge] data change callback failed",error&&error.name);}}});return result;});}
     function onChange(table,callback){if(typeof table!=="string"||!${SAFE_DATABASE_TABLE}.test(table)||typeof callback!=="function")throw new Error("Invalid database subscription");var item={table:table,callback:callback};subscriptions.push(item);if(subscriptions.length>64)subscriptions.shift();return function(){var index=subscriptions.indexOf(item);if(index>=0)subscriptions.splice(index,1);};}
     function call(kind,input){return new Promise(function(resolve,reject){
       var id=++seq, text=JSON.stringify({type:"matrix:app-request",launchId:launch,documentId:documentId,id:id,kind:kind,input:input});
@@ -140,7 +143,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
       describeService:function(service){return call("capability",{kind:"integrations.describe",service:service});},
       service:function(service,action,params,label){return call("capability",{kind:"integrations.call",service:service,action:action,params:params||{},label:label});},
       ai:{generate:function(input){return call("ai",input);},routes:function(){return call("ai.routes",{});}},
-      db:{find:function(table,opts){opts=opts||{};return call("db",{action:"find",table:table,filter:opts.where,orderBy:opts.orderBy,limit:opts.limit,offset:opts.offset});},
+      db:{find:function(table,opts){opts=opts||{};return call("db",{action:"find",table:table,filter:opts.where,columns:opts.columns,orderBy:opts.orderBy,limit:opts.limit,offset:opts.offset});},
         findOne:function(table,id){return call("db",{action:"findOne",table:table,id:id});},
         appInfo:function(){return call("db",{action:"appInfo"});},
         schema:function(){return call("db",{action:"schema"});},onChange:onChange,
@@ -149,6 +152,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
         count:function(table,filter){return call("db",{action:"count",table:table,filter:filter}).then(function(d){return d.count;});},
         insert:function(table,data){return mutate(table,{action:"insert",table:table,data:data});},
         update:function(table,id,data){return mutate(table,{action:"update",table:table,id:id,data:data});},
+        saveWhiteboardScene:function(input){return mutate("scenes",{action:"saveWhiteboardScene",input:input});},
         delete:function(table,id){return mutate(table,{action:"delete",table:table,id:id});}}
     };
   })();true;`;
