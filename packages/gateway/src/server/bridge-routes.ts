@@ -11,6 +11,7 @@ import type { KvStore } from "../app-db-kv.js";
 import type { ServerMessage } from "./types.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { registerBridgeFileRoutes } from "./bridge-file-routes.js";
+import { capacityMonitorAuthorization } from "./free-capacity-monitor-proxy.js";
 
 export interface BridgeDataRouteOptions {
   homePath: string;
@@ -197,7 +198,9 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
       }
       return c.json({ error: "invalid url" }, 400);
     }
-    if (parsed.protocol !== "https:" || !BRIDGE_PROXY_ALLOWED_HOSTS.has(parsed.hostname)) {
+    // The operator's capacity monitor: one exact platform URL, only when the owner configured its token.
+    const monitorAuthorization = await capacityMonitorAuthorization(homePath, parsed);
+    if (!monitorAuthorization && (parsed.protocol !== "https:" || !BRIDGE_PROXY_ALLOWED_HOSTS.has(parsed.hostname))) {
       // Do not echo the host back; this is an allowlist boundary.
       return c.json({ error: "url not allowed" }, 403);
     }
@@ -205,7 +208,10 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
       const upstream = await fetch(parsed.toString(), {
         method: "GET",
         redirect: "error",
-        headers: { accept: "application/json" },
+        headers: {
+          accept: "application/json",
+          ...(monitorAuthorization ? { authorization: monitorAuthorization } : {}),
+        },
         signal: AbortSignal.timeout(10_000),
       });
       if (!upstream.ok) {

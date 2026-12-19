@@ -196,6 +196,7 @@ jobs:
       MATRIX_FREE_TIER_MAX_RUNTIMES: ${{ vars.MATRIX_FREE_TIER_MAX_RUNTIMES }}
       MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD: ${{ vars.MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD }}
       MATRIX_FREE_TIER_SLEEP_ENABLED: ${{ vars.MATRIX_FREE_TIER_SLEEP_ENABLED || '0' }}
+      MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: ${{ vars.MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED || '0' }}
       DEPLOY_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
     steps:
       - name: Checkout

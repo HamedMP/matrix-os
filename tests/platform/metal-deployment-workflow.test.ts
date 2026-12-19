@@ -164,6 +164,40 @@ describe("production metal and free-tier deployment contract", () => {
     expect(preflight("not-json", none).status).not.toBe(0);
   });
 
+  // ENG-735: the capacity monitor's read token is its own secret, bound only when its switch is on.
+  it("binds the capacity monitor token only when enabled with the free tier, and preflights it", () => {
+    const monitorOn = { ...enabled, MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: "1" };
+    const secrets = run("secret-bindings", monitorOn);
+    expect(secrets.status, secrets.stderr).toBe(0);
+    expect(secrets.stdout).toContain(",MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN=free-tier-capacity-monitor-token:latest");
+    expect(run("secret-bindings", enabled).stdout).not.toContain("CAPACITY_MONITOR");
+    expect(run("env-bindings", monitorOn).stdout).toBe(run("env-bindings", enabled).stdout);
+    for (const settings of [
+      { MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: "1" },
+      { METAL_HOSTS_ENABLED: "1", METAL_GOLDEN_VERSION: "0.1.32", MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: "1" },
+      { ...enabled, MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: "yes" },
+    ]) expect(run("validate", settings).status).not.toBe(0);
+
+    const pem = selfSignedPem();
+    const values = (monitor: string) => JSON.stringify({ "metal-hostd-api-token": apiToken, "metal-hostd-ingress-token": ingressToken,
+      "metal-hostd-ca-pem": pem, "free-tier-capacity-monitor-token": monitor });
+    const good = run("preflight-secrets", monitorOn, [], { MOCK_VALUES: values("c".repeat(40)) });
+    expect(good.status, good.stderr).toBe(0);
+    expect(good.stdout + good.stderr).not.toContain("c".repeat(40));
+    for (const bad of ["private-short", apiToken, ""]) {
+      const result = run("preflight-secrets", monitorOn, [], { MOCK_VALUES: values(bad) });
+      expect(result.status).not.toBe(0);
+      if (bad) expect(result.stdout + result.stderr).not.toContain(bad);
+    }
+
+    const monitorSecret = { name: "MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN",
+      valueFrom: { secretKeyRef: { name: "free-tier-capacity-monitor-token", key: "latest" } } };
+    expect(run("verify-revision", monitorOn, [...plainEnv, ...secretEnv, monitorSecret]).status).toBe(0);
+    expect(run("verify-revision", monitorOn, [...plainEnv, ...secretEnv]).status).not.toBe(0);
+    // Turning the monitor off must remove its token from the next revision.
+    expect(run("verify-revision", enabled, [...plainEnv, ...secretEnv, monitorSecret]).status).not.toBe(0);
+  });
+
   it("rejects missing, plaintext, stale, or leftover bindings on a deployed revision", () => {
     expect(run("verify-revision", enabled, [...plainEnv, ...secretEnv]).status).toBe(0);
     expect(run("verify-revision", enabled, [...plainEnv, ...secretEnv.slice(1)]).status).not.toBe(0);
@@ -181,6 +215,7 @@ describe("production metal and free-tier deployment contract", () => {
       "METAL_HOSTS_ENABLED: ${{ vars.METAL_HOSTS_ENABLED || '0' }}",
       "MATRIX_FREE_TIER_ENABLED: ${{ vars.MATRIX_FREE_TIER_ENABLED || '0' }}",
       "MATRIX_FREE_TIER_SLEEP_ENABLED: ${{ vars.MATRIX_FREE_TIER_SLEEP_ENABLED || '0' }}",
+      "MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED: ${{ vars.MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED || '0' }}",
       "scripts/ci/platform-metal-env.sh validate",
       "scripts/ci/platform-metal-env.sh preflight-secrets",
       'metal_env_bindings="$(scripts/ci/platform-metal-env.sh env-bindings)"',
