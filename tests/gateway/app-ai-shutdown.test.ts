@@ -51,7 +51,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     appAiRuntime, closeAppAiCapabilities, logBestEffortFailure, terminalLaunchRuntime, nativeClaudeChatRuntime,
     nativeClaudeRecovery: undefined,
     terminalAgentServices: service("terminal agents"), localTerminalAgentToken: service("local terminal token"),
-    browserLab: service("browser lab"), sharedBrowserRuntime: service("shared browser"),
+    browserLab: service("browser lab"), liveControlRuntime: service("live control"), sharedBrowserRuntime: service("shared browser"),
     supervisedBrowserRuntime: service("browser approvals"),
     managedFeatureRestart: service("managed feature restart"),
     githubDeveloperSetup: service("GitHub developer setup"),
@@ -217,4 +217,12 @@ export class ModelRuntime {
     await rm(join(dirname(home), ".matrix-private", basename(home)), { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+it("ends Live Control before the shared browser it holds a run on", async () => {
+  const shutdown = await shutdownFixture({ close: vi.fn(async () => {}) });
+  await shutdown.close();
+  const ended = shutdown.calls.indexOf("live control.close");
+  expect(ended).toBeGreaterThanOrEqual(0);
+  expect(ended).toBeLessThan(shutdown.calls.indexOf("shared browser.close"));
 });

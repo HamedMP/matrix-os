@@ -101,6 +101,8 @@ export interface GeminiSetupOverrides {
   // disable tools entirely.
   tools?: Array<Record<string, unknown>>;
   voiceName?: string;
+  /** Silence that ends the speaker's turn. Defaults to the conversational 1200 ms. */
+  silenceDurationMs?: number;
 }
 
 const DEFAULT_ONBOARDING_TOOLS = [
@@ -138,7 +140,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
           endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
           prefixPaddingMs: 200,
-          silenceDurationMs: 1200,
+          silenceDurationMs: overrides?.silenceDurationMs ?? 1200,
         },
       },
       outputAudioTranscription: {},
@@ -213,6 +215,8 @@ export interface GeminiLiveClient {
   connect(): Promise<void>;
   sendAudio(base64Pcm: string): void;
   sendText(text: string): void;
+  /** One JPEG frame of what the model should see, base64. */
+  sendVideo?(base64Jpeg: string): void;
   sendToolResponse(callId: string, result: Record<string, unknown>): void;
   close(): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -325,6 +329,13 @@ export function createGeminiLiveClient(
     }));
   }
 
+  function sendVideo(base64Jpeg: string) {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({
+      realtimeInput: { video: { data: base64Jpeg, mimeType: "image/jpeg" } },
+    }));
+  }
+
   function sendToolResponse(callId: string, result: Record<string, unknown>) {
     if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
@@ -343,6 +354,7 @@ export function createGeminiLiveClient(
     connect,
     sendAudio,
     sendText,
+    sendVideo,
     sendToolResponse,
     close,
     on: emitter.on.bind(emitter),
