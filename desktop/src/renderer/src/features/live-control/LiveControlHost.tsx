@@ -1,4 +1,4 @@
-import { LiveControl, createLiveControlMic, resolveLiveControlWorkletUrl, type LiveControlPorts } from "@matrix-os/ui/live-control";
+import { LiveControl, LiveControlTargetPicker, createLiveControlMic, resolveLiveControlWorkletUrl, type LiveControlPorts } from "@matrix-os/ui/live-control";
 import { useEffect, useState } from "react";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
@@ -9,6 +9,7 @@ import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 import { loadDesktopLiveControlCapabilities } from "./capabilities";
 import { buildLiveControlWsUrl } from "./live-control-url";
+import { useMacScreen } from "./use-mac-screen";
 
 
 function showBrowser(): void {
@@ -41,6 +42,7 @@ export default function LiveControlHost() {
   const [featureFlags] = useState(createDesktopFeatureFlagSource);
   const [mic] = useState(() => createLiveControlMic({ workletUrl: resolveLiveControlWorkletUrl() }));
   const [toggle, setToggle] = useState({ seq: 0, voice: true });
+  const mac = useMacScreen();
 
   useEffect(() => {
     const onShortcut = (event: Event) => {
@@ -57,7 +59,13 @@ export default function LiveControlHost() {
     // Only the Browser can be opened by name here so far; other apps report that they could not be.
     runShellAction: (_kind, target) => { if (!/^(matrix )?browser$/i.test(target.trim())) return false; showBrowser(); return true; },
     onSessionStart: showBrowser,
+    // An app on this Mac, when the owner picked one; otherwise the Matrix Browser.
+    screen: mac.screen,
   };
+  const picker = mac.supported ? (
+    <LiveControlTargetPicker value={mac.value} targets={mac.targets} onChange={mac.select} onOpen={() => { void mac.refresh(); }}
+      notice={mac.needsPermission ? { text: "To control apps on this Mac, allow Matrix OS under Accessibility in System Settings, then pick the app again.", action: "Open System Settings", onAction: mac.openSettings } : undefined} />
+  ) : undefined;
   return <LiveControl key={`${platformHost}:${runtimeSlot}:${authGeneration}`} ports={ports} loadCapabilities={(signal) => loadDesktopLiveControlCapabilities(api, signal)} featureFlags={featureFlags}
-    zIndex={DESKTOP_Z_INDEX.liveControl} toggle={toggle} whileOpen={LiveControlOverlayLease} shortcutHint="⌘⇧Space" />;
+    zIndex={DESKTOP_Z_INDEX.liveControl} toggle={toggle} whileOpen={LiveControlOverlayLease} shortcutHint="⌘⇧Space" launcherExtra={picker} />;
 }

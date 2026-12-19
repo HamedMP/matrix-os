@@ -85,7 +85,7 @@ describe("Live Control over the gateway", () => {
     const g = await gateway();
     const owner = await g.capabilities(`user=${OWNER}`);
     expect(owner.status).toBe(200);
-    expect(await owner.json()).toEqual({ status: "ready", screens: ["matrix_browser"] });
+    expect(await owner.json()).toEqual({ status: "ready", screens: ["matrix_browser", "mac"] });
     expect((await g.capabilities("user=user_other")).status).toBe(403);
     expect((await g.capabilities("")).status).toBe(401);
   });

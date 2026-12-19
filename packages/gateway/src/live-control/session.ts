@@ -392,6 +392,7 @@ export function createLiveControlSession(options: LiveControlSessionOptions) {
         case "end": void end("stopped"); return;
         case "review.answer": if (pendingReview?.id === frame.reviewId) pendingReview.finish(frame.allow ? "allowed" : "denied"); return;
         case "shell.result": if (pendingShell?.id === frame.actionId) pendingShell.finish(frame.ok); return;
+        case "screen.reading": case "screen.result": case "screen.failed": options.screen.receive?.(frame); return;
         case "start": return;
       }
     },

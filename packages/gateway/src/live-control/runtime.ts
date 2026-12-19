@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_LIVE_CONTROL_SETTINGS, LIVE_CONTROL_ACTION_PACE_MS, type LiveControlCapabilities, type LiveControlServerFrame, type LiveControlSettings } from "@matrix-os/contracts/live-control";
+import { DEFAULT_LIVE_CONTROL_SETTINGS, LIVE_CONTROL_ACTION_PACE_MS, type LiveControlCapabilities, type LiveControlScreenKind, type LiveControlServerFrame, type LiveControlSettings } from "@matrix-os/contracts/live-control";
+import { createClientScreen } from "./client-screen.js";
+import type { LiveScreen } from "./screen.js";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 import { createBrowserScreen } from "./browser-screen.js";
 import type { LiveModelConnect } from "./live-model.js";
@@ -29,12 +31,14 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
     if (!options.enabled || closed) return { status: "unavailable", reason: "disabled", screens: [] };
     if (!options.broker || !options.ownerId) return { status: "unavailable", reason: "no_browser", screens: [] };
     if (!options.connectModel) return { status: "unavailable", reason: "no_live_model", screens: [] };
-    return { status: "ready", screens: ["matrix_browser"] };
+    // The Mac screen is run by the owner's own client; every client can drive the Matrix Browser.
+    return { status: "ready", screens: ["matrix_browser", "mac"] };
   }
 
-  async function open(client: { send(frame: LiveControlServerFrame): void; voiceReplies?: boolean }): Promise<LiveControlSession | undefined> {
+  async function open(client: { send(frame: LiveControlServerFrame): void; voiceReplies?: boolean; screen?: LiveControlScreenKind }): Promise<LiveControlSession | undefined> {
     const { broker, ownerId, connectModel } = options;
-    if (capabilities().status !== "ready" || !broker || !ownerId || !connectModel) return undefined;
+    const kind = client.screen ?? "matrix_browser";
+    if (!capabilities().screens.includes(kind) || !broker || !ownerId || !connectModel) return undefined;
     const previous = current;
     current = undefined;
     // The old run must release the browser before the new one can claim it.
@@ -47,8 +51,8 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
     });
     if (closed) return undefined;
     const sessionId = `lc${randomUUID().replaceAll("-", "")}`;
-    let screen;
-    try { screen = createBrowserScreen({ broker, ownerId, sessionId }); }
+    let screen: LiveScreen;
+    try { screen = kind === "mac" ? createClientScreen({ send: client.send }) : createBrowserScreen({ broker, ownerId, sessionId }); }
     catch (error: unknown) {
       if (!(error instanceof LiveScreenError)) console.warn("[live-control] browser screen unavailable", error instanceof Error ? error.name : "UnknownError");
       return undefined;

@@ -120,7 +120,7 @@ export function registerLiveControlRoutes(options: LiveControlRouteOptions): voi
         if (frame.type === "start") {
           if (session || starting) return;
           starting = true;
-          void runtime.open({ send, voiceReplies: frame.voiceReplies }).then(async (opened) => {
+          void runtime.open({ send, voiceReplies: frame.voiceReplies, screen: frame.screen }).then(async (opened) => {
             if (!opened) { send({ type: "ended", reason: "unavailable" }); closed = true; ws.close(1013, "Unavailable"); return; }
             if (closed) { await opened.end("disconnected"); return; }
             session = opened;

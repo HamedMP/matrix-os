@@ -29,6 +29,8 @@ export const LIVE_CONTROL_LIMITS = {
   audioChunkBase64Max: 44 * 1024,
   reviewTimeoutMs: 30_000,
   shellActionTimeoutMs: 3000,
+  /** How long a client-run screen has to answer a read or a command. */
+  clientScreenTimeoutMs: 8000,
   idleTimeoutMs: 90_000,
   sessionMaxMs: 30 * 60_000,
 } as const;
@@ -85,7 +87,11 @@ export type LiveControlObservation = z.infer<typeof LiveControlObservationSchema
 export const LIVE_CONTROL_REVIEW_ACTIONS = ["send", "publish", "delete", "pay", "sign_out"] as const;
 export type LiveControlReviewAction = (typeof LIVE_CONTROL_REVIEW_ACTIONS)[number];
 
-export const LIVE_CONTROL_SCREENS = ["matrix_browser"] as const;
+/** `mac` is the owner's own Mac, read and driven by their Electron Desktop app. */
+export const LIVE_CONTROL_SCREENS = ["matrix_browser", "mac"] as const;
+export type LiveControlScreenKind = (typeof LIVE_CONTROL_SCREENS)[number];
+/** Why a client-run screen could not read or act. Fixed codes only; no client text reaches the model. */
+export const LIVE_CONTROL_SCREEN_FAILURES = ["screen_changed", "unsupported", "unavailable", "needs_permission", "refused"] as const;
 export const LIVE_CONTROL_PHASES = ["connecting", "idle", "acting", "reviewing", "paused", "ended"] as const;
 export type LiveControlPhase = (typeof LIVE_CONTROL_PHASES)[number];
 /** The only error text a client ever receives. Details stay in gateway logs. */
@@ -105,6 +111,10 @@ export const LiveControlClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("end") }).strict(),
   z.object({ type: z.literal("review.answer"), reviewId: Id, allow: z.boolean() }).strict(),
   z.object({ type: z.literal("shell.result"), actionId: Id, ok: z.boolean() }).strict(),
+  // A client that runs the screen itself (the Mac) answers the brain's reads and commands with these.
+  z.object({ type: z.literal("screen.reading"), requestId: Id, reading: LiveControlObservationSchema.extend({ title: Label.optional() }).strict() }).strict(),
+  z.object({ type: z.literal("screen.result"), requestId: Id, ok: z.literal(true) }).strict(),
+  z.object({ type: z.literal("screen.failed"), requestId: Id, code: z.enum(LIVE_CONTROL_SCREEN_FAILURES) }).strict(),
   z.object({ type: z.literal("ping") }).strict(),
 ]);
 export type LiveControlClientFrame = z.infer<typeof LiveControlClientFrameSchema>;
@@ -120,6 +130,8 @@ export const LiveControlServerFrameSchema = z.discriminatedUnion("type", [
   }).strict(),
   z.object({ type: z.literal("review.closed"), reviewId: Id, outcome: z.enum(["allowed", "denied", "timeout", "cancelled"]) }).strict(),
   z.object({ type: z.literal("shell.action"), actionId: Id, kind: z.enum(["open", "focus"]), target: Label }).strict(),
+  z.object({ type: z.literal("screen.observe"), requestId: Id }).strict(),
+  z.object({ type: z.literal("screen.execute"), requestId: Id, readingId: Id, command: LiveControlCommandSchema, element: LiveControlElementSchema.optional() }).strict(),
   z.object({ type: z.literal("say"), text: Reply }).strict(),
   z.object({ type: z.literal("caption"), role: z.enum(["owner", "assistant"]), text: z.string().min(1).max(LIVE_CONTROL_LIMITS.replyMax) }).strict(),
   z.object({ type: z.literal("audio"), data: AudioChunk }).strict(),

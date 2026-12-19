@@ -18,6 +18,12 @@
   pointer-events: none;
 }
 .mlc-root > * { pointer-events: auto; }
+.mlc-launch-row { display: flex; align-items: flex-start; gap: 8px; }
+.mlc-target { display: flex; flex-direction: column; gap: 6px; max-width: 260px; }
+.mlc-target-trigger { border-radius: 999px; background: var(--mlc-bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 18px rgb(0 0 0 / 0.08); font-size: 0.8125rem; }
+.mlc-target-notice { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--mlc-border); background: var(--mlc-bg); color: var(--mlc-fg); font-size: 0.75rem; line-height: 1.4; box-shadow: 0 6px 18px rgb(0 0 0 / 0.08); }
+.mlc-screen { margin: 0; font-size: 0.75rem; color: var(--mlc-muted); }
+.mlc-screen strong { color: var(--mlc-fg); font-weight: 600; }
 
 .mlc-launcher {
   display: inline-flex; align-items: center; gap: 8px;

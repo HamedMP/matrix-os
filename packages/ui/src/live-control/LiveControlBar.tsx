@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Mic, MicOff, MousePointerClick, Square, X } from "lucide-react";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -13,6 +13,10 @@ export interface LiveControlBarProps {
   shortcutHint?: string;
   /** Bump `seq` to open or close the bar from outside, for a shortcut. */
   toggle?: { seq: number; voice: boolean };
+  /** Shown beside the launcher, for a host that lets the owner choose what to drive. */
+  launcherExtra?: ReactNode;
+  /** What this session drives when it is not the Matrix Browser, for example "Notes". */
+  screenLabel?: string;
 }
 
 const PHASE_LABEL = { connecting: "Connecting…", idle: "Ready", acting: "Working…", reviewing: "Waiting for you", paused: "You're in control", ended: "Ended" } as const;
@@ -143,7 +147,7 @@ function LiveControlListening({ controller }: { controller: LiveControlControlle
  * Desktop. It shows what was said and done, asks before anything that cannot be
  * undone, and always offers Stop. Hosts supply only the layer and the shortcut.
  */
-export function LiveControlBar({ controller, zIndex, shortcutHint, toggle }: LiveControlBarProps) {
+export function LiveControlBar({ controller, zIndex, shortcutHint, toggle, launcherExtra, screenLabel }: LiveControlBarProps) {
   const { state } = controller;
   const live = state.status === "live";
   useExternalToggle(controller, toggle);
@@ -152,16 +156,21 @@ export function LiveControlBar({ controller, zIndex, shortcutHint, toggle }: Liv
   if (state.status === "off") {
     return (
       <div className="mlc-root" style={{ zIndex }}>
-        <LiveControlLauncher onStart={() => { void controller.start(); }} shortcutHint={shortcutHint} />
+        <div className="mlc-launch-row">
+          <LiveControlLauncher onStart={() => { void controller.start(); }} shortcutHint={shortcutHint} />
+          {launcherExtra}
+        </div>
       </div>
     );
   }
   const ended = state.status === "ended";
-  const empty = ended ? null : live ? "Say or type what you want done. Try “open the browser and search for flights to Lisbon”." : "Connecting to your computer…";
+  const liveHint = screenLabel ? `Say or type what you want done in ${screenLabel}.` : "Say or type what you want done. Try “open the browser and search for flights to Lisbon”.";
+  const empty = ended ? null : live ? liveHint : "Connecting to your computer…";
   return (
     <div className="mlc-root" style={{ zIndex }}>
       <section className="mlc-panel" aria-label="Live Control" data-phase={state.phase ?? "connecting"}>
         <LiveControlHeader controller={controller} live={live} />
+        {screenLabel ? <p className="mlc-screen">Controlling <strong>{screenLabel}</strong> on this Mac</p> : null}
         <LiveControlListening controller={controller} />
         <LiveControlFeed entries={state.entries} empty={empty} scrollKey={`${state.entries[state.entries.length - 1]?.id ?? 0}:${state.review?.reviewId ?? ""}`} />
         {state.review ? <LiveControlReviewCard review={state.review} onAnswer={controller.answerReview} /> : null}
