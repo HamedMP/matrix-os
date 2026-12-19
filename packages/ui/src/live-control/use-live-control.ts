@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { LiveControlServerFrameSchema, LIVE_CONTROL_LIMITS, type LiveControlClientFrame, type LiveControlCommand, type LiveControlElement, type LiveControlObservation } from "@matrix-os/contracts/live-control";
+import { LiveControlServerFrameSchema, LIVE_CONTROL_LIMITS, type LiveControlClientFrame, type LiveControlClientReading, type LiveControlCommand, type LiveControlElement } from "@matrix-os/contracts/live-control";
 import type { LiveControlMic, LiveControlMicCapture } from "./mic.js";
 import { INITIAL_LIVE_CONTROL_STATE, reduceLiveControl } from "./state.js";
 
@@ -11,7 +11,7 @@ export type LiveControlScreenFailure = "screen_changed" | "unsupported" | "unava
 export interface LiveControlClientScreen {
   /** Shown in the bar so the owner always sees what is being driven. */
   label: string;
-  observe(): Promise<{ ok: true; reading: LiveControlObservation & { title?: string } } | { ok: false; code: LiveControlScreenFailure }>;
+  observe(): Promise<{ ok: true; reading: LiveControlClientReading } | { ok: false; code: LiveControlScreenFailure }>;
   execute(input: { readingId: string; command: LiveControlCommand; element?: LiveControlElement }): Promise<{ ok: true } | { ok: false; code: LiveControlScreenFailure }>;
 }
 
@@ -26,6 +26,10 @@ export interface LiveControlPorts {
   onSessionStart?(): void;
   /** Set to drive a screen this client runs instead of the Matrix Browser. Read when a session starts. */
   screen?: LiveControlClientScreen;
+  /** The Matrix desktop this client shows, operated beside the Matrix Browser in the same session. */
+  desktop?: LiveControlClientScreen;
+  /** Names of the apps `runShellAction` can open, so they can be asked for by name. */
+  appNames?(): readonly string[];
 }
 
 const PING_MS = 25_000;
@@ -101,7 +105,11 @@ export function useLiveControl(ports: LiveControlPorts) {
     // The screen is fixed for the session: picking another app takes a new session.
     const screen = portsRef.current.screen;
     setScreenLabel(screen?.label);
-    const answerScreen = (requestId: string, work: Promise<{ ok: true; reading?: LiveControlObservation & { title?: string } } | { ok: false; code: LiveControlScreenFailure }>) => {
+    // With no screen of its own, the client may still offer its desktop beside the Browser.
+    const desktop = screen ? undefined : portsRef.current.desktop;
+    const ownScreen = screen ?? desktop;
+    const apps = [...new Set((portsRef.current.appNames?.() ?? []).map((name) => name.trim().slice(0, LIVE_CONTROL_LIMITS.labelMax)).filter(Boolean))].slice(0, LIVE_CONTROL_LIMITS.appsMax);
+    const answerScreen = (requestId: string, work: Promise<{ ok: true; reading?: LiveControlClientReading } | { ok: false; code: LiveControlScreenFailure }>) => {
       void work.catch((error: unknown) => { report("screen request failed", error); return { ok: false as const, code: "unavailable" as const }; }).then((result) => {
         if (generation !== generationRef.current) return;
         if (!result.ok) send({ type: "screen.failed", requestId, code: result.code });
@@ -111,7 +119,7 @@ export function useLiveControl(ports: LiveControlPorts) {
     };
     const begin = () => {
       if (generation !== generationRef.current) return;
-      send({ type: "start", screen: screen ? "mac" : "matrix_browser" });
+      send({ type: "start", screen: screen ? "mac" : "matrix_browser", ...(desktop ? { desktop: true } : {}), ...(apps.length ? { apps } : {}) });
       if (!screen) portsRef.current.onSessionStart?.();
       if (options.voice) void startMic();
     };
@@ -129,9 +137,9 @@ export function useLiveControl(ports: LiveControlPorts) {
         return;
       }
       if (frame.type === "screen.observe" || frame.type === "screen.execute") {
-        if (!screen) send({ type: "screen.failed", requestId: frame.requestId, code: "unavailable" });
-        else if (frame.type === "screen.observe") answerScreen(frame.requestId, screen.observe());
-        else answerScreen(frame.requestId, screen.execute({ readingId: frame.readingId, command: frame.command, ...(frame.element ? { element: frame.element } : {}) }).then((result) => (result.ok ? { ok: true as const } : result)));
+        if (!ownScreen) send({ type: "screen.failed", requestId: frame.requestId, code: "unavailable" });
+        else if (frame.type === "screen.observe") answerScreen(frame.requestId, ownScreen.observe());
+        else answerScreen(frame.requestId, ownScreen.execute({ readingId: frame.readingId, command: frame.command, ...(frame.element ? { element: frame.element } : {}) }).then((result) => (result.ok ? { ok: true as const } : result)));
         return;
       }
       dispatch({ type: "frame", frame, now: Date.now() });

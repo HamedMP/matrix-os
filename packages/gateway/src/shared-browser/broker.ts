@@ -191,7 +191,7 @@ export function createSharedBrowserBroker(options: {
             const approvalRevision=revision;
             // Supervised approvals are defined per observed action; raw input has no rule to approve against.
             const supervised=parsed.data;
-            if(supervised.action==="press" || supervised.action==="scroll" || supervised.action==="insert_text" || supervised.action==="capture")throw new SharedBrowserError("invalid_action");
+            if(supervised.action==="press" || supervised.action==="scroll" || supervised.action==="insert_text" || supervised.action==="capture" || supervised.action==="tab_close")throw new SharedBrowserError("invalid_action");
             await authorizeSharedBrowserAction(policy,{binding:row.binding,action:supervised,
               signal:AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(5*60_000)])});
             if(registered(binding,signal)!==row || revision!==approvalRevision || phase!=="agent")throw new SharedBrowserError("browser_changed");

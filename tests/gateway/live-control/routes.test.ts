@@ -103,12 +103,35 @@ describe("Live Control over the gateway", () => {
     expect(command).toMatchObject({ command: { kind: "click", element: 1 }, element: { name: "Add" } });
     await vi.waitFor(() => expect(g.model.sendToolResult).toHaveBeenCalledOnce());
     expect(g.driver.execute.mock.calls.map((call) => (call[0] as { action: string; ref?: string }).ref ?? (call[0] as { action: string }).action))
-      // Read and picture for the request, a fresh read before the click, then read and picture for the result.
-      .toEqual(["snapshot", "capture", "snapshot", "r2", "snapshot", "capture"]);
+      // Tabs, read and picture for the request, a fresh read before the click, then the same three for the result.
+      .toEqual(["tabs", "snapshot", "capture", "snapshot", "r2", "tabs", "snapshot", "capture"]);
     expect(g.broker.status().run).toMatchObject({ harness: "live_control" });
     client.send({ type: "end" });
     expect(await client.until("ended")).toEqual({ type: "ended", reason: "stopped" });
     await vi.waitFor(() => expect(g.broker.status()).toMatchObject({ phase: "idle", run: null }));
+  });
+
+  it("lets a client that offers its desktop have the model open an app there and read it", async () => {
+    const g = await gateway();
+    const client = await g.connect(`user=${OWNER}`);
+    client.send({ type: "start", screen: "matrix_browser", desktop: true, apps: ["Chat", "Files"] });
+    await client.until("ready");
+    expect(g.prompt()).toContain("Matrix apps you can open by name: Chat, Files");
+    g.events().toolCall({ id: "c1", name: "act", args: { lines: ['open "Chat"'] } });
+    const action = await client.until("shell.action");
+    expect(action).toMatchObject({ kind: "open", target: "Chat" });
+    client.send({ type: "shell.result", actionId: action.type === "shell.action" ? action.actionId : "", ok: true });
+    // The result's screen is now the desktop, which only this client can read.
+    const ask = await client.until("screen.observe");
+    client.send({ type: "screen.reading", requestId: ask.type === "screen.observe" ? ask.requestId : "", reading: { id: "d1", title: "Matrix desktop", text: "What should we build today?", elements: [{ index: 0, role: "textbox", name: "Message" }] } });
+    await vi.waitFor(() => expect(g.model.sendToolResult).toHaveBeenCalledOnce());
+    const result = g.model.sendToolResult.mock.calls[0]![2] as { results: string[]; screen: string };
+    expect(result.results).toEqual(['open "Chat" -> ok']);
+    expect(result.screen).toContain("Showing: the Matrix desktop");
+    expect(result.screen).toContain('#0 textbox "Message"');
+    expect(result.screen).toContain("What should we build today?");
+    client.send({ type: "end" });
+    await client.until("ended");
   });
 
   it("stops listening and releases Chrome the moment the owner's client disconnects", async () => {

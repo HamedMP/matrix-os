@@ -1390,7 +1390,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         </div>
       </div>
 
-      <ShellLiveControl openAppByName={openAppByName} showBrowser={() => openAppOrFocus("__browser__", "Browser")} />
+      <ShellLiveControl apps={apps} openApp={openAppOrFocus} openSettings={openSettings} showBrowser={() => openAppOrFocus("__browser__", "Browser")} />
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>

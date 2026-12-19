@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_LIVE_CONTROL_SETTINGS, LIVE_CONTROL_ACTION_PACE_MS, type LiveControlCapabilities, type LiveControlScreenKind, type LiveControlServerFrame, type LiveControlSettings } from "@matrix-os/contracts/live-control";
 import { createClientScreen } from "./client-screen.js";
+import { createCombinedScreen } from "./combined-screen.js";
 import type { LiveScreen } from "./screen.js";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 import { createBrowserScreen } from "./browser-screen.js";
@@ -35,7 +36,13 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
     return { status: "ready", screens: ["matrix_browser", "mac"] };
   }
 
-  async function open(client: { send(frame: LiveControlServerFrame): void; voiceReplies?: boolean; screen?: LiveControlScreenKind }): Promise<LiveControlSession | undefined> {
+  async function open(client: {
+    send(frame: LiveControlServerFrame): void; voiceReplies?: boolean; screen?: LiveControlScreenKind;
+    /** The client can also read and operate its own Matrix desktop. */
+    desktop?: boolean;
+    /** App names the client can open by name. */
+    apps?: readonly string[];
+  }): Promise<LiveControlSession | undefined> {
     const { broker, ownerId, connectModel } = options;
     const kind = client.screen ?? "matrix_browser";
     if (!capabilities().screens.includes(kind) || !broker || !ownerId || !connectModel) return undefined;
@@ -52,14 +59,20 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
     if (closed) return undefined;
     const sessionId = `lc${randomUUID().replaceAll("-", "")}`;
     let screen: LiveScreen;
-    try { screen = kind === "mac" ? createClientScreen({ send: client.send }) : createBrowserScreen({ broker, ownerId, sessionId }); }
+    try {
+      if (kind === "mac") screen = createClientScreen({ send: client.send });
+      else {
+        const page = createBrowserScreen({ broker, ownerId, sessionId });
+        screen = client.desktop ? createCombinedScreen({ page, desktop: createClientScreen({ send: client.send }) }) : page;
+      }
+    }
     catch (error: unknown) {
       if (!(error instanceof LiveScreenError)) console.warn("[live-control] browser screen unavailable", error instanceof Error ? error.name : "UnknownError");
       return undefined;
     }
     const session: LiveControlSession = createLiveControlSession({
       sessionId, screen, connectModel, send: client.send, voiceReplies: client.voiceReplies ?? settings.voiceReplies,
-      apps: options.listApps, paceMs: () => LIVE_CONTROL_ACTION_PACE_MS[settings.actionSpeed],
+      apps: options.listApps, ...(client.apps?.length ? { clientApps: client.apps } : {}), paceMs: () => LIVE_CONTROL_ACTION_PACE_MS[settings.actionSpeed],
       ...(settings.instructions.trim() ? { instructions: settings.instructions } : {}),
       onEnded: () => { if (current === session) current = undefined; },
     });

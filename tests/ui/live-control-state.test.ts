@@ -54,6 +54,12 @@ describe("Live Control bar state", () => {
     expect(run([{ type: "closed" }], ended)).toBe(ended);
   });
 
+  it("says the same notice once when it arrives several times in a row", () => {
+    const unreachable = frame({ type: "error", code: "unavailable" });
+    const state = run([unreachable, unreachable, unreachable, frame({ type: "say", text: "I could not open it." }), unreachable], live());
+    expect(texts(state)).toEqual(["notice: Live Control can't reach the screen right now.", "matrix: I could not open it.", "notice: Live Control can't reach the screen right now."]);
+  });
+
   it("keeps the feed bounded and never mutates the state it was given", () => {
     const start = live();
     const frozen = Object.freeze({ ...start, entries: Object.freeze([...start.entries]) as never });
@@ -71,5 +77,10 @@ describe("Live Control bar state", () => {
     expect(describeLiveControlCommand({ kind: "select", element: 2, option: "Sweden" }, { index: 2, role: "combobox", name: "Country" })).toBe("Choose “Sweden” in “Country”");
     expect(describeLiveControlCommand({ kind: "point", element: 1, label: "Click here" }, { index: 1, role: "button", name: "Save" })).toBe("Look at “Save”: Click here");
     expect(describeLiveControlCommand({ kind: "click", element: 1 })).toBe("Click the control");
+    expect(describeLiveControlCommand({ kind: "tab_new", target: "https://example.com" })).toBe("Open https://example.com in a new tab");
+    expect(describeLiveControlCommand({ kind: "tab_switch", tab: 2 })).toBe("Switch to tab 2");
+    expect(describeLiveControlCommand({ kind: "tab_close", tab: "all" })).toBe("Close all tabs");
+    expect(describeLiveControlCommand({ kind: "tab_close", tab: "current" })).toBe("Close this tab");
+    expect(describeLiveControlCommand({ kind: "show", surface: "desktop" })).toBe("Look at Matrix");
   });
 });
