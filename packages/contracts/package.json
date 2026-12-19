@@ -45,6 +45,7 @@
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
+    "./live-control": "./src/live-control.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts"
   },
