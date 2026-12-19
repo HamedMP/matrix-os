@@ -18,6 +18,7 @@ import {
   DownloadIcon,
   UploadIcon,
   UsersIcon,
+  MousePointer,
 } from "@/lib/hugeicons";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { SettingsNavigation } from "./settings/SettingsNavigation";
@@ -55,6 +56,10 @@ import { guardianBottomInsetPadding } from "./onboarding/guardian-bottom-inset";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
+import { LiveControlSection } from "./settings/sections/LiveControlSection";
+import { useLiveControlAvailable } from "@matrix-os/ui/live-control";
+import { loadShellLiveControlCapabilities } from "@/lib/live-control";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 
 
 const sections = [
@@ -67,6 +72,7 @@ const sections = [
   { id: "chat-import", label: "Import chats", icon: UploadIcon },
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
+  { id: "live-control", label: "Live Control", icon: MousePointer },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "organization", label: "Organization", icon: UsersIcon },
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
@@ -256,9 +262,13 @@ function SettingsFrame({
   const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
+  // Live Control's settings appear only where the feature itself does.
+  const [liveControlFlags] = useState(() => getShellFeatureFlagSource());
+  const liveControlEnabled = useLiveControlAvailable(loadShellLiveControlCapabilities, liveControlFlags);
+  const rolledOutSections = liveControlEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "live-control");
   const standardFrameSections: SettingsSection[] = showBillingSection
-    ? visibleSections
-    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization");
+    ? rolledOutSections
+    : rolledOutSections.filter((section) => section.id !== "billing" && section.id !== "organization");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
@@ -413,6 +423,7 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain" style={setupInsetStyle}>
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
+              {activeSection === "live-control" && <LiveControlSection />}
               {activeSection === "appearance" && <AppearanceSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (

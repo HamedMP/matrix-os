@@ -9,6 +9,8 @@ export const DESKTOP_Z_INDEX = {
   nativeDesktopDrawer: 42,
   nativeDesktopLaunchpad: 44,
   nativeDesktopTaskbar: 45,
+  // The Live Control bar floats above windows and the taskbar, below dialogs.
+  liveControl: 48,
   dialog: 50,
   // Get started wizard (spec 635): covers windows, taskbar and dialogs until finished or skipped.
   getStarted: 60,

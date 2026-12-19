@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { LiveControlCapabilities, LiveControlServerFrame } from "@matrix-os/contracts/live-control";
+import { DEFAULT_LIVE_CONTROL_SETTINGS, LIVE_CONTROL_ACTION_PACE_MS, type LiveControlCapabilities, type LiveControlServerFrame, type LiveControlSettings } from "@matrix-os/contracts/live-control";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 import { createBrowserScreen } from "./browser-screen.js";
 import type { LiveModelConnect } from "./live-model.js";
@@ -13,8 +13,8 @@ export interface LiveControlRuntimeOptions {
   broker?: SharedBrowserBroker;
   connectModel?: LiveModelConnect;
   listApps(): Promise<readonly string[]>;
-  /** Pause before each command; the owner's action speed. */
-  paceMs?(): number;
+  /** The owner's saved preferences. Without a store every session uses the defaults. */
+  settings?: { load(): Promise<LiveControlSettings> };
 }
 
 /**
@@ -40,6 +40,12 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
     // The old run must release the browser before the new one can claim it.
     await previous?.end("superseded");
     if (closed) return undefined;
+    // Settings are read once per session; a change applies from the next one.
+    const settings = await (options.settings?.load() ?? Promise.resolve(DEFAULT_LIVE_CONTROL_SETTINGS)).catch((error: unknown) => {
+      console.warn("[live-control] settings unavailable; using defaults", error instanceof Error ? error.name : "UnknownError");
+      return DEFAULT_LIVE_CONTROL_SETTINGS;
+    });
+    if (closed) return undefined;
     const sessionId = `lc${randomUUID().replaceAll("-", "")}`;
     let screen;
     try { screen = createBrowserScreen({ broker, ownerId, sessionId }); }
@@ -48,8 +54,9 @@ export function createLiveControlRuntime(options: LiveControlRuntimeOptions) {
       return undefined;
     }
     const session: LiveControlSession = createLiveControlSession({
-      sessionId, screen, connectModel, send: client.send, voiceReplies: client.voiceReplies,
-      apps: options.listApps, paceMs: options.paceMs ?? (() => 0),
+      sessionId, screen, connectModel, send: client.send, voiceReplies: client.voiceReplies ?? settings.voiceReplies,
+      apps: options.listApps, paceMs: () => LIVE_CONTROL_ACTION_PACE_MS[settings.actionSpeed],
+      ...(settings.instructions.trim() ? { instructions: settings.instructions } : {}),
       onEnded: () => { if (current === session) current = undefined; },
     });
     current = session;
