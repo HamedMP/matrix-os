@@ -87,7 +87,7 @@ describe("Integration Routes", () => {
       expect(data.some((service: { id: string }) => service.id === "granola")).toBe(false);
     });
 
-    it("keeps official X and Gmail logos while enriching Pipedream-hosted artwork", async () => {
+    it("keeps official X, Gmail and Box logos while enriching Pipedream-hosted artwork", async () => {
       const logoClient = mockPipedream({
         getAppInfo: vi.fn().mockImplementation(async (slug: string) => ({
           name: slug,
@@ -103,15 +103,22 @@ describe("Integration Routes", () => {
       const logoApp = new Hono();
       logoApp.route("/api/integrations", routes);
 
-      await vi.waitFor(() => {
-        expect(logoClient.getAppInfo).toHaveBeenCalledWith("box");
+      const data = await vi.waitFor(async () => {
+        const res = await logoApp.request("/api/integrations/available");
+        expect(res.status).toBe(200);
+        const items = await res.json() as Array<{ id: string; logoUrl: string }>;
+        expect(items.some(({ id, logoUrl }) =>
+          getService(id)?.logoUrl.startsWith("https://pipedream.com/")
+          && logoUrl.startsWith("https://legacy.example/"),
+        )).toBe(true);
+        return items;
       });
+      expect(logoClient.getAppInfo).not.toHaveBeenCalledWith("box");
       expect(logoClient.getAppInfo).not.toHaveBeenCalledWith("twitter");
       expect(logoClient.getAppInfo).not.toHaveBeenCalledWith("gmail");
 
-      const res = await logoApp.request("/api/integrations/available");
-      expect(res.status).toBe(200);
-      const data = await res.json() as Array<{ id: string; logoUrl: string }>;
+      expect(data.find((service) => service.id === "box")?.logoUrl)
+        .toMatch(/^https:\/\/developer\.box\.com\//);
       expect(data.find((service) => service.id === "twitter")?.logoUrl)
         .toBe("/integration-logos/x.svg");
       expect(data.find((service) => service.id === "gmail")?.logoUrl)
