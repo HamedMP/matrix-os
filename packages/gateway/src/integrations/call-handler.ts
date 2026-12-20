@@ -140,7 +140,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (!pipedream) return c.json({ error: "Integration service unavailable" }, 503);
+    if (!pipedream && service !== "gmail") return c.json({ error: "Integration service unavailable" }, 503);
 
     // Find the user's active connection for this service. On cache miss
     // (no row in local DB), pull the authoritative list from Pipedream and
