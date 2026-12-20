@@ -3,7 +3,7 @@
 // enforced by the parsers). All user-facing error strings go through the
 // shared display boundary — upstream provider/platform text never renders.
 import { create } from "zustand";
-import { GmailConnectionMethodSchema, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
+import { directIntegrationSyncService, GmailConnectionMethodSchema, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { AppError, categoryMessage } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { toUserMessage } from "../../lib/errors";
@@ -47,7 +47,7 @@ interface IntegrationsState {
   // Pulls the authoritative account list (POST /sync). "superseded" means the
   // account/computer changed mid-flight -- not a failure, and callers must not
   // show an error for it. Failures leave errorMessage alone; callers decide.
-  syncNow: (apiOverride?: ApiClient | null) => Promise<"ok" | "failed" | "superseded">;
+  syncNow: (apiOverride?: ApiClient | null, serviceId?: string) => Promise<"ok" | "failed" | "superseded">;
   // Starts the OAuth flow: returns the HTTPS consent URL to open externally,
   // or null after setting a generic errorMessage.
   startConnect: (serviceId: string, apiOverride?: ApiClient | null, connectionMethod?: GmailConnectionMethod, onResponse?: (response: IntegrationConnectResponse) => void) => Promise<string | null>;
@@ -139,7 +139,7 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     });
   },
 
-  syncNow: async (apiOverride) => {
+  syncNow: async (apiOverride, serviceId) => {
     const api = resolveApi(apiOverride);
     if (!api) return "failed";
     // The connect poll holds one ApiClient for ~108s, so identity and ordering
@@ -150,7 +150,8 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     const superseded = (): boolean =>
       !isCurrentRuntimeGeneration(runtimeGeneration) || refreshSequence !== sequence;
     try {
-      const raw = await api.post<unknown>(SYNC_PATH, {});
+      const directService = directIntegrationSyncService(serviceId);
+      const raw = await api.post<unknown>(directService ? `${SYNC_PATH}?service=${directService}` : SYNC_PATH, {});
       if (superseded()) return "superseded";
       // Owns the terminal status when it supersedes an in-flight catalog load:
       // that load returns without writing one, so leaving status untouched

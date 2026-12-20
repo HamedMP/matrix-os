@@ -177,6 +177,17 @@ describe("integration requests", () => {
     else await expect(request).rejects.toThrow("Could not start connection. Try again.");
   });
 
+  it("refreshes the PostHog sign-in through the selected computer's direct inventory", async () => {
+    const request = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true, json: jest.fn().mockResolvedValue({ synced: 0, services: [] }),
+    } as unknown as Response);
+    await syncIntegrationConnections("clerk-token", "https://app.matrix-os.com/vm/test?runtime=preview-1", "posthog_oauth");
+    expect(request).toHaveBeenCalledWith(
+      "https://app.matrix-os.com/vm/test/api/integrations/sync?runtime=preview-1&service=posthog_oauth",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   it("syncs Pipedream accounts after the app returns", async () => {
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
       ok: true,
