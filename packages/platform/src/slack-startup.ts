@@ -6,7 +6,8 @@ import { z } from "zod/v4";
 import type { ClerkAuth } from "./clerk-auth.js";
 import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
-import { buildRuntimeAuthToken, buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
+import { buildPlatformVerificationToken, timingSafeTokenEquals } from "./platform-token.js";
+import { createCustomerVpsProxyDispatcher } from "./customer-vps-dispatcher.js";
 import type { PlatformCollaborationComposition } from "./collaboration/wiring.js";
 import type { PlatformOrganizations } from "./organizations/wiring.js";
 import { createSlackApp, loadSlackAppConfig } from "./slack/wiring.js";
@@ -20,7 +21,7 @@ import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport
 import { createSlackMachineResolver, isSlackDevMachineAvailable, isSlackMachineAvailable, loadSlackDevAcceptance, loadSlackPreviewHandle } from "./slack/home-resolver.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackTeamIdSchema } from "./slack/types.js";
 
-import { loadSharedSlackPreview, matchesSharedSlackHome } from "./slack/shared-preview.js";
+import { buildSharedSlackPreviewToken, loadSharedSlackPreview, hasSharedSlackHome } from "./slack/shared-preview.js";
 
 const PrivatePreviewSchema = z.strictObject({
   ownerId: ActorIdSchema,
@@ -110,14 +111,18 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     const machine = await getUserMachine(options.db, dev.machineId);
     return isSlackDevMachineAvailable(machine, dev) ? machine : undefined;
   }
-  const fetchImpl: typeof fetch = options.fetchImpl ?? (dev ? fetch : (input, init) => fetch(input, {
+  const fetchImpl: typeof fetch = options.fetchImpl ?? (dev || sharedPreview ? fetch : (input, init) => fetch(input, {
     ...init, signal: init?.signal ?? AbortSignal.timeout(10_000),
     ...(options.customerVpsProxyDispatcher ? { dispatcher: options.customerVpsProxyDispatcher } : {}),
   } as RequestInit));
-  const devHomeDispatcher = devIngressCertificate ? createSlackDevHomeDispatcher(devIngressCertificate) : undefined;
+  const homeDispatcher = sharedPreview ? createCustomerVpsProxyDispatcher({ tls: {
+    mode: "enforce",
+    resolvePins: async host => sharedPreview.members.flatMap(({ home }) =>
+      home?.publicIPv4 === host ? [home.tlsSpkiSha256] : []),
+  } }) : devIngressCertificate ? createSlackDevHomeDispatcher(devIngressCertificate) : undefined;
   const rpc = createSlackHomeTransport({
-    fetchImpl: devHomeDispatcher
-      ? (input, init) => fetchImpl(input, { ...init, dispatcher: devHomeDispatcher } as RequestInit)
+    fetchImpl: homeDispatcher
+      ? (input, init) => fetchImpl(input, { ...init, dispatcher: homeDispatcher } as RequestInit)
       : fetchImpl,
   });
   const resolveMachine=createSlackMachineResolver({previewHandle, devAcceptance: dev,
@@ -127,11 +132,10 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   async function homeFor(actorId:string,scopeId?:string,organizationId?:string):Promise<SlackHome & {runtimeId:string}> {
     if (sharedPreview) {
       const member = sharedPreview.members.find(m => m.actorId === actorId);
-      const machine = member && await getUserMachine(options.db, member.machineId);
-      if (scopeId !== undefined || !matchesSharedSlackHome(machine, member)
+      if (scopeId !== undefined || !member?.home || !await hasSharedSlackHome(options.db, member)
         || (organizationId !== undefined && organizationId !== sharedPreview.organizationId)) throw new Error("Slack home unavailable");
-      return { runtimeId: machine.machineId, ownerId: actorId, origin: `https://${machine.publicIPv4}`,
-        token: buildRuntimeAuthToken(machine, options.platformSecret) };
+      return { runtimeId: member.machineId, ownerId: actorId, origin: `https://${member.home.publicIPv4}`,
+        token: buildSharedSlackPreviewToken(member, sharedPreview.platformOrigin, options.platformSecret) };
     }
     const machine=await resolveMachine(actorId,scopeId,organizationId);
     return {runtimeId:machine.machineId,ownerId:machine.clerkUserId,origin:`https://${machine.publicIPv4}`,token:devConfig?.bridgeToken ?? buildPlatformVerificationToken(machine.handle,options.platformSecret)};
@@ -154,8 +158,8 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
       if (sharedPreview) {
         const member = sharedPreview.members.find(m => m.actorId === ownerId);
         if (!member || member.machineId !== runtimeId) return false;
-        if (!matchesSharedSlackHome(await getUserMachine(options.db, runtimeId), member)) throw new Error("Slack workspace home unavailable");
-        return true;
+        // An expired or removed home must not make a sibling's webhook retry. Database errors still propagate.
+        return hasSharedSlackHome(options.db, member);
       }
       const machine = await getRunningUserMachineByClerkId(options.db, ownerId, previewHandle);
       if (isSlackMachineAvailable(machine, previewHandle)) return machine.clerkUserId === ownerId && machine.machineId === runtimeId;
@@ -218,8 +222,8 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
         const member = sharedPreview.members.find(m => m.handle === handle);
         const token = authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
         if (!member || !token) return null;
-        const machine = await getUserMachine(options.db, member.machineId);
-        return matchesSharedSlackHome(machine, member) && timingSafeTokenEquals(token, buildRuntimeAuthToken(machine, options.platformSecret))
+        return member.home && timingSafeTokenEquals(token, buildSharedSlackPreviewToken(member, sharedPreview.platformOrigin, options.platformSecret))
+          && await hasSharedSlackHome(options.db, member)
           ? { ownerId: member.actorId, runtimeId: member.machineId } : null;
       }
       const machine=await getRunningUserMachineByHandle(options.db,handle);
@@ -237,7 +241,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
         ...(publication?{action:"publish_reply",appId:destination.appId,teamId:destination.teamId,eventId:destination.eventId,textDigest:publication.textDigest}:{action:"discuss"})})).allowed===true;
     },
   }).catch(async (error: unknown) => {
-    await devHomeDispatcher?.destroy();
+    await homeDispatcher?.destroy();
     throw error;
   });
   if (!dev && !sharedPreview) return slack;
@@ -257,7 +261,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     routes,
     async close() {
       try { await slack.close(); }
-      finally { await devHomeDispatcher?.close(); }
+      finally { await homeDispatcher?.close(); }
     },
   };
 }

@@ -46,3 +46,53 @@ their own Preview. Workspace installation alone grants no employee access.
 Use only synthetic messages. Check that revoking one employee stops their
 delivery while the other continues under the original installation. A successful
 install or employee link alone does not establish Gateway delivery.
+
+### Register a Private Preview Gateway
+
+Keep the existing test application, workspace installation, signing keys and
+tagged OAuth and Events URLs. For #2275 the callback stays on `pr-3613`.
+The runtime handles are distinct `pv-2275-<8 lowercase hex>` values. Reinstalling
+would advance the installation generation and invalidate subscriptions.
+
+1. Verify the final commit on the registered bundle, both running computers
+   and the isolated Platform image. Obtain each machine's status, public IPv4,
+   original UTC provisioning time and TLS public key hash from the trusted
+   Preview operator. Never infer a machine address from a browser URL.
+2. On the isolated Platform keep `PLATFORM_PREVIEW=true`, the existing
+   `SLACK_PREVIEW_RUNTIME_HANDLE` and matching tagged `SLACK_PUBLIC_BASE_URL`.
+   In `SLACK_PREVIEW_SHARED_WORKSPACE`, add a server-only `home` to each
+   approved member. Pin `publicIPv4`, `tlsSpkiSha256` (lowercase hex),
+   `provisionedAt` and the exact `confirmedBundleVersion`. Both machines must
+   run the same PR build and have distinct addresses and keys. A member
+   without a home can link an account but cannot access a Gateway.
+3. In an isolated operator process use those profile settings, `SLACK_APP_ID`,
+   `MATRIX_INTERNAL_CLERK_ORG_ID` and only the dedicated `SLACK_PREVIEW_DATABASE_URL`.
+   Run `node --import tsx scripts/register-slack-private-preview.ts check`
+   from the repository root with the reviewed inventory on standard input.
+   Default mode checks eligibility without writing. The explicit `register`
+   argument inserts and verifies the selected machines in one transaction.
+   One linked employee can be enrolled first. Any mismatch aborts the batch.
+4. Supply a JSON object with `checkedAt` (UTC, at most five minutes old),
+   `installationGeneration` and `machines` (one or two). Each machine contains
+   the four home fields above plus `machineId`, `clerkUserId`, `handle`,
+   `runtimeSlot`, `sourcePr`, `substrate`, `provisioningClass`, `status`,
+   `activationState`, `deletedAt` and `accessClerkUserIds`. Export just these
+   facts from trusted inventory. The command neither contacts the source
+   control plane nor authenticates a caller-supplied inventory independently.
+   Keep the operator environment, input and secrets private.
+5. Derive each Slack token **on the isolated Platform** with
+   `buildSharedSlackPreviewToken(member, platformOrigin, platformSecret)`
+   from the parsed roster. Deliver only the resulting token to its Gateway as
+   `MATRIX_SLACK_PLATFORM_TOKEN`. Set `MATRIX_SLACK_PLATFORM_URL` to the exact
+   tagged origin. Set `MATRIX_SLACK_PRIVATE_PREVIEW_TARGET` to a JSON object
+   containing `ownerId` (the member's actor ID), `machineId`, `handle` and
+   `platformOrigin`. Preserve the original control credentials and keep
+   collaboration disabled. Leave these secrets out of the Shell.
+
+Each Gateway must read its own identity from `/internal/slack/workspace-source`
+using its handle and Slack bearer. Verify delivery at the corresponding signed
+`/api/internal/slack/workspace-event` receiver. A successful response alone
+does not prove an Agent Chat received a result. Check both private Chats
+before and after unlinking A. Remove revoked machines from the approved roster
+or retire their isolated rows promptly. Registration never updates an existing
+machine, revives a deleted one or extends the original 72-hour lifetime.

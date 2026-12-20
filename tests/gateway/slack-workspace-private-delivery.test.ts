@@ -1,12 +1,16 @@
 import { createHmac } from "node:crypto";
-import type { SlackWorkspaceSubscriptionRequest } from "@matrix-os/contracts/slack-bridge";
+import { signSlackBridgeRequest, SlackWorkspaceEventSchema, type SlackWorkspaceSubscriptionRequest } from "@matrix-os/contracts/slack-bridge";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
 import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
 import { createSlackWorkspaceRouteResolver } from "../../packages/gateway/src/slack/agent-routes.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
-import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
+import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
+import { startBots } from "../../packages/gateway/src/startup/bots.js";
+import { resolveSlackPlatform } from "../../packages/gateway/src/startup/slack-platform.js";
+import { requestFixture } from "./bots/routine-cli-request-support.js";
+import { registerOwnerSlack, startOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
 import { createSlackOwnerClient } from "../../packages/gateway/src/startup/slack-owner-client.js";
 import { createSlackHomeTransport } from "../../packages/platform/src/slack-home-transport.js";
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
@@ -366,3 +370,87 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
     beta: { chatId: beta.chatId, receipts: await b.receipts() },
   } });
 });
+
+const callback = "https://pr-3613---matrix-platform-preview-fixture-ey.a.run.app";
+const previews = owners.map(({ ownerId, slackUserId, token, channel }, index) => {
+  const handle = index ? "pv-2275-87654321" : "pv-2275-12345678";
+  const machineId = index ? "bbbbbbbb-1111-4111-8111-123456789abc" : "aaaaaaaa-1111-4111-8111-123456789abc";
+  const privateTarget = { ownerId, handle, machineId, platformOrigin: callback };
+  const env = {
+    MATRIX_USER_ID: ownerId, MATRIX_HANDLE: handle, MATRIX_RUNTIME_SLOT: handle, MATRIX_MACHINE_ID: machineId,
+    MATRIX_PREVIEW_RUNTIME: "true", MATRIX_COLLABORATION_DISABLED: "1",
+    PLATFORM_INTERNAL_URL: "https://control.example", UPGRADE_TOKEN: "c".repeat(64),
+    MATRIX_SLACK_PRIVATE_PREVIEW_TARGET: JSON.stringify(privateTarget),
+    MATRIX_SLACK_PLATFORM_URL: callback, MATRIX_SLACK_PLATFORM_TOKEN: token,
+  };
+  return { env, ownerId, slackUserId, channel, connection: { privateTarget, handle, machineId, runtimeSlot: handle, token, platformUrl: callback } };
+});
+
+it("binds each private Gateway to its own identity on the shared callback without changing the core transport", () => {
+  for (const { env, connection } of previews) {
+    const original = { ...env };
+    const selected = resolveSlackPlatform(env);
+    expect(selected.botConnection).toEqual(connection);
+    expect(selected.connection).toMatchObject({ platformUrl: callback, token: connection.token, handle: connection.handle });
+    expect(env).toEqual(original);
+  }
+});
+
+it("fails closed on partial, crossed, core, non-private and mixed private Gateway configuration", () => {
+  const { env, connection: { privateTarget, token } } = previews[0];
+  const target = (patch: object) => ({ MATRIX_SLACK_PRIVATE_PREVIEW_TARGET: JSON.stringify({ ...privateTarget, ...patch }) });
+  for (const patch of [
+    { MATRIX_SLACK_PRIVATE_PREVIEW_TARGET: undefined }, { MATRIX_SLACK_PRIVATE_PREVIEW_TARGET: "{" },
+    { MATRIX_SLACK_PLATFORM_TOKEN: undefined, MATRIX_SLACK_PLATFORM_URL: undefined }, { MATRIX_SLACK_PLATFORM_TOKEN: "bad" },
+    { MATRIX_SLACK_PLATFORM_TOKEN: env.UPGRADE_TOKEN }, { MATRIX_AUTH_TOKEN: token }, { MATRIX_PREVIEW_PLATFORM_AUTH_TOKEN: token },
+    { MATRIX_SLACK_PLATFORM_URL: callback + "/path" }, { MATRIX_SLACK_PLATFORM_URL: callback.replace("3613", "2275") },
+    { ...target({ platformOrigin: "https://control.example" }), MATRIX_SLACK_PLATFORM_URL: "https://control.example" },
+    { MATRIX_SLACK_DEV_TARGET: "{}" }, { MATRIX_PREVIEW_RUNTIME: "false" }, { MATRIX_COLLABORATION_DISABLED: undefined },
+    { MATRIX_USER_ID: beta.ownerId }, { MATRIX_CLERK_USER_ID: beta.ownerId }, { MATRIX_RUNTIME_SLOT: "dev" },
+    { MATRIX_MACHINE_ID: previews[1].connection.machineId }, { MATRIX_HANDLE: previews[1].connection.handle },
+    target({ ownerId: beta.ownerId }), target({ role: "admin" }),
+    { ...target({ handle: "pr-3613" }), MATRIX_HANDLE: "pr-3613", MATRIX_RUNTIME_SLOT: "pr-3613" },
+  ]) expect(resolveSlackPlatform({ ...env, ...patch }), JSON.stringify(patch)).toEqual({ connection: undefined, botConnection: null });
+});
+
+it.each(["matched", "crossed", "unpinned"])("private Gateway startup with a %s machine binding", async mode => {
+  const data = await createRealBotStateDatabase();
+  cleanup.push(data.destroy);
+  const fixture = await requestFixture(data.db, { recipeRef: { recipeId: "personal-assistant", version: "2026-09-30.1" } });
+  cleanup.push(fixture.close);
+  await bootstrapChatSharing(fixture.chats.kysely);
+  const { connection, env, ownerId, slackUserId, channel } = previews[0];
+  const platform = { ...connection, privateTarget: mode === "unpinned" ? undefined : connection.privateTarget };
+  const services = await startBots({
+    homePath: fixture.home, repository: fixture.chats, agents: fixture.agents, runtimeOwnerId: ownerId,
+    computerId: mode === "crossed" ? previews[1].connection.handle : connection.handle, configuredOwnerIds: [ownerId],
+    executionRoots: { resolve: vi.fn() }, providers: { getSnapshot: vi.fn() },
+    host: { available: true, client: {}, registerAuthorizer: vi.fn(() => vi.fn()) } as never, slackPlatform: platform,
+    routineActionPlatform: { handle: connection.handle, machineId: connection.machineId, runtimeSlot: connection.runtimeSlot,
+      platformUrl: env.PLATFORM_INTERNAL_URL, token: env.UPGRADE_TOKEN },
+  });
+  if (!services) throw new Error("Bot startup failed");
+  cleanup.push(services.close);
+  const app = new Hono();
+  const runtime = await startOwnerSlack({ app, ownerId, ...platform, bots: services, collaboration: null,
+    repository: null, orchestrator: null, executionRoots: null });
+  cleanup.push(runtime.close);
+  const path = "/api/internal/slack/workspace-event";
+  const stamp = new Date().toISOString(), ts = Math.floor(Date.now() / 1000) + ".000001";
+  const identity = { ownerId, runtimeId: connection.machineId, appId: workspace.appId, teamId: workspace.teamId, installationGeneration: 1 };
+  const event = SlackWorkspaceEventSchema.parse({ ...identity,
+    workspace: { ...identity, organizationId: workspace.organizationId, slackUserId, linkCreatedAt: stamp },
+    workspaceOwnerMention: false, workspaceCheckedAt: stamp, sourceId: "d".repeat(64), channelId: channel.id,
+    eventId: "EvProbe", userId: slackUserId, text: "Local fixture only", ts, threadTs: ts });
+  const send = async (token: string, body = JSON.stringify(event)) => (await app.request(path, {
+    method: "POST", body, headers: await signSlackBridgeRequest({ token, path, body }),
+  })).status;
+  expect(await send(env.UPGRADE_TOKEN)).toBe(401);
+  expect(await send(beta.token)).toBe(401);
+  expect(await send(connection.token)).toBe(mode === "matched" ? 202 : 404);
+  expect(Boolean(services.slackThreadContext)).toBe(mode === "matched");
+  if (mode === "matched") expect(await send(connection.token, JSON.stringify({ ...event, ownerId: beta.ownerId,
+    workspace: { ...event.workspace, ownerId: beta.ownerId } }))).toBe(403);
+  // A signed event alone cannot create a chat without a saved private rule.
+  expect(await data.db.selectFrom("chat_runs").select("id").execute()).toHaveLength(0);
+}, 30_000);
