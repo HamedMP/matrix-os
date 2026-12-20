@@ -64,7 +64,8 @@ export async function createCoreFixture(upstreams: FakeUpstream[]): Promise<Core
   const projections = new Map<string, CustomMcpServerProjection>();
   const broker = new CustomMcpBroker({
     db, encryptionKey: Buffer.alloc(32, 7),
-    validateUrl: async () => { /* fixture hosts are not resolvable; SSRF policy has its own suite */ },
+    // All requests go to the in-process fake upstream. Never resolve fixture hosts.
+    validateUrl: async rawUrl => ({ url: new URL(rawUrl), address: "192.0.2.1", family: 4 as const }),
     client: new RemoteMcpClient({ requester: fakeUpstreams(upstreams) }),
     projection: {
       upsert: async (_user, projection) => { projections.set(projection.id, projection); },

@@ -27,13 +27,15 @@ const none = z.strictObject({});
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => { const parsed = new Date(value); return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value; });
 // Select a constrained trends query rather than accepting executable arbitrary
 // query trees. This remains read-only even though the query endpoint uses POST.
-const postHogTrends = z.strictObject({ kind: z.literal("TrendsQuery"), dateRange: z.strictObject({ date_from: day, date_to: day }),
+export const postHogTrends = z.strictObject({ kind: z.literal("TrendsQuery"), dateRange: z.strictObject({ date_from: day, date_to: day }),
   interval: z.enum(["day", "week", "month"]).optional(),
   series: z.array(z.strictObject({ kind: z.literal("EventsNode"), event: z.string().min(1).max(200), math: z.enum(["total", "dau"]).optional() })).min(1).max(5),
 }).refine(value => { const elapsed = Date.parse(value.dateRange.date_to) - Date.parse(value.dateRange.date_from); return elapsed >= 0 && elapsed <= 93 * 86_400_000; });
-const postHogInsightQuery = z.strictObject({ kind: z.literal("InsightVizNode"), source: postHogTrends });
+export const postHogInsightQuery = z.strictObject({ kind: z.literal("InsightVizNode"), source: postHogTrends });
 
 const postHogProject = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const postHogInsightName = z.string().min(1).max(255).refine(value => value.trim().length > 0);
+const postHogPage = { limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().min(0).max(100_000).optional() };
 const trendsWitness = {
   kind: "TrendsQuery",
   dateRange: { date_from: "2026-11-01", date_to: "2026-11-02" },
@@ -41,8 +43,8 @@ const trendsWitness = {
 };
 export const MANAGED_INTEGRATIONS: Readonly<Record<string, ManagedIntegration>> = {
   posthog_oauth: { id: "posthog_oauth", name: "PostHog", category: "analytics",
-    // Server-side filtering keeps the discovered catalog within the MCP client cap.
-    url: "https://mcp.posthog.com/mcp?tools=projects-get,project-get,insights-list,insight-get,insight-update,query-trends,insight-create",
+    // The provider defaults to a single CLI tool. Force individual, allowlisted tools.
+    url: "https://mcp.posthog.com/mcp?mode=tools&tools=projects-get,project-get,insights-list,insight-get,insight-update,query-trends,insight-create",
     scopes: [...POSTHOG_MCP_READ_SCOPES, "query:read"], writeScopes: ["insight:write"],
     actions: {
       query: {
@@ -55,7 +57,7 @@ export const MANAGED_INTEGRATIONS: Readonly<Record<string, ManagedIntegration>> 
       create_insight: {
         description: "Create a saved trends insight after approval", risk: "write", requiredScopes: ["insight:write"],
         tools: ["insight-create"], pinProject: true,
-        schema: z.strictObject({ projectId: postHogProject, name: z.string().trim().min(1).max(255),
+        schema: z.strictObject({ projectId: postHogProject, name: postHogInsightName,
           description: z.string().max(400).optional(), query: postHogInsightQuery }),
         params: { projectId: { type: "number", required: true }, name: { type: "string", required: true },
           query: { type: "object", required: true,
@@ -65,11 +67,15 @@ export const MANAGED_INTEGRATIONS: Readonly<Record<string, ManagedIntegration>> 
       },
       // Exact flat id/name/description contract: official generated/product_analytics.ts.
       update_insight_metadata: { description: "Update a saved insight's name or description after approval", risk: "write", requiredScopes: ["insight:write"], tools: ["insight-update"], pinProject: true,
-        schema: z.strictObject({ ...project, insightId: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/), name: z.string().min(1).max(200).refine(value => value.trim().length > 0).optional(), description: z.string().max(400).optional() }).refine(value => value.name !== undefined || value.description !== undefined),
-        params: { insightId: { type: "string", required: true }, projectId: { type: "number" }, name: { type: "string" }, description: { type: "string" } }, aliases: { insightId: ["id"] } },
-      list_projects: { description: "List authorized projects", risk: "read", tools: ["projects-get"], schema: none, params: {} },
+        schema: z.strictObject({ projectId: postHogProject, insightId: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/),
+          name: postHogInsightName.optional(), description: z.string().max(400).optional() }).refine(value => value.name !== undefined || value.description !== undefined),
+        params: { insightId: { type: "string", required: true }, projectId: { type: "number", required: true }, name: { type: "string" }, description: { type: "string" } }, aliases: { insightId: ["id"] } },
+      list_projects: { description: "List authorized projects in the current PostHog organization", risk: "read", tools: ["projects-get"], schema: none, params: {} },
       get_project: { description: "Read project details", risk: "read", tools: ["project-get"], pinProject: true, schema: z.strictObject(project), params: { projectId: { type: "number" } }, aliases: { projectId: ["projectId", "project_id", "id"] } },
-      list_insights: { description: "Read saved analytics insights", risk: "read", tools: ["insights-list"], pinProject: true, schema: z.strictObject(project), params: { projectId: { type: "number" } }, aliases: { projectId: ["projectId", "project_id"] } },
+      list_insights: { description: "Read saved analytics insights", risk: "read", tools: ["insights-list"], pinProject: true,
+        schema: z.strictObject({ ...project, ...postHogPage }),
+        params: { projectId: { type: "number" }, limit: { type: "number" }, offset: { type: "number" } },
+        aliases: { projectId: ["projectId", "project_id"] } },
       get_insight: { description: "Read a saved insight", risk: "read", tools: ["insight-get"], pinProject: true, schema: z.strictObject({ insightId: id, ...project }), params: { insightId: { type: "string", required: true }, projectId: { type: "number" } }, aliases: { insightId: ["insightId", "insight_id", "id"], projectId: ["projectId", "project_id"] } },
     },
   },

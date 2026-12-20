@@ -28,13 +28,15 @@ describe("Matrix-owned connection lifecycle", () => {
         connect: vi.fn().mockResolvedValue({ url: "https://oauth.posthog.com/oauth/authorize/" }),
         call: vi.fn().mockResolvedValue({ projects: [] }),
         disconnect: vi.fn().mockResolvedValue(true),
+        refresh: vi.fn(async (_userId: string, id: string) => id === connectionId ? "posthog_oauth" : null),
       };
     }
 
     it("starts, lists, refreshes, and disconnects a direct account without a legacy client", async () => {
       const broker = managedBroker();
+      const broadcast = vi.fn();
       const routes = createIntegrationRoutes({
-        db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker,
+        db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker, broadcast,
       });
       expect(await (await routes.request("/available")).json()).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: "posthog_oauth" }),
@@ -52,7 +54,12 @@ describe("Matrix-owned connection lifecycle", () => {
         synced: 0, services: [{ id: connectionId, service: "posthog_oauth" }],
       });
       expect(await (await routes.request(`/${connectionId}/status`)).json()).toMatchObject({ service: "posthog_oauth", status: "active" });
+      const refresh = await routes.request(`/${connectionId}/refresh`, { method: "POST" });
+      expect(refresh.status).toBe(200);
+      expect(await refresh.json()).toEqual({ id: connectionId, status: "active", service: "posthog_oauth" });
+      expect(broker.refresh).toHaveBeenCalledExactlyOnceWith(userId, connectionId);
       expect((await routes.request(`/${connectionId}`, { method: "DELETE" })).status).toBe(200);
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith({ type: "integration:disconnected", service: "posthog_oauth", id: connectionId });
       expect(broker.disconnect).toHaveBeenCalledWith(userId, connectionId);
     });
 

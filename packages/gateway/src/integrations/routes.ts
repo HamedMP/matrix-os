@@ -1,3 +1,6 @@
+import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
+import { POSTHOG_REST_REGION, type PostHogConsentBroker, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import type { GoogleManagedRouteResolver } from '../google-data/runtime/profile-resolution.js';
 import { createPipedreamGmailAttemptRoutes, type PipedreamGmailAttemptConfig } from "./pipedream-attempts/routes.js";
@@ -39,6 +42,7 @@ const LabelField = z.string().trim().min(1).max(100);
 
 const connectBodySchema = (target?: NativeMobileTarget) => z.object({
   service: z.string().min(1),
+  region: POSTHOG_REST_REGION.optional(),
   label: LabelField.optional(),
   redirectUri: z.literal(nativeMobileTargetPolicy(target).integrationRedirectUri).optional(),
 });
@@ -147,6 +151,9 @@ export interface IntegrationRoutesOpts {
   verifiedConnectedWebhook?: VerifiedConnectedWebhookAdmission;
   mcpPresetBroker?: {
     isServiceAvailable?(serviceId: string): boolean;
+    isPostHogRestAvailable?(region: PostHogRestRegion): boolean;
+    postHogRestRegion?(userId: string, connectionId: string): Promise<PostHogRestRegion | undefined>;
+    postHogConsent?: PostHogConsentBroker;
     refresh?(userId: string, connectionId: string): Promise<string | null>;
     rename?(userId: string, connectionId: string, label: string): Promise<string | null>;
     listConnections(userId: string): Promise<Array<{
@@ -161,7 +168,7 @@ export interface IntegrationRoutesOpts {
     }>>;
     listAvailableActions?(userId: string, serviceId: string): Promise<readonly string[] | null>;
     listAvailableActionParams?(userId: string, serviceId: string): Promise<Record<string, readonly string[]> | null>;
-    connect(userId: string, service: ServiceDefinition, label?: string): Promise<{ url: string }>;
+    connect(userId: string, service: ServiceDefinition, label?: string, selection?: { postHogRegion: PostHogRestRegion }): Promise<{ url: string }>;
     call(input: {
       userId: string;
       service: ServiceDefinition;
@@ -264,6 +271,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   if (pipedream && opts.pipedreamGmailAttempts) app.route("/", createPipedreamGmailAttemptRoutes({ db, pipedream,
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
+  if (mcpPresetBroker?.postHogConsent) app.route("/", createPostHogConsentRoutes(mcpPresetBroker.postHogConsent, resolveUserId));
   app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, googleCollection: opts.googleCollection }));
   if (pipedream) app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
@@ -544,16 +552,20 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Invalid request body", details: parsed.error.issues }, 400);
     }
 
-    const { service, label, redirectUri } = parsed.data;
+    const { service, label, redirectUri, region } = parsed.data;
+    if (region && service !== POSTHOG_OAUTH_SERVICE_ID) return c.json({ error: "Invalid request body" }, 400);
     const def = getService(service);
     if (!def) {
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
-      if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false) return c.json({ error: "Service connection unavailable" }, 503);
+      if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false
+        || (region && !mcpPresetBroker.isPostHogRestAvailable?.(region))) return c.json({ error: "Service connection unavailable" }, 503);
       try {
-        const result = await mcpPresetBroker.connect(uid, def, label);
+        const result = region
+          ? await mcpPresetBroker.connect(uid, def, label, { postHogRegion: region })
+          : await mcpPresetBroker.connect(uid, def, label);
         return c.json({ url: result.url, service });
       } catch (err) {
         console.error("[integrations] MCP preset connect failed:", err instanceof Error ? err.message : String(err));
@@ -649,8 +661,9 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === null) {
       if (!mcpPresetBroker) return c.json({ error: "Not found" }, 404);
       try {
+        const managed = (await mcpPresetBroker.listConnections(uid)).find(connection => connection.id === id);
         if (await mcpPresetBroker.disconnect(uid, id)) {
-          emit({ type: "integration:disconnected", service: "granola", id });
+          if (managed) emit({ type: "integration:disconnected", service: managed.service, id });
           return c.json({ ok: true });
         }
       } catch (err: unknown) {

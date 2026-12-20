@@ -12,7 +12,7 @@ const tools = {
   lemlist: [{ name: "create_campaign_with_sequence", enabled: true, inputSchema: { type: "object", properties: { name: { type: "string" }, subject: { type: "string" }, body: { type: "string" }, timezone: { type: "string" } }, required: ["name"], additionalProperties: false } }],
 };
 const cases = [
-  ["posthog_oauth", "update_insight_metadata", { insightId: "abc123", name: "Activation", description: "Saved chart" }, { toolName: "insight-update", arguments: { id: "abc123", name: "Activation", description: "Saved chart" } }],
+  ["posthog_oauth", "update_insight_metadata", { projectId: 7, insightId: "abc123", name: "Activation", description: "Saved chart" }, { toolName: "insight-update", projectId: 7, arguments: { id: "abc123", name: "Activation", description: "Saved chart" } }],
   ["loops", "create_contact_property", { name: "integrationSource", type: "string", teamId: "team-1" }, { toolName: "execute", arguments: { method: "POST", path: "/v1/contacts/properties", body: { name: "integrationSource", type: "string" }, team: "team-1" } }],
   ["lemlist", "create_draft_campaign", { name: "Planning" }, { toolName: "create_campaign_with_sequence", arguments: { name: "Planning" } }],
 ] as const;
@@ -26,6 +26,10 @@ describe("managed OAuth bounded writes", () => {
     expect(availableManagedActions(service, tools[service], authorization)).toContain(action);
     expect(availableManagedActions(service, tools[service].map(tool => ({ ...tool, enabled: false })), authorization)).not.toContain(action);
     expect(() => planManagedOAuthAction(service, action, { ...params, subject: "send" }, tools[service], authorization)).toThrow();
+  });
+  it("refuses an insight metadata update that leaves the project to the provider default", () => {
+    expect(() => planManagedOAuthAction("posthog_oauth", "update_insight_metadata", { insightId: "abc123", name: "Activation" },
+      tools.posthog_oauth, authorization)).toThrow();
   });
   it("derives dispatch write requirements independently from caller claims", () => {
     expect(managedToolWriteRequirements("loops", "execute", { method: "POST", path: "/v1/contacts/properties" })).toEqual({ write: true, requiredScopes: ["mcp"] });
@@ -50,10 +54,10 @@ describe("managed OAuth bounded writes", () => {
     expect(MANAGED_INTEGRATIONS.posthog_oauth!.writeScopes).toContain("insight:write");
   });
   it.each([
-    ["posthog_oauth", "update_insight_metadata", { insightId: "abc123" }],
-    ["posthog_oauth", "update_insight_metadata", { insightId: " abc123 ", name: "Activation" }],
-    ["posthog_oauth", "update_insight_metadata", { insightId: "abc123", description: "x".repeat(401) }],
-    ["posthog_oauth", "update_insight_metadata", { insightId: "abc123", name: " " }],
+    ["posthog_oauth", "update_insight_metadata", { projectId: 7, insightId: "abc123" }],
+    ["posthog_oauth", "update_insight_metadata", { projectId: 7, insightId: " abc123 ", name: "Activation" }],
+    ["posthog_oauth", "update_insight_metadata", { projectId: 7, insightId: "abc123", description: "x".repeat(401) }],
+    ["posthog_oauth", "update_insight_metadata", { projectId: 7, insightId: "abc123", name: " " }],
     ["loops", "create_contact_property", { name: "integrationSource", type: "object" }],
     ["loops", "create_contact_property", { name: "../secret", type: "string" }],
     ["loops", "create_contact_property", { name: "integrationSource", type: "string", body: { anything: true } }],

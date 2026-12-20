@@ -164,6 +164,10 @@ describe("integration requests", () => {
 
   it.each([
     ["posthog_oauth", "https://oauth.posthog.com/oauth/authorize/?state=example", true],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message", true],
+    ["posthog_oauth", "https://app.matrix-os.com.evil.example/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message", false],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message&target=https://evil.example", false],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=bad", false],
     ["posthog_oauth", "https://oauth.posthog.com.example.net/oauth/authorize/", false],
     ["posthog_oauth", "https://oauth.posthog.com/another-path", false],
     ["github", "https://oauth.posthog.com/oauth/authorize/", false],
