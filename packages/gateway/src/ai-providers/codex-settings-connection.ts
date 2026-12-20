@@ -16,8 +16,10 @@ const run = promisify(execFile);
 // claim a fresh binary/transport or live login test. The retained 0.171.0
 // schema only adds an optional capability, optional account metadata and a
 // gcp account kind the bounded account reader rejects.
+// 0.177.4 preserves device-code login and ChatGPT identity. Its additions
+// concern Bedrock, plan values and optional usage metadata.
 // Other installed versions retain the independent official Terminal option.
-const qualifiedVersions = ["codex-cli 0.156.1", "codex-cli 0.162.1", "codex-cli 0.163.0", "codex-cli 0.164.0", "codex-cli 0.171.0"];
+const qualifiedVersions = ["codex-cli 0.156.1", "codex-cli 0.162.1", "codex-cli 0.163.0", "codex-cli 0.164.0", "codex-cli 0.171.0", "codex-cli 0.177.4"];
 
 type QualificationFailure = "scope_unavailable" | "version_process_failed" | "unsupported_version" | "unexpected_stderr";
 

@@ -235,7 +235,7 @@ it.each(["stale-local-observation", "native-api-key"] as const)("ignores the %s 
   expect(capability.connectionOptions).not.toContainEqual(expect.objectContaining({ id: "openai_existing_codex" }));
 });
 
-it.each(["0.156.1", "0.162.1", "0.163.0", "0.164.0", "0.171.0"])("runs qualified %s Settings login through production HTTP composition, real native account/source commit, and natural receipt readback", async version => {
+it.each(["0.156.1", "0.162.1", "0.163.0", "0.164.0", "0.171.0", "0.177.4"])("runs qualified %s Settings login through production HTTP composition, real native account/source commit, and natural receipt readback", async version => {
   const f = await fixture(version);
   const response = await f.app.request(`${route}/capabilities`);
   expect(response.status).toBe(200);
@@ -252,7 +252,7 @@ it.each(["0.156.1", "0.162.1", "0.163.0", "0.164.0", "0.171.0"])("runs qualified
 });
 
 
-it.each(["0.156.2", "0.163.1", "0.164.1", "0.170.0", "0.171.1"])("keeps unqualified installed %s on Terminal without starting app-server login", async version => {
+it.each(["0.156.2", "0.163.1", "0.164.1", "0.170.0", "0.171.1", "0.177.5"])("keeps unqualified installed %s on Terminal without starting app-server login", async version => {
   const f = await fixture(version);
   const capabilities = await (await f.app.request(`${route}/capabilities`)).json();
   expect(capabilities[0].loginMethods).toEqual(["terminal"]);

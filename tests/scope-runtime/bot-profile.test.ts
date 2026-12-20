@@ -34,7 +34,7 @@ describe("scope-runtime-bot-v1 profile", () => {
 
   it("pins its own digest and retains the current shared-chat qualification", () => {
     expect(SCOPE_RUNTIME_BOT_PROFILE_DIGEST).toBe("a1edb17cbb6df8cc52f3d15f137dfaa616045cade2198bcd65ae2c258d94e14b");
-    expect(SCOPE_RUNTIME_PROFILE_DIGEST).toBe("a12c383c31f1e2dcfc76a676bc7caade0d2166d122575f81e4775210a7d4e722");
+    expect(SCOPE_RUNTIME_PROFILE_DIGEST).toBe("b4d9fcbaaa5d91e1b41e823020cb9b0a37f12ac9d20b93c78a579968aa40645b");
   });
 
   it("names the Pi version pinned in the bot-runtime bundle as its harness version", async () => {

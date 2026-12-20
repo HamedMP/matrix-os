@@ -8,7 +8,7 @@ import { CODEX_APP_SERVER_CONTRACT } from '../../packages/gateway/src/coding-age
 
 describe('managed Codex version ownership', () => {
   it('qualifies the promoted version on both native targets', () => {
-    expect(CODEX_VERIFIED_VERSION).toBe('0.171.0');
+    expect(CODEX_VERIFIED_VERSION).toBe('0.177.4');
     expect(CODEX_EXEC_CONTRACT.verifiedVersions[CODEX_VERIFIED_VERSION]).toBeDefined();
     const app = CODEX_APP_SERVER_CONTRACT.verifiedVersions[CODEX_VERIFIED_VERSION];
     // A release records either one target-independent digest or one per target.

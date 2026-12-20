@@ -38,6 +38,9 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   const validate = isRequest ? clientRequest : clientNotification;
   if (!validate(message)) reject(`${isRequest ? "request" : "notification"} ${message.method}: ${ajv.errorsText(validate.errors)}`);
   if (!isRequest) continue;
+  if (qualification === "01774" && ["thread/start", "turn/start"].includes(message.method)) {
+    if (message.params.model !== "gpt-6.3-astra" || message.params.approvalsReviewer !== "user") reject("Astra launch parameters");
+  }
   if (message.method === "initialize") {
     emit({ id: message.id, result: { userAgent: "fixture", platformFamily: "unix", platformOs: "linux", codexHome: "/private/codex" } });
   } else if (message.method === "thread/start") {

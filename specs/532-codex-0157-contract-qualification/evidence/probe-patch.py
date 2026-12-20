@@ -30,6 +30,8 @@ MCP_LOG = BASE / "mcp-events.jsonl"
 MCP_LOG.unlink(missing_ok=True)
 
 
+MODEL = "gpt-6.3-astra" if VERSION == "0.177.4" else "gpt-5.2"
+
 class MockHandler(BaseHTTPRequestHandler):
     request_count = 0
 
@@ -41,10 +43,13 @@ class MockHandler(BaseHTTPRequestHandler):
             self.send_error(413, "Fixture request exceeds 1 MiB")
             return
         request = json.loads(self.rfile.read(length))
+        if VERSION == "0.177.4" and request.get("model") != MODEL:
+            self.send_error(400, "Unexpected model in Astra request")
+            return
         names = [tool.get("name") for tool in request.get("tools", [])]
         outputs = [item for item in request.get("input", []) if item.get("type") == "function_call_output"]
         with BASE.joinpath("mock-request-summary.jsonl").open("a") as log:
-            log.write(json.dumps({"request_number": request_number, "path": self.path, "tool_names": names, "mcp_tool": next((tool for tool in request.get("tools", []) if tool.get("name") == "mcp__matrix_integrations"), None), "function_call_outputs": outputs}) + "\n")
+            log.write(json.dumps({"request_number": request_number, "model": request.get("model"), "path": self.path, "tool_names": names, "mcp_tool": next((tool for tool in request.get("tools", []) if tool.get("name") == "mcp__matrix_integrations"), None), "function_call_outputs": outputs}) + "\n")
         item = response_item(request)
         events = [
             {"type": "response.created", "response": {"id": f"resp_spike_{request_number}"}},
@@ -65,7 +70,7 @@ class MockHandler(BaseHTTPRequestHandler):
 mock = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
 CODEX_HOME.joinpath("config.toml").write_text(
-    f'model = "gpt-5.2"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "Mock"\nbase_url = "http://127.0.0.1:{mock.server_port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\nrequest_max_retries = 0\nstream_max_retries = 0\n'
+    f'model = "{MODEL}"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "Mock"\nbase_url = "http://127.0.0.1:{mock.server_port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\nrequest_max_retries = 0\nstream_max_retries = 0\n'
     f'\n[mcp_servers.matrix-integrations]\ncommand = "{sys.executable}"\nargs = ["{MCP}"]\n[mcp_servers.matrix-integrations.env]\nSCOPE_SENTINEL = "GLOBAL"\nSPIKE_MCP_LOG = "{MCP_LOG}"\n'
 )
 

@@ -109,6 +109,27 @@ describe("Codex model catalog projection", () => {
     }
   });
 
+  it("offers GPT-6.3 Astra without advertising reasoning modes the Chat launcher cannot start", () => {
+    const catalog = normalizeCodexModelCatalog({
+      data: [{
+        ...SAMPLE_MODEL,
+        id: "gpt-6.3-astra",
+        model: "gpt-6.3-astra",
+        displayName: "GPT-6.3-Astra",
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+          .map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
+      }, { ...SAMPLE_MODEL, hidden: true }],
+      nextCursor: null,
+    });
+
+    expect(catalog.defaultModel).toBe("gpt-6.3-astra");
+    expect(catalog.models.map(model => model.id)).toEqual(["gpt-6.3-astra"]);
+    const effort = catalog.options.find(option => option.id === "effort");
+    expect(effort?.defaultValue).toBe("medium");
+    expect(effort?.values?.map(option => option.value)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+  });
+
   it("projects live app-server models and their effort/service-tier options", () => {
     const catalog = normalizeCodexModelCatalog({
       data: [{

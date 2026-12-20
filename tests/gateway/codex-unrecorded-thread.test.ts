@@ -51,11 +51,16 @@ function threadDeleteContract(schema: Schema) {
 
 // The discard relies on thread/delete from the retained generated schemas, not an invented call.
 it("keeps the managed Codex thread/delete contract compatible with 0.162", () => {
-  const managedFixtureId = CODEX_VERIFIED_VERSION.split(".").slice(0, 2).join("");
+  const managedFixtureId = CODEX_VERIFIED_VERSION.replace(/\.0$/, "").replaceAll(".", "");
   const managed = threadDeleteContract(appServerSchema(managedFixtureId));
   expect(managed.branches).toHaveLength(1);
   expect(managed.branches[0]).toMatchObject({ required: ["id", "method", "params"], properties: { params: { $ref: "#/definitions/v2/ThreadDeleteParams" } } });
   expect(managed.params).toMatchObject({ required: ["threadId"], properties: { threadId: { type: "string" } } });
-  expect(Object.keys(managed.params.properties)).toEqual(["threadId"]);
+  // 0.177.4 additionally accepts optional TUI side chats. Matrix deliberately
+  // discards only the failed thread and never passes savedSideChatIds.
+  expect(managed.params.properties.savedSideChatIds).toMatchObject({
+    type: ["array", "null"], items: { type: "string" },
+  });
+  delete managed.params.properties.savedSideChatIds;
   expect(managed).toEqual(threadDeleteContract(appServerSchema("0162")));
 });
