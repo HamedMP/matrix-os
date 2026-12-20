@@ -38,6 +38,7 @@ export function createOrgMcpPresetGate(options: PresetGateOptions) {
   }
 
   return {
+    assertAllowed,
     /** The same broker, with `callManagedPresetTool` checked against org policy first. */
     governBroker<B extends {
       getPreset(userId: string, presetId: string): Promise<{ id: string; url: string } | null | undefined>;

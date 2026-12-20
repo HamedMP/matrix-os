@@ -38,6 +38,7 @@ const UNTRUSTED_TAG = "untrusted_external_content";
 
 export interface CoreToolBroker {
   list(userId: string): Promise<CustomMcpServer[]>;
+  listCoreServers?(userId: string): Promise<CustomMcpServer[]>;
   describe(userId: string, serverId: string): Promise<CustomMcpServer>;
   callSelectedTool(input: {
     userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>;
@@ -237,7 +238,7 @@ export class CoreToolService {
    * broker id is omitted rather than shadowing it.
    */
   private async inventory(userId: string, strictApps: boolean): Promise<CoreTarget[]> {
-    const [servers, apps] = await Promise.all([this.options.broker.list(userId), this.loadApps(userId, strictApps)]);
+    const [servers, apps] = await Promise.all([(this.options.broker.listCoreServers?.(userId) ?? this.options.broker.list(userId)), this.loadApps(userId, strictApps)]);
     const brokerSlugs = assignCoreServiceSlugs(servers);
     const mergedSlugs = assignCoreServiceSlugs([...servers, ...apps.map(app => ({ id: app.connectionId, name: app.name }))]);
     const taken = new Set(brokerSlugs.values());
