@@ -8,14 +8,14 @@ vi.mock("node:crypto", async importOriginal => ({ ...await importOriginal<typeof
 const cloudId = "12345678-abcd-1234-abcd-123456789012";
 const identity = { externalUserId: "user-1", accountId: "apn_1" };
 const service = (id: string) => id === "google_drive" ? GOOGLE_SERVICES[id] : EXPANSION_SERVICE_REGISTRY[id];
-const request = (serviceId: string, actionId: string, params: Record<string, unknown> = {}) => ({ ...identity, serviceId, actionId, params: serviceId === "posthog" ? { region: "eu", ...params } : params });
+const request = (serviceId: string, actionId: string, params: Record<string, unknown> = {}) => ({ ...identity, serviceId, actionId, params });
 const target = (url: string) => Buffer.from(new URL(url).pathname.split("/").at(-1)!, "base64url").toString();
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 const setup = (fetcher = vi.fn().mockResolvedValue(json({ ok: true }))) => ({ fetcher, execute: createBoundedManagedAction({ projectId: "proj_1", environment: "production", getAccessToken: async () => "secret", fetcher }) });
 
 describe("missing managed action mappings", () => {
   it("declares implemented bounded mappings and explicit write risk", () => {
-    for (const id of ["google_drive", "jira", "posthog"]) {
+    for (const id of ["google_drive", "jira"]) {
       for (const [name, action] of Object.entries(service(id).actions)) {
         if (id === "google_drive" && name !== "upload_file") continue;
         expect(action.paramsSchema, `${id}/${name}`).toBeDefined();
@@ -24,8 +24,6 @@ describe("missing managed action mappings", () => {
     }
     expect(service("google_drive").actions.upload_file.risk).toBe("write");
     for (const name of ["create_issue", "update_issue", "add_comment"]) expect(service("jira").actions[name].risk).toBe("write");
-    expect(service("posthog").actions.create_insight.risk).toBe("write");
-    expect(service("posthog").actions.update_insight.risk).toBe("write");
   });
   it("executes Drive UTF-8 multipart upload through the exact connection with forwarded content type", async () => {
     const { execute, fetcher } = setup();
@@ -65,27 +63,15 @@ describe("missing managed action mappings", () => {
     expect(fetcher.mock.calls[1][1]).toMatchObject({ method: "PUT", body: '{"fields":{"summary":"Updated"}}' });
     await expect(setup().execute(request("jira", "update_issue", { cloudId, issueKey: "TEAM-1", fields: { customfield_1: "unsafe" } }))).rejects.toThrow();
   });
-  it("rejects unbounded query structures and PostHog host injection", async () => {
-    for (const params of [{ projectId: 1, query: { kind: "HogQLQuery", query: "delete from events" } }, { projectId: 1, host: "https://attacker.test" }]) {
-      const { execute, fetcher } = setup();
-      await expect(execute(request("posthog", "query", params))).rejects.toThrow();
-      expect(fetcher).not.toHaveBeenCalled();
-    }
-  });
   it.each([401, 403, 500])("returns a generic failure for provider status %s", async status => {
     const { execute } = setup(vi.fn().mockResolvedValue(new Response("private upstream secret", { status })));
-    await expect(execute(request("posthog", "list_projects"))).rejects.toThrow("Integration action unavailable");
+    await expect(execute(request("jira", "list_sites"))).rejects.toThrow("Integration action unavailable");
   });
   it("rejects overlarge streamed bodies and declared lengths", async () => {
     for (const response of [new Response("a".repeat(1048577)), new Response("{}", { headers: { "content-length": "1048577" } })]) {
       const { execute } = setup(vi.fn().mockResolvedValue(response));
-      await expect(execute(request("posthog", "list_projects"))).rejects.toThrow("Integration action unavailable");
+      await expect(execute(request("jira", "list_sites"))).rejects.toThrow("Integration action unavailable");
     }
-  });
-  it("uses only explicit fixed PostHog region origins", async () => {
-    const { execute, fetcher } = setup();
-    await execute(request("posthog", "list_insights", { projectId: 7, limit: 10, offset: 20 }));
-    expect(target(fetcher.mock.calls[0][0])).toBe("https://eu.posthog.com/api/projects/7/insights/?limit=10&offset=20");
   });
   it("maps each Jira action to its reviewed endpoint and preserves bodies", async () => {
     const body = { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: "Hello" }] }] };
@@ -105,33 +91,12 @@ describe("missing managed action mappings", () => {
     await execute(request("jira", "list_sites"));
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it("creates and updates PostHog insights with constrained queries and metadata", async () => {
-    const query = { kind: "TrendsQuery", dateRange: { date_from: "2026-10-01", date_to: "2026-10-10" }, series: [{ kind: "EventsNode", event: "$pageview" }] };
-    for (const [actionId, params, method, path, payload] of [
-      ["get_insight", { projectId: 7, insightId: 8 }, "GET", "/api/projects/7/insights/8/", undefined],
-      ["query", { projectId: 7, query }, "POST", "/api/projects/7/query/", { query, refresh: "blocking" }],
-      ["create_insight", { projectId: 7, name: "Views", query: { kind: "InsightVizNode", source: query }, description: "Counts" }, "POST", "/api/projects/7/insights/", { name: "Views", query: { kind: "InsightVizNode", source: query }, description: "Counts" }],
-      ["update_insight", { projectId: 7, insightId: 8, name: "Updated" }, "PATCH", "/api/projects/7/insights/8/", { name: "Updated" }],
-    ] as const) {
-      const { execute, fetcher } = setup();
-      await execute(request("posthog", actionId, params));
-      expect(target(fetcher.mock.calls[0][0])).toBe(`https://eu.posthog.com${path}`);
-      expect(fetcher.mock.calls[0][1].method).toBe(method);
-      expect(fetcher.mock.calls[0][1].body).toBe(payload ? JSON.stringify(payload) : undefined);
-    }
-  });
-  it("bounds schemas for Jira and PostHog and rejects unknown operations", async () => {
+  it("bounds Jira schemas and rejects unknown operations", async () => {
     const invalid = [
       request("jira", "get_issue", { cloudId: "../private", issueKey: "TEAM-1" }),
       request("jira", "get_issue", { cloudId, issueKey: "TEAM-1/../../secret" }),
       request("jira", "update_issue", { cloudId, issueKey: "TEAM-1", fields: {} }),
-      request("posthog", "update_insight", { projectId: 1, insightId: 2 }),
-      request("posthog", "list_projects", { limit: 101 }),
-      request("posthog", "get_insight", { projectId: Infinity, insightId: 1 }),
-      request("posthog", "query", { projectId: 1, query: { kind: "TrendsQuery", dateRange: { date_from: "2026-01-01", date_to: "2026-10-01" }, series: [{ kind: "EventsNode", event: "e" }] } }),
-      request("posthog", "query", { projectId: 1, query: { kind: "TrendsQuery", dateRange: { date_from: "2026-02-30", date_to: "2026-03-01" }, series: [{ kind: "EventsNode", event: "e" }] } }),
       request("google_drive", "delete_everything"),
-      request("posthog", "constructor"),
     ];
     for (const input of invalid) {
       const { execute, fetcher } = setup();
@@ -146,7 +111,7 @@ describe("missing managed action mappings", () => {
       const fetcher = vi.fn();
       const controller = new AbortController();
       const execute = createBoundedManagedAction({ projectId: "proj_1", environment: "production", getAccessToken, fetcher });
-      const result = expect(execute(request("posthog", "list_projects"), controller.signal)).rejects.toThrow("Integration action unavailable");
+      const result = expect(execute(request("jira", "list_sites"), controller.signal)).rejects.toThrow("Integration action unavailable");
       await Promise.resolve();
       controller.abort();
       await result;
@@ -154,7 +119,7 @@ describe("missing managed action mappings", () => {
       const body = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("{")); } });
       const nextController = new AbortController();
       const fixture = setup(vi.fn().mockResolvedValue(new Response(body)));
-      const bodyResult = expect(fixture.execute(request("posthog", "list_projects"), nextController.signal)).rejects.toThrow("Integration action unavailable");
+      const bodyResult = expect(fixture.execute(request("jira", "list_sites"), nextController.signal)).rejects.toThrow("Integration action unavailable");
       await vi.advanceTimersByTimeAsync(1);
       nextController.abort();
       await bodyResult;
@@ -162,17 +127,13 @@ describe("missing managed action mappings", () => {
   });
   it("rejects invalid JSON and aborts before calling the transport", async () => {
     const { execute } = setup(vi.fn().mockResolvedValue(new Response("not JSON")));
-    await expect(execute(request("posthog", "list_projects"))).rejects.toThrow("Integration action unavailable");
+    await expect(execute(request("jira", "list_sites"))).rejects.toThrow("Integration action unavailable");
     const fixture = setup();
     const controller = new AbortController(); controller.abort();
-    await expect(fixture.execute(request("posthog", "list_projects"), controller.signal)).rejects.toThrow("Integration action unavailable");
+    await expect(fixture.execute(request("jira", "list_sites"), controller.signal)).rejects.toThrow("Integration action unavailable");
     expect(fixture.fetcher).not.toHaveBeenCalled();
   });
-  it("handles defaults, optional fields, US region and rejects missing region", async () => {
-    const fixture = setup();
-    await fixture.execute(request("posthog", "list_projects", { region: "us", limit: 5, offset: 1 }));
-    expect(target(fixture.fetcher.mock.calls[0][0])).toBe("https://us.posthog.com/api/projects/?limit=5&offset=1");
-    await expect(fixture.execute({ ...request("posthog", "list_projects"), params: {} })).rejects.toThrow();
+  it("handles optional fields and defaults for Jira and Drive", async () => {
     await setup().execute({ ...identity, serviceId: "jira", actionId: "list_sites" });
     await setup().execute(request("google_drive", "upload_file", { name: "x", content: "", mimeType: "text/markdown" }));
     const fetcher = vi.fn().mockResolvedValueOnce(json([{ id: cloudId }])).mockResolvedValueOnce(json({ issues: [] }));
@@ -181,9 +142,6 @@ describe("missing managed action mappings", () => {
     const create = vi.fn().mockResolvedValueOnce(json([{ id: cloudId }])).mockResolvedValueOnce(json({ id: "1" }));
     await setup(create).execute(request("jira", "create_issue", { cloudId, projectKey: "TEAM", issueType: "Task", summary: "New" }));
     expect(create.mock.calls[1][1].body).not.toContain("description");
-    await setup().execute(request("posthog", "create_insight", { projectId: 1, name: "Views", query: { kind: "InsightVizNode", source: { kind: "TrendsQuery", dateRange: { date_from: "2026-10-01", date_to: "2026-10-02" }, series: [{ kind: "EventsNode", event: "e" }] } } }));
-    await setup().execute(request("posthog", "update_insight", { projectId: 1, insightId: 2, description: "Updated" }));
-    await setup().execute(request("posthog", "list_insights", { projectId: 1 }));
   });
   it("fails closed on an unavailable registry mapping or multipart boundary collision", async () => {
     const def = EXPANSION_SERVICE_REGISTRY.jira.actions.list_sites;
@@ -202,16 +160,16 @@ describe("missing managed action mappings", () => {
     vi.stubGlobal("fetch", fetcher);
     try {
       const execute = createBoundedManagedAction({ projectId: "proj_1", environment: "production", getAccessToken: async () => "secret" });
-      await execute(request("posthog", "list_projects"));
+      await execute(request("jira", "list_sites"));
       expect(fetcher).toHaveBeenCalledOnce();
-      await expect(setup(vi.fn().mockRejectedValue("private failure")).execute(request("posthog", "list_projects"))).rejects.toThrow("Integration action unavailable");
+      await expect(setup(vi.fn().mockRejectedValue("private failure")).execute(request("jira", "list_sites"))).rejects.toThrow("Integration action unavailable");
     } finally { vi.unstubAllGlobals(); }
   });
   it("handles failed cancellation and non-JSON bytes without leaking the provider body", async () => {
     const body = new ReadableStream({ cancel() { throw new Error("private cancel reason"); } });
-    await expect(setup(vi.fn().mockResolvedValue(new Response(body, { status: 401 }))).execute(request("posthog", "list_projects"))).rejects.toThrow();
+    await expect(setup(vi.fn().mockResolvedValue(new Response(body, { status: 401 }))).execute(request("jira", "list_sites"))).rejects.toThrow();
     const malformed = new Uint8Array([0xff]);
-    await expect(setup(vi.fn().mockResolvedValue(new Response(malformed))).execute(request("posthog", "list_projects"))).rejects.toThrow();
+    await expect(setup(vi.fn().mockResolvedValue(new Response(malformed))).execute(request("jira", "list_sites"))).rejects.toThrow();
   });
   it("routes managed execution to the bounded seam before component fallback", async () => {
     const boundedManagedAction = vi.fn().mockResolvedValue({ id: "file_1" });
@@ -230,7 +188,7 @@ describe("new mappings preserve read-only route authority", () => {
     const listConnectedServices = vi.fn();
     const boundedManagedAction = vi.fn();
     const app = createIntegrationReadCallRoutes({ db: { listConnectedServices } as any, pipedream: { boundedManagedAction } as any, resolveUserId: async () => "owner_1" });
-    for (const [service, action] of [["google_drive", "upload_file"], ["jira", "create_issue"], ["jira", "update_issue"], ["jira", "add_comment"], ["posthog", "create_insight"], ["posthog", "update_insight"]]) {
+    for (const [service, action] of [["google_drive", "upload_file"], ["jira", "create_issue"], ["jira", "update_issue"], ["jira", "add_comment"], ["posthog_oauth", "create_insight"], ["posthog_oauth", "update_insight_metadata"]]) {
       const response = await app.request("/read-call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service, action, label: "Work", params: {} }) });
       expect(response.status).toBe(403);
     }

@@ -46,7 +46,8 @@ describe("Matrix-owned connection lifecycle", () => {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service }),
       });
       expect(await (await connect("posthog_oauth")).json()).toMatchObject({ url: "https://oauth.posthog.com/oauth/authorize/" });
-      expect((await connect("posthog")).status).toBe(503);
+      expect((await connect("posthog")).status).toBe(400);
+      expect((await connect("stripe")).status).toBe(503);
       expect(await (await routes.request("/sync", { method: "POST" })).json()).toMatchObject({
         synced: 0, services: [{ id: connectionId, service: "posthog_oauth" }],
       });
@@ -72,5 +73,23 @@ describe("Matrix-owned connection lifecycle", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ synced: 0, services: [{ id: connectionId }] });
       expect(legacy.listAccounts).not.toHaveBeenCalled();
+    });
+
+    it.each(["posthog_oauth", "posthog"])("pins the %s gallery read to the selected native account", async service => {
+      const broker = managedBroker();
+      const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => userId, mcpPresetBroker: broker });
+      const read = (id: string, expectedEmail: string | null) => routes.request("/read-call", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ service, action: "list_projects", label: "PostHog", galleryImport: true,
+          accountBinding: { service, connectionId: id, accountLabel: "PostHog", expectedEmail } }),
+      });
+      expect((await read("wrong_account", null)).status).toBe(403);
+      expect((await read(connectionId, "wrong@example.test")).status).toBe(403);
+      expect(broker.call).not.toHaveBeenCalled();
+      expect((await read(connectionId, null)).status).toBe(200);
+      expect(broker.call).toHaveBeenCalledExactlyOnceWith({
+        userId, service: expect.objectContaining({ id: "posthog_oauth" }),
+        actionId: "list_projects", params: undefined, connectionId,
+      });
     });
 });

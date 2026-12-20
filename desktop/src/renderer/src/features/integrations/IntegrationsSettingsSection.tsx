@@ -39,7 +39,8 @@ function integrationCatalog(available: readonly AvailableIntegration[], connecti
   const services = [
     ...available,
     ...connections
-      .filter((connection) => !known.has(connection.service))
+      .filter((connection) => !known.has(connection.service)
+          && !(connection.service === "posthog" && known.has("posthog_oauth")))
       .map((connection) => ({
         id: connection.service,
         name: displayIntegrationName(connection.service),
@@ -291,7 +292,8 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
           return (
             <AvailableServiceCard service={service} connected={connectedIds.includes(service.id)}
-              connections={isDeveloper ? [] : connections.filter(connection => connection.service === service.id)}
+              connections={isDeveloper ? [] : connections.filter(connection => connection.service === service.id
+                || (service.id === "posthog_oauth" && connection.service === "posthog" && connection.status === "reconnect_required"))}
               connecting={connectingService === service.id}
               disabled={connectingService !== null}
               connectDisabled={connectingService !== null || !available.some(app => app.id === service.id)}

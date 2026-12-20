@@ -20,7 +20,7 @@ import type { PlatformDb } from "../platform-db.js";
 import { isScopedReadCatalogRequest, projectIntegrationCatalog } from "./catalog-projection.js";
 import { createIntegrationReadCallRoutes } from "./read-call.js";
 import { createJevLabelCallRoutes } from "./jev-label-call.js";
-import { connectedAccountMethod, projectConnectedAccount } from "./connection-projection.js";
+import { connectedAccountMethod, projectConnectedAccount, requiresMatrixReconnect } from "./connection-projection.js";
 export { authorizeInternalJevLabels } from "./jev-label-call.js";
 export { createGoogleCollectionAdmissionForPlatform } from "../google-data/register-collection-admission.js";
 
@@ -621,7 +621,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     return c.json({
       id: result.id,
       service: result.service,
-      status: result.status,
+      status: requiresMatrixReconnect(result) ? "reconnect_required" : result.status,
       account_label: result.account_label,
       connected_at: result.connected_at,
       last_used_at: result.last_used_at,
@@ -732,6 +732,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (result === null) return c.json({ error: "Not found" }, 404);
     if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
     if (result.status === "revoked") return c.json({ error: "Not found" }, 404);
+
+    if (requiresMatrixReconnect(result)) return c.json({ error: "Reconnect with Matrix" }, 409);
 
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
     if (isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);

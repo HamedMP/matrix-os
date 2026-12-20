@@ -122,6 +122,34 @@ describe('Custom MCP Cloud Run deployment', () => {
     expect(result.status, result.stderr).toBe(status);
   });
 
+  it('refuses an unavailable replacement, wrong revision or failed cutover check before promotion', () => {
+    const smoke = step('Smoke candidate revision');
+    const check = smoke.split('"$CANDIDATE_URL/vps/storage-check" >/dev/null')[1]
+      ?.split('if [ "$MATRIX_PUBLIC_SITES_ENABLED"')[0];
+    expect(check).toContain('/api/operator/launch-readiness?check=integration-cutover');
+    expect(steps.findIndex(s => s.name === 'Smoke candidate revision'))
+      .toBeLessThan(steps.findIndex(s => s.name === 'Deploy production-role revision'));
+    const run = (body: string, code = 0) => spawnSync('bash', ['-c', `
+      set -euo pipefail
+      curl() {
+        [[ "$*" == *"--fail"* && "$*" == *"--max-time 20"* && "$*" == *"Authorization: Bearer fixture"* ]] || return 2
+        [[ "$*" == *"https://candidate.example/api/operator/launch-readiness?check=integration-cutover" ]] || return 3
+        printf '%s' "$BODY"
+        return "$CODE"
+      }
+      ${check}
+    `], { encoding: 'utf8', env: { PATH: process.env.PATH, CANDIDATE_URL: 'https://candidate.example',
+      CANDIDATE_REVISION: 'matrix-123', platform_secret: 'fixture', BODY: body, CODE: String(code) } });
+    const ready = '{"status":"ok","revision":"matrix-123"}';
+    expect(run(ready).status).toBe(0);
+    expect(run(ready, 22).status).not.toBe(0);
+    for (const response of ['', '{}', ready + ready, ready.replace('123', '122'), ready.replace('ok', 'missing')]) {
+      const failure = run(response);
+      expect(failure.status).not.toBe(0);
+      expect(failure.stderr + failure.stdout).not.toContain('fixture');
+    }
+  });
+
   it('allows dynamic OAuth registration without a static client ID', () => {
     expect(validate({ CUSTOM_MCP_ENABLED: 'true', MCP_OAUTH_CLIENT_ID: '',
       MCP_OAUTH_CALLBACK_URL: 'https://app.example.com/api/mcp-servers/oauth/callback' }).status).toBe(0);

@@ -1538,6 +1538,15 @@ jobs:
             --request POST \
             --header "Authorization: Bearer ${platform_secret}" \
             "$CANDIDATE_URL/vps/storage-check" >/dev/null
+          # Verify installed integrations on this tagged revision before changing traffic.
+          if ! curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer ${platform_secret}" \
+            "$CANDIDATE_URL/api/operator/launch-readiness?check=integration-cutover" | \
+            jq -se --arg revision "$CANDIDATE_REVISION" \
+            'length == 1 and .[0].status == "ok" and .[0].revision == $revision' >/dev/null; then
+            echo "Candidate integration cutover check failed. Traffic remains unchanged." >&2
+            exit 1
+          fi
           if [ "$MATRIX_PUBLIC_SITES_ENABLED" = "true" ]; then
             curl --fail --silent --show-error --max-time 45 \
               --request POST \
