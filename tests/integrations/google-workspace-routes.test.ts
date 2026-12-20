@@ -233,6 +233,19 @@ describe("Direct Google Drive actions", () => {
     expect(String(fetcher.mock.calls[0]![0])).toBe("https://www.googleapis.com/drive/v3/files/file_123?alt=media&supportsAllDrives=true");
   });
 
+  it("shares a file on a shared drive without notifying the recipient or escalating their role", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "permission_123" }));
+    const call = createGoogleDriveAction({ fetcher });
+    await call(grant, { actionId: "share_file", params: { fileId: "file_123", email: "member@example.com" } });
+
+    const [url, init] = fetcher.mock.calls[0]!;
+    const target = new URL(String(url));
+    expect(target.pathname).toBe("/drive/v3/files/file_123/permissions");
+    expect(target.searchParams.get("supportsAllDrives")).toBe("true");
+    expect(target.searchParams.get("sendNotificationEmail")).toBe("false");
+    expect(JSON.parse(String(init?.body))).toEqual({ type: "user", role: "reader", emailAddress: "member@example.com" });
+  });
+
   it("waits for the provider outcome after an approved write reaches Drive", async () => {
     const caller = new AbortController();
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {

@@ -37,6 +37,7 @@ export function createGoogleDriveAction({ fetcher = fetch }: { fetcher?: typeof 
     const api = action.directApi;
     const target = new URL(typeof api.url === "function" ? api.url(params) : api.url);
     for (const [key, value] of Object.entries(api.mapParams?.(params) ?? {})) target.searchParams.set(key, value);
+    if (actionId === "share_file") target.searchParams.set("supportsAllDrives", "true");
     const timeout = AbortSignal.timeout(10_000);
     const admission = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
     // Once a mutation reaches Google, await its bounded outcome despite caller cancellation.
