@@ -113,8 +113,11 @@ else record();
     const dockerfile = readFileSync(join(root, 'Dockerfile.platform'), 'utf8');
     const platformStartup = readFileSync(join(root, 'packages/platform/src/platform-startup.ts'), 'utf8');
 
-    expect(platformStartup).toContain("../../gateway/dist/integrations/routes.js");
-    expect(platformStartup).toContain("../../gateway/dist/integrations/pipedream.js");
+    expect(platformStartup).toContain("await bootstrapConnectApps(");
+    const connectAppsStartup = readFileSync(join(root, 'packages/platform/src/connect-apps-startup.ts'), 'utf8');
+    expect(connectAppsStartup).toContain("../../gateway/dist/integrations/routes.js");
+    expect(connectAppsStartup).toContain("../../gateway/dist/integrations/pipedream.js");
+    expect(connectAppsStartup).toContain("../../gateway/dist/platform-db.js");
     expect(platformStartup).toContain("../../gateway/dist/platform-db.js");
     expect(dockerfile).toContain("COPY packages/gateway/package.json packages/gateway/package.json");
     expect(dockerfile).toContain("COPY packages/kernel/package.json packages/kernel/package.json");
