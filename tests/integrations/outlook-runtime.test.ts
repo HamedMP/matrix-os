@@ -28,6 +28,39 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     await db?.destroy();
   });
 
+  it.each([service, "microsoft_outlook_calendar"])("does not revive %s when a legacy refresh finishes after owner disconnect", async target => {
+    const row = await db.connectService({
+      userId: ownerId, service: target, pipedreamAccountId: "ap_legacy", accountLabel: "Work", scopes: [],
+    });
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<boolean>();
+    const outlook = await createOutlookRuntime({
+      isEnabled: async () => { entered.resolve(); return resume.promise; },
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "test-only",
+      encryptionKey: Buffer.alloc(32, 23).toString("hex"), redirectUri,
+      fetcher: async () => { throw new Error("Unexpected network access"); },
+    });
+    const revokeAccount = vi.fn(async () => {});
+    const app = createIntegrationRoutes({
+      db, outlook, webhookSecret: "", resolveUserId: async () => ownerId,
+      pipedream: { ...createUnavailablePipedreamClient(), revokeAccount },
+    });
+    const pending = app.request(`/${row.id}/refresh`, { method: "POST" });
+    await entered.promise;
+    try {
+      expect((await app.request(`/${row.id}`, { method: "DELETE" })).status).toBe(200);
+      expect(revokeAccount).toHaveBeenCalledWith("ap_legacy");
+    } finally {
+      resume.resolve(false);
+    }
+    const response = await pending;
+    expect((await db.getConnectedService(row.id))?.status).toBe("revoked");
+    expect(await db.listConnectedServices(ownerId)).toEqual([]);
+    expect(response.status).toBe(409);
+    await outlook.close();
+  });
+
+
   it("lists and uses the selected Calendar account when no Pipedream client is installed", async () => {
     const calendar = "microsoft_outlook_calendar";
     const fetcher = vi.fn<typeof fetch>()
@@ -36,6 +69,7 @@ describe("Outlook lifecycle through the existing integration routes", () => {
       .mockResolvedValueOnce(Response.json({ value: [{ id: "calendar" }] }))
       .mockResolvedValueOnce(Response.json({ id: "focus" }, { status: 201 }));
     const outlook = await createOutlookRuntime({
+      isEnabled: async () => true, isLegacyRetired: async () => true,
       db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
       encryptionKey: Buffer.alloc(32, 23).toString("hex"), redirectUri, fetcher,
     });
@@ -90,6 +124,7 @@ describe("Outlook lifecycle through the existing integration routes", () => {
       .mockResolvedValueOnce(Response.json({ value: [{ id: "core-message" }] }))
       .mockResolvedValueOnce(Response.json({ ...tokens, refresh_token: "refreshed" }));
     const outlook = await createOutlookRuntime({
+      isEnabled: async () => true, isLegacyRetired: async () => true,
       db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
       encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, fetcher,
     });
@@ -144,11 +179,11 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     expect(fetcher.mock.calls[3][0]).toBe("https://graph.microsoft.com/v1.0/me/messages");
     expect(fetcher.mock.calls[3][1]).toMatchObject({ method: "POST" });
     expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ subject: "Draft subject", body: { contentType: "Text", content: "Draft body" } });
-    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookLegacyRetired: true });
+    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookPolicy: outlook.policy });
     expect((await core.list(ownerId))[0]).toMatchObject({ connectionId: connection.id, serviceId: service,
       tools: expect.arrayContaining([expect.objectContaining({ name: "create_draft", risk: "write" })]),
     });
-    const coreWithoutOutlook = createCoreConnectedApps({ db, pipedream, outlookLegacyRetired: true });
+    const coreWithoutOutlook = createCoreConnectedApps({ db, pipedream, outlookPolicy: outlook.policy });
     expect(await coreWithoutOutlook.list(ownerId)).toEqual([]);
     await expect(core.call({ userId: ownerId, connectionId: connection.id, action: "list_messages",
       signal: AbortSignal.timeout(1_000),
@@ -166,6 +201,7 @@ describe("Outlook lifecycle through the existing integration routes", () => {
       accountLabel: "Legacy Outlook", accountEmail: "outlook@example.com", scopes: [] });
     const fetcher = vi.fn<typeof fetch>();
     const outlook = await createOutlookRuntime({
+      isEnabled: async () => true, isLegacyRetired: async () => true,
       db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
       encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, fetcher, legacyRetired: true,
     });
@@ -194,7 +230,7 @@ describe("Outlook lifecycle through the existing integration routes", () => {
       expect(denied.status).toBe(409);
       expect(await denied.json()).toMatchObject({ code: "consent_required" });
     }
-    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookLegacyRetired: true });
+    const core = createCoreConnectedApps({ db, pipedream, outlookGraph: outlook.graph, outlookPolicy: outlook.policy });
     expect(await core.list(ownerId)).toEqual([]);
     await expect(core.call({ userId: ownerId, connectionId: legacy.id, action: "list_messages",
       signal: AbortSignal.timeout(1_000),
@@ -202,5 +238,65 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     expect(pipedream.listAccounts).toHaveBeenCalledTimes(1);
     expect(pipedream.proxyGet).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("defaults closed without an owner rollout and never advertises installed credentials as consent", async () => {
+    const outlook = await createOutlookRuntime({
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "test-only",
+      encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, legacyRetired: true,
+    });
+    const app = createIntegrationRoutes({
+      db, webhookSecret: "", outlook, outlookGraph: outlook.graph, resolveUserId: async () => ownerId,
+    });
+    const installed = await (await app.request("/available")).json() as Array<{ id: string }>;
+    expect(installed.map(item => item.id)).toContain(service);
+    const eligible = await (await app.request("/agent-catalog")).json() as Array<{ id: string }>;
+    expect(eligible.map(item => item.id)).not.toContain(service);
+    await expect(outlook.lifecycle.start({ userId: ownerId, service })).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("does not offer an in-place reconnect or retire legacy access without the corresponding owner and installation gates", async () => {
+    const old = await db.connectService({ userId: ownerId, service, pipedreamAccountId: "ap_legacy", accountLabel: "Work", scopes: [] });
+    let enabled = false;
+    const outlook = await createOutlookRuntime({
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "test-only",
+      encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, legacyRetired: false,
+      isEnabled: async () => enabled, isLegacyRetired: async () => true,
+    });
+    const app = createIntegrationRoutes({ db, outlook, outlookGraph: outlook.graph, webhookSecret: "", resolveUserId: async () => ownerId });
+    const inventory = async () => (await app.request("/")).json();
+    const [paused] = await inventory();
+    expect(paused).toMatchObject({ id: old.id, status: "active" });
+    expect(paused).not.toHaveProperty("outlook_connection");
+    enabled = true;
+    expect(await inventory()).toMatchObject([{ id: old.id, status: "active", outlook_connection: "legacy" }]);
+  });
+
+  it("rechecks owner rollout before browser launch, token exchange and final admission", async () => {
+    let enabled = true;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "Bearer" }))
+      .mockResolvedValueOnce(Response.json({ id: "graph-mail", mail: "owner@example.test" }));
+    const { lifecycle } = await createOutlookRuntime({
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "test-only",
+      encryptionKey: Buffer.alloc(32, 19).toString("hex"), redirectUri, fetcher,
+      isEnabled: async (id, candidate) => enabled && id === ownerId && candidate === service,
+      admit: async (_owner, persist) => { enabled = false; return persist(); },
+    });
+    const start = async () => new URL(await lifecycle.start({ userId: ownerId, service })).searchParams.get("state")!;
+    const state = await start();
+    enabled = false;
+    await expect(lifecycle.authorization(state, ownerId)).rejects.toMatchObject({ code: "unavailable" });
+    enabled = true;
+    const proof = await lifecycle.authorization(state, ownerId);
+    enabled = false;
+    await expect(lifecycle.complete(state, proof.browserProof, "mock-code")).rejects.toMatchObject({ code: "unavailable" });
+    expect(fetcher).not.toHaveBeenCalled();
+    enabled = true;
+    const second = await start();
+    const next = await lifecycle.authorization(second, ownerId);
+    await expect(lifecycle.complete(second, next.browserProof, "mock-code")).rejects.toMatchObject({ code: "unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await expect(db.listConnectedServices(ownerId)).resolves.toEqual([]);
   });
 });

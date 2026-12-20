@@ -65,6 +65,9 @@ export function createOutlookBrowserRoutes(options: {
       return c.html(completePage);
     } catch (error: unknown) {
       if (error instanceof OutlookError && error.code === "account_mismatch") return c.json({ error: error.message }, 409);
+      if (error instanceof OutlookError && error.code === "consent_required") {
+        return c.json({ error: "Connection unavailable. Start again from Matrix." }, 403);
+      }
       console.warn("[outlook] Consent callback failed", error instanceof Error ? error.name : "UnknownError");
       return c.json({ error: "Connection unavailable. Start again from Matrix." }, 502);
     }

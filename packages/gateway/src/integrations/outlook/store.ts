@@ -3,12 +3,20 @@ import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
 import { isOutlookService, type OutlookAccount, type OutlookService } from "./oauth.js";
 import { OutlookError } from "./http.js";
+import { OUTLOOK_ACCOUNT_PREFIX as ID_PREFIX } from "./account-id.js";
 
-const ID_PREFIX = "matrix_outlook_";
 const MAX_ATTEMPTS_PER_OWNER = 8;
 
 export function isNativeOutlookConnection(connection: { id: string; service: string; pipedream_account_id: string }): boolean {
   return isOutlookService(connection.service) && connection.pipedream_account_id === `${ID_PREFIX}${connection.id}`;
+}
+
+export function requiresOutlookReconnect(
+  connection: Pick<ConnectedServicesTable, "id" | "service" | "status" | "pipedream_account_id">,
+  access: { enabled: boolean; legacyRetired: boolean },
+): boolean {
+  return connection.status !== "revoked" && isOutlookService(connection.service)
+    && (isNativeOutlookConnection(connection) ? !access.enabled : access.legacyRetired);
 }
 
 export function outlookConnectionMetadata(connection: {
@@ -47,6 +55,30 @@ async function lockOwner(tx: Transaction<PlatformDatabase>, userId: string): Pro
   const owner = await tx.selectFrom("users").select("id").where("id", "=", userId)
     .where("status", "=", "active").forUpdate().executeTakeFirst();
   if (!owner) throw new OutlookError("unavailable");
+}
+
+class RetiredOutlookAccount extends Error {}
+
+/** Discard delayed provider deliveries, but propagate every other persistence failure. */
+export function skipRetiredOutlookAccount(error: unknown): null {
+  if (error instanceof RetiredOutlookAccount) return null;
+  throw error;
+}
+
+export async function admitLegacyOutlookImport(
+  tx: Transaction<PlatformDatabase>,
+  userId: string,
+  providerAccountId: string,
+) {
+  // The feature flag may be off after a handoff. Check the durable journal
+  // after obtaining the same owner lock as link(), in the upsert transaction.
+  await lockOwner(tx, userId);
+  const schema = await sql<{ installed: boolean }>`SELECT
+    to_regclass('matrix_outlook_retired_accounts') IS NOT NULL AS installed`.execute(tx);
+  if (!schema.rows[0].installed) return;
+  const retired = await sql`SELECT 1 FROM matrix_outlook_retired_accounts
+    WHERE user_id = ${userId} AND provider_account_id = ${providerAccountId}`.execute(tx);
+  if (retired.rows.length) throw new RetiredOutlookAccount();
 }
 
 export type OutlookStore = ReturnType<typeof createOutlookStore>;
@@ -131,6 +163,13 @@ export function createOutlookStore(db: Kysely<PlatformDatabase>) {
       const { userId, service, account, replace } = input;
       return db.transaction().execute(async tx => {
         await lockOwner(tx, userId);
+        // A delayed legacy disconnect in older versions could revoke the projection
+        // but leave a grant that permanently blocked consent for this Graph account.
+        // Retire that stale grant without reviving its saved connection ID.
+        await sql`DELETE FROM matrix_outlook_grants g USING connected_services c
+          WHERE g.user_id = ${userId} AND g.service = ${service} AND g.graph_account_id = ${account.id}
+          AND c.id = g.connection_id AND c.user_id = g.user_id AND c.service = g.service
+          AND c.status = 'revoked'`.execute(tx);
         const currentResult = await sql<{ id: string }>`SELECT connection_id AS id
           FROM matrix_outlook_grants WHERE user_id = ${userId} AND service = ${service} AND graph_account_id = ${account.id}`.execute(tx);
         const currentId = currentResult.rows[0]?.id;
@@ -188,6 +227,17 @@ export function createOutlookStore(db: Kysely<PlatformDatabase>) {
         WHERE user_id = ${userId} AND connection_id = ${connectionId} AND revision = ${previousRevision}
         RETURNING revision`.execute(db);
       return result.rows.length === 1;
+    },
+
+    async disconnectLegacy(expected: ConnectedServicesTable) {
+      if (!isOutlookService(expected.service) || isNativeOutlookConnection(expected)) return false;
+      // No lock spans the remote revoke. A same-ID handoff changes the provider
+      // reference, so this UPDATE and link's locked active-row check fence each other.
+      const changed = await db.updateTable("connected_services").set({ status: "revoked" })
+        .where("id", "=", expected.id).where("user_id", "=", expected.user_id)
+        .where("service", "=", expected.service).where("pipedream_account_id", "=", expected.pipedream_account_id)
+        .returning("id").executeTakeFirst();
+      return !!changed;
     },
 
     async disconnect(userId: string, connectionId: string) {

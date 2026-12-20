@@ -1,7 +1,9 @@
+import { createPendingLabelQueue } from "./pending-label-queue.js";
 import { createOutlookBrowserRoutes } from "./outlook/browser-routes.js";
 import type { OutlookRuntime } from "./outlook/runtime.js";
+import { outlookAccess, outlookInventory } from "./outlook/policy.js";
 import { isOutlookService } from "./outlook/oauth.js";
-import { isNativeOutlookConnection, outlookConnectionMetadata } from "./outlook/store.js";
+import { isNativeOutlookConnection, outlookConnectionMetadata, requiresOutlookReconnect, skipRetiredOutlookAccount } from "./outlook/store.js";
 import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
@@ -191,83 +193,6 @@ export interface IntegrationRoutesOpts {
   };
 }
 
-function createPendingLabelQueue() {
-  // Pending labels from /connect that need to survive the OAuth round-trip.
-  // Queued per "externalUserId:appSlug", TTL 10 minutes, capped at 1000 entries.
-  const pendingLabels = new Map<string, Array<{ label: string; ts: number }>>();
-  const LABEL_TTL_MS = 10 * 60 * 1000;
-  const PENDING_MAX = 1000;
-  let pendingLabelCount = 0;
-
-  function cleanupPendingQueue(key: string, now = Date.now()): Array<{ label: string; ts: number }> {
-    const queue = pendingLabels.get(key) ?? [];
-    while (queue.length > 0 && now - queue[0]!.ts > LABEL_TTL_MS) {
-      queue.shift();
-      pendingLabelCount--;
-    }
-    if (queue.length === 0) {
-      pendingLabels.delete(key);
-      return [];
-    }
-    pendingLabels.set(key, queue);
-    return queue;
-  }
-
-  function evictOldestPendingLabel(): void {
-    let oldestKey: string | null = null;
-    let oldestTs = Number.POSITIVE_INFINITY;
-    for (const [key, queue] of pendingLabels) {
-      const head = queue[0];
-      if (head && head.ts < oldestTs) {
-        oldestTs = head.ts;
-        oldestKey = key;
-      }
-    }
-    if (!oldestKey) return;
-    const queue = pendingLabels.get(oldestKey);
-    if (!queue || queue.length === 0) {
-      pendingLabels.delete(oldestKey);
-      return;
-    }
-    queue.shift();
-    pendingLabelCount--;
-    if (queue.length === 0) pendingLabels.delete(oldestKey);
-  }
-
-  function enqueuePendingLabel(key: string, label: string): void {
-    while (pendingLabelCount >= PENDING_MAX) {
-      evictOldestPendingLabel();
-    }
-    const queue = cleanupPendingQueue(key);
-    queue.push({ label, ts: Date.now() });
-    pendingLabels.set(key, queue);
-    pendingLabelCount++;
-  }
-
-  function consumePendingLabel(key: string): string | undefined {
-    const queue = cleanupPendingQueue(key);
-    const entry = queue.shift();
-    if (!entry) return undefined;
-    pendingLabelCount--;
-    if (queue.length === 0) {
-      pendingLabels.delete(key);
-    } else {
-      pendingLabels.set(key, queue);
-    }
-    return entry.label;
-  }
-
-  const pendingLabelCleanup = setInterval(() => {
-    const now = Date.now();
-    for (const key of pendingLabels.keys()) {
-      cleanupPendingQueue(key, now);
-    }
-  }, 5 * 60 * 1000);
-  pendingLabelCleanup.unref();
-
-  return { enqueuePendingLabel, consumePendingLabel };
-}
-
 const SyncServiceSchema = z.tuple([z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)]).optional();
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
@@ -284,10 +209,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
   if (mcpPresetBroker?.postHogConsent) app.route("/", createPostHogConsentRoutes(mcpPresetBroker.postHogConsent, resolveUserId));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, outlookGraph: opts.outlookGraph, outlookLegacyRetired: outlook?.legacyRetired, googleCollection: opts.googleCollection }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, outlookGraph: opts.outlookGraph, outlookPolicy: outlook?.policy, googleCollection: opts.googleCollection }));
   if (pipedream) app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
-  const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
+  const { enqueuePendingLabel, reservePendingLabel } = createPendingLabelQueue();
 
   // -----------------------------------------------------------------------
   // Auth helper -- returns userId or sends 401
@@ -322,14 +247,6 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (!svc) return null;
     if (svc.user_id !== uid) return "forbidden" as const;
     return svc;
-  }
-
-  async function applyExplicitReconnectLabel(
-    row: { id: string; inserted: boolean },
-    explicitLabel: string | undefined,
-  ): Promise<void> {
-    if (!explicitLabel || row.inserted) return;
-    await db.updateAccountLabel(row.id, explicitLabel);
   }
 
   // -----------------------------------------------------------------------
@@ -394,9 +311,16 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     authoritative = false,
     readOnly = false,
   ) {
+    const candidates = listServices();
+    const visible = await Promise.all(candidates.map(async service => {
+      // The public app-domain catalog has no owner. Reveal only installed
+      // capability there and evaluate enrollment for authoritative discovery.
+      if (isOutlookService(service.id)) return Boolean((pipedream && opts.pipedreamAvailable !== false)
+        || (outlook && (!authoritative || (uid && (await outlook.policy(uid, service.id)).enabled))));
+      return Boolean(pipedream || service.connectorKind !== "pipedream");
+    }));
     const services = await projectIntegrationCatalog({
-      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream"
-        || (outlook && isOutlookService(service.id))),
+      services: candidates.filter((_service, index) => visible[index]),
       uid,
       capabilityIdentityFailed,
       authoritative,
@@ -442,14 +366,28 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // GET / -- list user's connected services
   // -----------------------------------------------------------------------
 
+  async function savedAccounts(userId: string) {
+    const saved = await db.listConnectedServices(userId);
+    const access = await outlookInventory(outlook?.policy, userId, saved.map(row => row.service));
+    return saved.map(account => ({ ...account,
+      allowOutlookReconnect: access(account.service).enabled,
+      status: requiresOutlookReconnect(account, access(account.service)) ? "reconnect_required" : account.status,
+    }));
+  }
+
+  async function connectedAppServiceIds(userId: string) {
+    const accounts = await savedAccounts(userId);
+    return new Set(accounts.filter(account => account.status !== "reconnect_required").map(account => account.service));
+  }
+
   async function connectedAccounts(userId: string) {
     const [saved, managed] = await Promise.all([
-      db.listConnectedServices(userId),
+      savedAccounts(userId),
       mcpPresetBroker?.listConnections(userId) ?? [],
     ]);
     return [...saved, ...managed].map(connection => ({
       ...projectConnectedAccount(connection),
-      ...(outlook ? outlookConnectionMetadata(connection) : {}),
+      ...("allowOutlookReconnect" in connection && connection.allowOutlookReconnect ? outlookConnectionMetadata(connection) : {}),
     }));
   }
 
@@ -475,7 +413,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (serviceId && !service) return c.json({ error: "Unknown service" }, 400);
 
     try {
-      if (!pipedream || opts.pipedreamAvailable === false || (outlook && serviceId && isOutlookService(serviceId))
+      if (!pipedream || opts.pipedreamAvailable === false || (serviceId && (await outlookAccess(outlook?.policy, uid, serviceId)).legacyRetired)
         || service?.connectorKind === "mcp_preset" || service?.connectorKind === "managed_oauth") {
         return c.json({ synced: 0, services: await connectedAccounts(uid) });
       }
@@ -484,9 +422,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       const existing = await db.listConnectedServices(uid);
       const existingPdIds = new Set(existing.map((s) => s.pipedream_account_id));
 
+      const access = await outlookInventory(outlook?.policy, uid, pdAccounts.map(acc => acc.app));
       const newAccounts = pdAccounts.flatMap(acc => {
         const service = getServiceByPipedreamApp(acc.app);
-        return !existingPdIds.has(acc.id) && service && !(outlook && isOutlookService(service.id)) ? [{ ...acc, serviceId: service.id }] : [];
+        return !existingPdIds.has(acc.id) && service && !access(service.id).legacyRetired
+          ? [{ ...acc, serviceId: service.id }] : [];
       });
 
       // Resolve emails for new accounts missing them
@@ -506,32 +446,25 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       // the WS event, which triggered the shell to call /sync again. The
       // upsert is idempotent (DB is safe), but the WS noise was real.
       const upserted = await Promise.all(
-        newAccounts.map(async (acc, i) => {
-          const pendingKey = `${externalId}:${acc.app}`;
-          const explicitLabel = consumePendingLabel(pendingKey);
-          const label = explicitLabel ?? acc.serviceId;
-          const row = await db.connectService({
-            userId: uid,
-            service: acc.serviceId,
-            pipedreamAccountId: acc.id,
-            accountLabel: label,
-            accountEmail: resolvedEmails[i],
-            scopes: [],
-          });
-          await applyExplicitReconnectLabel(row, explicitLabel);
-          return { row, label };
-        }),
+        newAccounts.map((acc, i) => db.connectService({
+          userId: uid,
+          service: acc.serviceId,
+          pipedreamAccountId: acc.id,
+          accountLabel: acc.serviceId,
+          accountEmail: resolvedEmails[i],
+          scopes: [],
+        }, reservePendingLabel(acc.serviceId, `${externalId}:${acc.app}`)).catch(skipRetiredOutlookAccount)),
       );
-      for (const { row, label } of upserted) {
-        if (row.inserted) {
-          emit({ type: "integration:connected", service: row.service, accountLabel: label });
-        }
+      let synced = 0;
+      for (const row of upserted) {
+        if (!row?.inserted) continue;
+        emit({ type: "integration:connected", service: row.service, accountLabel: row.account_label });
+        synced++;
       }
-      const synced = upserted.filter((u) => u.row.inserted).length;
 
       // Consent polling must stay credit-free for existing accounts. Backfill
       // only actual emails from the management inventory, never paid profiles.
-      const missingEmail = existing.filter((s) => !s.account_email);
+      const missingEmail = existing.filter((s) => !s.account_email && !isNativeOutlookConnection(s) && !access(s.service).legacyRetired);
       await Promise.all(
         missingEmail.map(async (s) => {
           const conn = pdAccounts.find((a) => a.id === s.pipedream_account_id);
@@ -577,7 +510,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
-    if (outlook && isOutlookService(service)) {
+    if (outlook && isOutlookService(service) && (await outlook.policy(uid, service)).enabled) {
       try {
         return c.json({ url: await outlook.lifecycle.start({ userId: uid, service, label, redirectUri, connectionId }), service });
       } catch (error: unknown) {
@@ -585,6 +518,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       }
     }
     if (connectionId) return c.json({ error: "Service connection unavailable" }, 400);
+    if (isOutlookService(service) && opts.pipedreamAvailable === false) return c.json({ error: "Service connection unavailable" }, 503);
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
       if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false
         || (region && !mcpPresetBroker.isPostHogRestAvailable?.(region))) return c.json({ error: "Service connection unavailable" }, 503);
@@ -631,8 +565,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
-    ignoreService: outlook ? isOutlookService : undefined,
-    verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel,
+    verifiedConnectedWebhook: opts.verifiedConnectedWebhook, reservePendingLabel,
+    isLegacyRetired: async (owner, service) => (await outlookAccess(outlook?.policy, owner, service)).legacyRetired,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
 
@@ -641,8 +575,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
-    db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
-    applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection, outlookGraph: opts.outlookGraph,
+    db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, reservePendingLabel,
+    resolveAccountEmail, emit, googleCollection: opts.googleCollection, outlookGraph: opts.outlookGraph,
     outlook, pipedreamAvailable: opts.pipedreamAvailable,
   }));
 
@@ -664,10 +598,13 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     }
 
     const connectionMethod = connectedAccountMethod(result);
+    const access = await outlookAccess(outlook?.policy, uid, result.service);
     return c.json({
       id: result.id,
       service: result.service,
-      status: requiresMatrixReconnect(result) ? "reconnect_required" : result.status,
+      status: requiresMatrixReconnect(result) || requiresOutlookReconnect(result, access)
+        ? "reconnect_required" : result.status,
+      ...(access.enabled ? outlookConnectionMetadata(result) : {}),
       account_label: result.account_label,
       connected_at: result.connected_at,
       last_used_at: result.last_used_at,
@@ -706,13 +643,16 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     if (isNativeOutlookConnection(result)) {
       try {
-        if (!outlook || !await outlook.store.disconnect(uid, id)) throw new OutlookError("unavailable");
+        if (!await db.outlook?.disconnect(uid, id)) throw new OutlookError("unavailable");
         emit({ type: "integration:disconnected", service: result.service, id });
         return c.json({ ok: true });
       } catch (error: unknown) { return integrationActionFailure(c, error, result.service, "disconnect"); }
     }
 
-    if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
+    const legacyOutlook = isOutlookService(result.service);
+    if (!pipedream || isNativeGmailAccount(result.pipedream_account_id) || (legacyOutlook && !db.outlook)) {
+      return c.json({ error: "Integration unavailable" }, 503);
+    }
     try {
       await pipedream.revokeAccount(result.pipedream_account_id);
     } catch (err: unknown) {
@@ -727,7 +667,11 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       console.warn("[integrations] revokeAccount 404 -- already gone at provider, continuing");
     }
 
-    await db.disconnectService(id);
+    if (legacyOutlook) {
+      if (!await db.outlook?.disconnectLegacy(result)) return c.json({ error: "Connection changed" }, 409);
+    } else {
+      await db.disconnectService(id);
+    }
 
     emit({ type: "integration:disconnected", service: result.service, id });
 
@@ -811,13 +755,13 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         return c.json({ id, status: "active", service: result.service });
       } catch (error: unknown) { return integrationActionFailure(c, error, result.service, "refresh"); }
     }
-    if (outlook?.legacyRetired && isOutlookService(result.service)) {
+    if ((await outlookAccess(outlook?.policy, uid, result.service)).legacyRetired) {
       return integrationActionFailure(c, new OutlookError("consent_required"), result.service, "refresh");
     }
 
     // Pipedream handles token refresh automatically.
     // We update status to active in case it was marked expired.
-    await db.updateServiceStatus(id, "active");
+    if (!await db.refreshLegacyService(result)) return c.json({ error: "Connection changed" }, 409);
 
     return c.json({ id, status: "active", service: result.service });
   });
@@ -858,8 +802,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (userApp.user_id !== uid) return c.json({ error: "Forbidden" }, 403);
 
     // Enrich with integration status
-    const connections = await db.listConnectedServices(uid);
-    const connectedIds = new Set(connections.map((c) => c.service));
+    const connectedIds = await connectedAppServiceIds(uid);
     const required = userApp.services_used;
     const missing = required.filter((s) => !connectedIds.has(s));
 
@@ -923,8 +866,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     });
 
     // Check which required services are already connected
-    const connections = await db.listConnectedServices(uid);
-    const connectedIds = new Set(connections.map((c) => c.service));
+    const connectedIds = await connectedAppServiceIds(uid);
     const missing = servicesUsed.filter((s) => !connectedIds.has(s));
 
     return c.json({

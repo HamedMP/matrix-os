@@ -9,15 +9,16 @@ import { GRAPH_ORIGIN, OutlookError } from "./http.js";
 import { createOutlookLifecycle, OUTLOOK_OAUTH_CALLBACK, type OutlookLifecycle } from "./lifecycle.js";
 import { createOutlookOAuth } from "./oauth.js";
 import type { OutlookStore } from "./store.js";
+import { createOutlookPolicy, type OutlookPolicy, type OutlookRollout } from "./policy.js";
 
 export interface OutlookRuntime {
   lifecycle: OutlookLifecycle;
   graph: OutlookGraph;
   store: OutlookStore;
-  legacyRetired: boolean;
+  policy: OutlookPolicy;
   close(): Promise<void>;
 }
-export async function createOutlookRuntime(options: {
+export async function createOutlookRuntime(options: OutlookRollout & {
   db: PlatformDb & { outlook: OutlookStore };
   pipedream?: Pick<PipedreamConnectClient, "proxyGet" | "revokeAccount">;
   clientId: string;
@@ -26,13 +27,14 @@ export async function createOutlookRuntime(options: {
   redirectUri: string;
   fetcher?: typeof fetch;
   maintenance?: boolean;
-  legacyRetired?: boolean;
   admit?: Parameters<typeof createOutlookLifecycle>[0]["admit"];
 }): Promise<OutlookRuntime> {
   const { db, pipedream } = options;
   const redirect = new URL(options.redirectUri);
   if (redirect.pathname !== OUTLOOK_OAUTH_CALLBACK) throw new OutlookError("unavailable");
+  const policy = createOutlookPolicy(options);
   const lifecycle = createOutlookLifecycle({
+    isEnabled: options.isEnabled,
     db, store: db.outlook, oauth: createOutlookOAuth(options),
     encryptionKey: parseCustomMcpEncryptionKey(options.encryptionKey),
     redirectUri: options.redirectUri, admit: options.admit,
@@ -75,7 +77,7 @@ export async function createOutlookRuntime(options: {
     lifecycle,
     graph: createOutlookGraph({ lifecycle, fetcher: options.fetcher }),
     store: db.outlook,
-    legacyRetired: options.legacyRetired === true,
+    policy,
     async close() {
       if (timer) clearInterval(timer);
       await pending;

@@ -1,4 +1,4 @@
-import { isOutlookService } from "../outlook/oauth.js";
+import { outlookAccess, outlookInventory, type OutlookPolicy } from "../outlook/policy.js";
 import type { OutlookGraph } from "../outlook/graph.js";
 import { selectedOutlookCall } from "../outlook/selected-call.js";
 import { isNativeOutlookConnection } from "../outlook/store.js";
@@ -129,20 +129,23 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export function createCoreConnectedApps(options: {
   db: ConnectionStore;
-  pipedream: PipedreamConnectClient;
+  pipedream?: PipedreamConnectClient;
   execute?: typeof executeIntegrationAction;
   outlookGraph?: OutlookGraph;
-  outlookLegacyRetired?: boolean;
+  outlookPolicy?: OutlookPolicy;
 }): CoreConnectedAppSource {
   const execute = options.execute ?? executeIntegrationAction;
   return {
     async list(userId) {
       const rows = await options.db.listConnectedServices(userId);
+      const access = await outlookInventory(options.outlookPolicy, userId, rows.map(row => row.service));
       const apps: CoreConnectedApp[] = [];
       for (const row of rows) {
         const def = row.status === "active" && row.user_id === userId ? pipedreamService(row) : undefined;
         if (!def) continue;
-        if (isOutlookService(def.id) && (isNativeOutlookConnection(row) ? !options.outlookGraph : options.outlookLegacyRetired)) continue;
+        if (isNativeOutlookConnection(row)) {
+          if (!options.outlookGraph || !access(row.service).enabled) continue;
+        } else if (!options.pipedream || access(row.service).legacyRetired) continue;
         if (apps.length >= CORE_MAX_CONNECTED_APPS) {
           console.warn("[core-mcp] connected app inventory above cap; extra connections omitted");
           break;
@@ -166,10 +169,12 @@ export function createCoreConnectedApps(options: {
       if (!connection || !def || !actionDef) throw new CoreConnectedAppError("forbidden");
       if (!validateActionParams(actionDef, input.arguments).valid) throw new CoreConnectedAppError("invalid");
       input.signal.throwIfAborted();
+      const access = await outlookAccess(options.outlookPolicy, input.userId, connection.service);
+      if (isNativeOutlookConnection(connection) && !access.enabled) throw new CoreConnectedAppError("unavailable");
       const native = selectedOutlookCall({ outlook: options.outlookGraph, userId: input.userId, connection,
         action: input.action, params: input.arguments, signal: actionDef.risk === "read" ? input.signal : undefined });
       const running = native ?? (async () => {
-        if (options.outlookLegacyRetired && isOutlookService(def.id)) throw new CoreConnectedAppError("unavailable");
+        if (access.legacyRetired || !options.pipedream) throw new CoreConnectedAppError("unavailable");
         const user = await options.db.getUserById(input.userId);
         if (!user?.pipedream_external_id) throw new CoreConnectedAppError("unavailable");
         input.signal.throwIfAborted();

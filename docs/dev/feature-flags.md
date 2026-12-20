@@ -61,6 +61,25 @@ const enabled = await resolveRuntimeSwitch(flags, {
 Keep the env capability gate in front: compose the feature only when its env
 capability is on, then ask the switch.
 
+### Outlook Mail and Calendar rollout
+
+| Connector | Matrix consent and Graph execution | Legacy retirement |
+| --- | --- | --- |
+| Outlook Mail | `outlook-mail-matrix-oauth` | `outlook-mail-pipedream-retired` |
+| Outlook Calendar | `outlook-calendar-matrix-oauth` | `outlook-calendar-pipedream-retired` |
+
+`MATRIX_OUTLOOK_ENABLED=true` installs the Entra client. Each service requires
+its own consent flag for the authenticated owner. Retirement also requires
+`MATRIX_OUTLOOK_LEGACY_RETIRED=true` and that service’s retirement flag.
+Missing and cold flags default off. The server evaluates only the owner’s
+Clerk ID. Keep Entra credentials and token encryption keys in Secret Manager.
+
+Turning consent off pauses direct calls and refresh. Existing Matrix grant
+IDs remain reserved and owners can disconnect them. Legacy grants that were
+never migrated stay available during rollback. Retired provider references
+remain excluded from imports after cleanup or rollback.
+See the [Outlook rollout spec](../../specs/2711-matrix-outlook/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

@@ -51,9 +51,11 @@ Calendar imports accept a bounded, advancing Graph offset for the same collectio
 ## Rollout
 
 1. Register a Matrix-owned Entra web application for organizational and personal Microsoft accounts. Register the exact platform callback URI and configure its client ID and pinned Secret Manager versions for the client secret and dedicated encryption key.
-2. Release the compatible browser and native clients, then set `MATRIX_OUTLOOK_ENABLED=true` in a reviewed environment. The web and Electron builds trust their configured Matrix browser origin (`NEXT_PUBLIC_MATRIX_APP_URL` and `VITE_MATRIX_APP_ORIGIN`, respectively), which must match the callback origin. Both default to `https://app.matrix-os.com`. Verify onboarding and Settings sign-in for both Microsoft account types, including managed-tenant consent, scoped reads, approved writes, disconnect and legacy reconnect.
+2. Release the compatible browser and native clients, then install the client with `MATRIX_OUTLOOK_ENABLED=true` in a reviewed environment. Enable the [consent flag](../../docs/dev/feature-flags.md#outlook-mail-and-calendar-rollout) separately for each service and QA owner. The web and Electron builds trust their configured Matrix browser origin (`NEXT_PUBLIC_MATRIX_APP_URL` and `VITE_MATRIX_APP_ORIGIN`, respectively), which must match the callback origin. Both default to `https://app.matrix-os.com`. Verify onboarding and Settings sign-in for both Microsoft account types, including managed-tenant consent, scoped reads, approved writes, disconnect and legacy reconnect.
 3. Keep eligible legacy connections available while owners reconnect. Use the same-account check for each in-place cutover. Watch for outstanding provider cleanup before moving to retirement.
-4. Set `MATRIX_OUTLOOK_LEGACY_RETIRED=true` after migration. New Outlook authorization, reads, writes and refresh then use Matrix grants. Previously linked legacy accounts can still be disconnected or reauthorized. Monitor auth failures and keep the migration journal until outstanding cleanup completes.
+4. After migration, install retirement support with `MATRIX_OUTLOOK_LEGACY_RETIRED=true` and enable the matching retirement flag for migrated owners who have the consent flag. New Outlook authorization, reads, writes and refresh then use Matrix grants. Previously linked legacy accounts can still be disconnected or reauthorized. Monitor auth failures and keep the migration journal until outstanding cleanup completes.
+
+5. To pause a service, disable its consent flag. Preserve Matrix grants for later re-enablement and keep owner disconnect available. The durable retirement journal continues to reject old provider IDs during rollback.
 
 ## GitHub Stack Plan
 

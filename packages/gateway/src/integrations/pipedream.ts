@@ -1,3 +1,4 @@
+import { isOutlookAccountId } from "./outlook/account-id.js";
 import type { createNativeUnusedLabelDelete } from './native-gmail/unused-label.js';
 import { createGuardedPipedreamGmailRequest } from "./pipedream-gmail-request.js";
 import type { BeforeGmailSend } from "./gmail-send-admission.js";
@@ -124,9 +125,11 @@ const ACTION_TIMEOUT_SECONDS = 30;
 const executionOptions = (seconds: number, parentSignal?: AbortSignal) => ({ timeoutInSeconds: seconds, maxRetries: 0,
   abortSignal: parentSignal ? AbortSignal.any([parentSignal, AbortSignal.timeout(seconds * 1000)]) : AbortSignal.timeout(seconds * 1000) });
 
-/** Native Gmail account markers must never enter the paid legacy transport, even during rollback. */
+/** Matrix account markers must never enter the paid legacy transport, even during rollback. */
 function assertLegacyAccountId(accountId: unknown): void {
-  if (typeof accountId === "string" && accountId.startsWith("gmail_")) throw new Error("Integration unavailable");
+  if (typeof accountId === "string" && (accountId.startsWith("gmail_") || isOutlookAccountId(accountId))) {
+    throw new Error("Integration unavailable");
+  }
 }
 function assertLegacyInput(input: unknown): void {
   if (typeof input === "object" && input !== null && "accountId" in input) assertLegacyAccountId(input.accountId);

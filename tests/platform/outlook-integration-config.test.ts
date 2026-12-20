@@ -1,3 +1,6 @@
+import { vi } from "vitest";
+import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
+import { outlookOwnerFlags } from "../../packages/platform/src/outlook-integration.js";
 import { describe, expect, it } from "vitest";
 import { isOutlookOAuthCallback, outlookOAuthSignInReturn, resolveOutlookIntegrationConfig } from "../../packages/platform/src/outlook-integration.js";
 
@@ -34,5 +37,29 @@ describe("platform Outlook setup", () => {
     expect(resolveOutlookIntegrationConfig({ ...env, MATRIX_OUTLOOK_LEGACY_RETIRED: "true" })?.legacyRetired).toBe(true);
     expect(() => resolveOutlookIntegrationConfig({ MATRIX_OUTLOOK_ENABLED: "true" })).toThrow();
     expect(() => resolveOutlookIntegrationConfig({ ...env, PIPEDREAM_CLIENT_SECRET: env.MATRIX_OUTLOOK_CREDENTIAL_KEY })).toThrow();
+  });
+
+  it("resolves independent Mail and Calendar switches using only the owner identifier and defaults closed", async () => {
+    const users = { getUserById: async (id: string) => id === "missing" ? null : { clerk_id: "user_" + id } };
+    const evaluate = vi.fn<ServerFeatureFlags["evaluate"]>(async (key, owner) =>
+      owner.distinctId === "user_pilot" && key !== "outlook-calendar-matrix-oauth" ? true : undefined);
+    const flags = { configured: true, evaluate, onFlagChange: vi.fn(), shutdown: vi.fn() };
+    const cold = outlookOwnerFlags({ users, flags: { ...flags, configured: false } });
+    expect(await cold.isEnabled("pilot", "microsoft_outlook")).toBe(false);
+    const rollout = outlookOwnerFlags({ users, flags });
+    expect(await rollout.isEnabled("missing", "microsoft_outlook")).toBe(false);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(await rollout.isEnabled("pilot", "microsoft_outlook")).toBe(true);
+    expect(await rollout.isLegacyRetired("pilot", "microsoft_outlook")).toBe(true);
+    expect(await rollout.isEnabled("control", "microsoft_outlook")).toBe(false);
+    expect(await rollout.isEnabled("pilot", "microsoft_outlook_calendar")).toBe(false);
+    expect(await rollout.isLegacyRetired("pilot", "microsoft_outlook_calendar")).toBe(true);
+    expect(evaluate.mock.calls).toEqual([
+      ["outlook-mail-matrix-oauth", { distinctId: "user_pilot" }],
+      ["outlook-mail-pipedream-retired", { distinctId: "user_pilot" }],
+      ["outlook-mail-matrix-oauth", { distinctId: "user_control" }],
+      ["outlook-calendar-matrix-oauth", { distinctId: "user_pilot" }],
+      ["outlook-calendar-pipedream-retired", { distinctId: "user_pilot" }],
+    ]);
   });
 });
