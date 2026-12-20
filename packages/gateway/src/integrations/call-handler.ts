@@ -13,7 +13,7 @@ import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import { filterRetiredWorkspaceConnections, retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
-import { isWorkspaceAccountId } from "./google-workspace/types.js";
+import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -142,7 +142,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (!pipedream && service !== "gmail") return c.json({ error: "Integration service unavailable" }, 503);
+    if (!pipedream && service !== "gmail" && !isGoogleWorkspaceService(service)) return c.json({ error: "Integration service unavailable" }, 503);
 
     // Find the user's active connection for this service. On cache miss
     // (no row in local DB), pull the authoritative list from Pipedream and
