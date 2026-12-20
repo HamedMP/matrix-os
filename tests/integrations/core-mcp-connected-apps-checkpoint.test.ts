@@ -322,9 +322,12 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect((await retry()).isError).toBe(true);
     expect(discord).toHaveBeenCalledTimes(11);
     expect(discord.mock.lastCall).toEqual([`https://discord.com/api/v10/channels/${channelId}/messages`, expect.objectContaining({
-      body: JSON.stringify({ content: "Approved text", allowed_mentions: { parse: [] } }),
-      headers: expect.objectContaining({ Authorization: "Bot fixture-guild-bot" }),
+      method: "POST", body: JSON.stringify({ content: "Approved text", allowed_mentions: { parse: [] } }),
     })]);
+    const headers = new Headers(discord.mock.lastCall?.[1]?.headers);
+    expect(headers.get("authorization")).toBe("Bot fixture-guild-bot");
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get("user-agent")).toMatch(/^DiscordBot \(/);
     expect(calls).toEqual([]);
   });
 
