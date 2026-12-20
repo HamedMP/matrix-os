@@ -103,13 +103,19 @@ export const GOOGLE_SERVICES: Record<string, ServiceDefinition> = {
         directApi: { method: "GET", url: p => `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(String(p.fileId))}` },
       },
       upload_file: DRIVE_UPLOAD_ACTION,
-      // Drive API v3: permissions.create. Defaults to role=reader for least
-      // privilege; caller can override with `role` (writer, commenter, owner).
-      // sendNotificationEmail=false avoids spamming the recipient -- if they
-      // want a notification, they can paste the link manually.
+      // Sharing defaults to reader and suppresses notifications. Ownership
+      // transfers require explicit acknowledgment and a notification.
       share_file: {
         description: "Share a file with another user",
         risk: "write",
+        paramsSchema: z.looseObject({
+          fileId: z.string(),
+          email: z.string(),
+          role: z.union([
+            z.enum(["reader", "commenter", "writer", "fileOrganizer", "organizer"]),
+            z.literal(""), z.null(),
+          ]).optional().describe("Defaults to reader when omitted, empty or null"),
+        }),
         params: {
           fileId: { type: "string", required: true },
           email: { type: "string", required: true },

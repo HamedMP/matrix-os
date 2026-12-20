@@ -1,6 +1,5 @@
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
-import { createDriveContentReader } from "../drive-content.js";
-import { buildDriveMultipart } from "../drive-upload.js";
+import { buildDriveMultipart, createDriveContentReader } from "../drive-content.js";
 import { GOOGLE_SERVICES } from "../google.js";
 import { validateActionParams } from "../parameter-validation.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "./provider-response.js";

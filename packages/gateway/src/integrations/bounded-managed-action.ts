@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
 import { DRIVE_UPLOAD_ACTION, JIRA_ACTIONS } from "./missing-managed-actions.js";
 import type { ServiceAction } from "./types.js";
-import { buildDriveMultipart } from "./drive-upload.js";
+import { buildDriveMultipart } from "./drive-content.js";
 
 import { createBoundedIntegrationProxy, BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";
 export { BoundedIntegrationProxyError as BoundedManagedActionError } from "./bounded-proxy-transport.js";

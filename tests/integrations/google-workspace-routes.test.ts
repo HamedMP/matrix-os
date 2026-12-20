@@ -44,6 +44,33 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     return { workspace, routes: createIntegrationRoutes(dependencies) };
   }
 
+  it("reports an invalid ownership transfer through both the call route and Core", async () => {
+    const { routes, workspace } = fixture();
+    const state = new URL(await workspace.start(owner, "google_drive", "Owned Drive")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(owner, state);
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "owned-drive-token", refresh_token: "refresh-token",
+      expires_in: 3600, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
+    fetcher.mockResolvedValueOnce(Response.json({ sub: "provider-account", email: "google@example.test", email_verified: true }));
+    const { connection } = (await workspace.complete(state, proof, "provider-code"))!;
+    fetcher.mockClear().mockImplementation(async () => Response.json({ id: "permission_123" }));
+
+    const call = { connectionId: connection.id, action: "share_file" };
+    const params = { fileId: "file_123", email: "member@example.com", role: "owner" };
+    const response = await routes.request("/call", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...call, service: "google_drive", label: connection.account_label, params }) });
+    expect.soft(response.status).toBe(400);
+    const apps = createCoreConnectedApps({ db, googleWorkspace: workspace });
+    await expect.soft(apps.call({ ...call, userId: owner, arguments: params, signal: new AbortController().signal }))
+      .rejects.toMatchObject({ code: "invalid" });
+    expect(fetcher).not.toHaveBeenCalled();
+    const [app] = await apps.list(owner);
+    expect(app?.tools.find(tool => tool.name === "share_file")?.inputSchema).toMatchObject({
+      properties: { role: { anyOf: expect.arrayContaining([
+        expect.objectContaining({ enum: ["reader", "commenter", "writer", "fileOrganizer", "organizer"] }),
+      ]) } },
+    });
+  });
+
   it("retains explicit old-grant revocation while blocking retired Drive dispatch and imports", async () => {
     const old = await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_old_drive",
       accountLabel: "old-drive", scopes: [] });
@@ -233,6 +260,17 @@ describe("Direct Google Drive actions", () => {
     expect(String(fetcher.mock.calls[0]![0])).toBe("https://www.googleapis.com/drive/v3/files/file_123?alt=media&supportsAllDrives=true");
   });
 
+  it.each(["owner", "owner ", "admin"])("rejects role %j before approving or sending a Drive share", async role => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "permission_123" }));
+    const beforeSend = vi.fn(async () => undefined);
+    const call = createGoogleDriveAction({ fetcher });
+    await expect(call(grant, { actionId: "share_file", beforeSend,
+      params: { fileId: "file_123", email: "member@example.com", role },
+    })).rejects.toThrow();
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("shares a file on a shared drive without notifying the recipient or escalating their role", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "permission_123" }));
     const call = createGoogleDriveAction({ fetcher });
@@ -244,6 +282,16 @@ describe("Direct Google Drive actions", () => {
     expect(target.searchParams.get("supportsAllDrives")).toBe("true");
     expect(target.searchParams.get("sendNotificationEmail")).toBe("false");
     expect(JSON.parse(String(init?.body))).toEqual({ type: "user", role: "reader", emailAddress: "member@example.com" });
+  });
+
+  it.each([
+    ["reader", "reader"], ["commenter", "commenter"], ["writer", "writer"],
+    ["fileOrganizer", "fileOrganizer"], ["organizer", "organizer"], ["", "reader"], [null, "reader"],
+  ])("shares with role %j as %s", async (role, expected) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ id: "permission_123" }));
+    const call = createGoogleDriveAction({ fetcher });
+    await call(grant, { actionId: "share_file", params: { fileId: "file_123", email: "member@example.com", role } });
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).role).toBe(expected);
   });
 
   it("waits for the provider outcome after an approved write reaches Drive", async () => {
