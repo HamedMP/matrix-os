@@ -1,10 +1,12 @@
 import { z } from "zod/v4";
+import gateway from "../../../package.json" with { type: "json" };
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
 import { GoogleWorkspaceOAuthError } from "../google-workspace/oauth.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "../google-workspace/provider-response.js";
 
 export const DISCORD_ORIGIN = "https://discord.com";
 const apiBase = DISCORD_ORIGIN + "/api/v10";
+const userAgent = `DiscordBot (https://matrix-os.com, ${gateway.version})`;
 export const discordSnowflake = z.string().regex(/^[1-9]\d{0,19}$/);
 export const discordToken = z.string().max(512).regex(/^[A-Za-z0-9._-]+$/);
 const access = z.object({ error: z.string().max(64) });
@@ -26,7 +28,9 @@ export function createDiscordHttp(fetcher: typeof fetch, signal: AbortSignal) {
     signal.throwIfAborted();
     const url = path instanceof URL ? path : new URL(apiBase + path);
     if (url.origin !== DISCORD_ORIGIN || !url.pathname.startsWith("/api/v10/")) throw new DiscordConnectError();
-    return withinIntegrationDeadline(() => fetcher(url.href, { ...init, signal, redirect: "error" }), signal);
+    const headers = new Headers(init.headers);
+    headers.set("User-Agent", userAgent);
+    return withinIntegrationDeadline(() => fetcher(url.href, { ...init, headers, signal, redirect: "error" }), signal);
   }
   async function requireSuccess(response: Response, authorization?: string, readTokenError = false) {
     if (response.ok) return;

@@ -236,6 +236,10 @@ describe("Matrix Discord Connect Apps", () => {
       expect(delivery.signal.aborted).toBe(true);
       expect(f.sendCalls).toEqual([{ content: "Hi", allowed_mentions: { parse: [] } }]);
       expect((await f.request(`/${row!.id}`, "DELETE")).status).toBe(200);
+      for (const [, init] of f.provider.mock.calls) {
+        expect(new Headers(init?.headers).get("user-agent"))
+          .toEqual(expect.stringMatching(/^DiscordBot \(https:\/\/[^\s,]+, \d+\.\d+\.\d+[^)]*\)$/));
+      }
       expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
     } finally {
       await f.close();
