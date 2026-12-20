@@ -6,8 +6,7 @@ import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type PlatformFeatureFlag, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { appOrigin } from './origins.js';
 
-export const isWorkspaceProviderAccount = (accountId: string) => accountId.startsWith('matrix_google_workspace_') || accountId.startsWith('matrix_linear_') || accountId.startsWith('matrix_slack_') || accountId.startsWith('matrix_github_')
-  || accountId.startsWith('matrix_discord_');
+export { isWorkspaceAccountId as isWorkspaceProviderAccount } from '@matrix-os/contracts';
 
 const clientId = z.string().max(512).regex(/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/).optional();
 const clientSecret = z.string().min(1).max(4096).regex(/^[^\s\x00-\x1f\x7f]+$/).optional();

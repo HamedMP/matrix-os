@@ -14,6 +14,7 @@ import { DISCORD_CONNECT_CALLBACK_PATH, SLACK_CONNECT_CALLBACK_PATH } from "@mat
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { CORE_MAX_RESULT_BYTES, CORE_TRUNCATION_MARKER, CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
+import { externalClientKey, externalRunIds } from "../../packages/gateway/src/integrations/custom-mcp/external-approval-store.js";
 import type { CoreUsageRecord } from "../../packages/gateway/src/integrations/custom-mcp/core-usage.js";
 import { createCustomMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/routes.js";
 import { createDiscordConnectOAuth, DISCORD_CONNECT_SCOPES } from "../../packages/gateway/src/integrations/discord-connect-apps/oauth.js";
@@ -255,7 +256,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(calls).toEqual([]);
   });
 
-  it("sends a Discord bot message only with the exact selected owner's approved arguments", async () => {
+  it.each(["send", "revoke"])("checks Discord permissions before consuming the exact owner's approval (%s)", async decision => {
     await fixture.db.googleWorkspaceStore!.migrate();
     const id = "123456789012345678";
     const channelId = "223456789012345678";
@@ -279,14 +280,47 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect((await tool("client-a", "call_tool", { ...write, arguments: { ...write.arguments, content: "tampered" },
       approval_id: pending.approvalId })).isError).toBe(true);
     expect(discord).toHaveBeenCalledTimes(2);
-    discord.mockResolvedValueOnce(Response.json({ id: "623456789012345678" }));
-    discord.mockResolvedValueOnce(Response.json({ id: channelId, type: 0, guild_id: guildId }));
-    discord.mockResolvedValueOnce(Response.json({ user: { id }, roles: [] }));
+    const permissionCheck = () => {
+      discord.mockResolvedValueOnce(Response.json({ id: "623456789012345678" }));
+      discord.mockResolvedValueOnce(Response.json({ id: channelId, type: 0, guild_id: guildId }));
+      discord.mockResolvedValueOnce(Response.json({ user: { id }, roles: [] }));
+    };
+    const retry = () => tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId });
+    const approval = async () => JSON.parse((await tool("client-a", "get_approval", { approval_id: pending.approvalId })).text).status;
+    permissionCheck();
+    if (decision === "revoke") {
+      // Revoke the client lease while Discord is answering the final permission query.
+      const runIds = externalRunIds(externalClientKey(fixture.userId, "claude-code"), Date.now());
+      let revoked = false;
+      discord.mockImplementationOnce(async () => {
+        for (const runId of runIds) {
+          revoked = await fixture.db.revokeCustomMcpRunLease({ userId: fixture.userId, actorId: fixture.actorId, runId });
+          if (revoked) break;
+        }
+        return Response.json({ permissions: "3072" });
+      });
+      expect((await retry()).isError).toBe(true);
+      expect(revoked).toBe(true);
+      expect(await approval()).toBe("revoked");
+      expect(discord).toHaveBeenCalledTimes(6);
+      expect(calls).toEqual([]);
+      return;
+    }
+    discord.mockResolvedValueOnce(Response.json({ permissions: "1024" }));
+    expect((await retry()).isError).toBe(true);
+    expect(await approval()).toBe("approved");
+    expect(discord).toHaveBeenCalledTimes(6);
+    permissionCheck();
     discord.mockResolvedValueOnce(Response.json({ permissions: "3072" }));
-    discord.mockResolvedValueOnce(Response.json({ id: "423456789012345678", channel_id: channelId, content: "Approved text" }));
-    expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(false);
-    expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(true);
-    expect(discord).toHaveBeenCalledTimes(7);
+    let statusAtSend: string | undefined;
+    discord.mockImplementationOnce(async () => {
+      statusAtSend = await approval();
+      return Response.json({ id: "423456789012345678", channel_id: channelId, content: "Approved text" });
+    });
+    expect((await retry()).isError).toBe(false);
+    expect(statusAtSend).toBe("consumed");
+    expect((await retry()).isError).toBe(true);
+    expect(discord).toHaveBeenCalledTimes(11);
     expect(discord.mock.lastCall).toEqual([`https://discord.com/api/v10/channels/${channelId}/messages`, expect.objectContaining({
       body: JSON.stringify({ content: "Approved text", allowed_mentions: { parse: [] } }),
       headers: expect.objectContaining({ Authorization: "Bot fixture-guild-bot" }),

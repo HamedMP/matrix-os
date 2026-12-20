@@ -1,12 +1,19 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { loadDiscordConnectConfig, loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { isWorkspaceProviderAccount, loadDiscordConnectConfig, loadGitHubConnectConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { workspaceAccountId, WORKSPACE_OAUTH_SERVICES } from '../../packages/gateway/src/integrations/google-workspace/types.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
+
+it.each(WORKSPACE_OAUTH_SERVICES)('keeps the %s gateway account in the direct cleanup path', service => {
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  expect(isWorkspaceProviderAccount(workspaceAccountId(id, service))).toBe(true);
+  expect(isWorkspaceProviderAccount('apn_' + id)).toBe(false);
+});
 
 describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;

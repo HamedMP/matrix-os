@@ -4,7 +4,7 @@
 // compact visual treatment of the card.
 import { integrationAuthType, integrationDescription } from "@matrix-os/contracts/integration-marketplace";
 import type { IntegrationRowPresentation } from "@matrix-os/ui";
-import { INTEGRATION_RECONNECT_REQUIRED, integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
+import { integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
 import { Button } from "../../design/primitives";
 import { Check, Plus } from "@renderer/lib/hugeicons";
 import { IntegrationIcon } from "./IntegrationIcon";
@@ -20,6 +20,7 @@ export function AvailableServiceCard({
   connections = connection ? [connection] : [],
   onConnect,
   onDisconnect,
+  onRetryRefresh,
   presentation,
 }: {
   service: AvailableIntegration;
@@ -30,6 +31,7 @@ export function AvailableServiceCard({
   connection?: ConnectedIntegration;
   connections?: ConnectedIntegration[];
   onConnect: () => void;
+  onRetryRefresh?: (connection: ConnectedIntegration) => void;
   onDisconnect?: (connection: ConnectedIntegration) => void;
   presentation?: IntegrationRowPresentation;
 }) {
@@ -88,8 +90,14 @@ export function AvailableServiceCard({
                   </span>
                 ) : null}
                 {account.accountEmail ? <span className="truncate">{account.accountEmail}</span> : null}
-                <span className="capitalize" style={{ color: account.status === INTEGRATION_RECONNECT_REQUIRED
+                <span className="capitalize" style={{ color: account.status !== "active"
                   ? "var(--text-secondary)" : "var(--surface-success-emphasis, #288A5B)" }}>{integrationConnectionStatusLabel(account.status)}</span>
+                {account.refreshPending && onRetryRefresh ? (
+                  <Button type="button" variant="subtle" disabled={disabled}
+                    aria-label={`Retry verification for ${account.accountLabel}`} onClick={() => onRetryRefresh(account)}>
+                    Retry verification
+                  </Button>
+                ) : null}
                 {onDisconnect ? (
                   <AccountDisconnectButton
                     testId={`integration-disconnect-${account.id}`}

@@ -461,8 +461,15 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   }
 
   async function connectedAccounts(userId: string) {
-    const [saved, managed] = await Promise.all([savedAccounts(userId), mcpPresetBroker?.listConnections(userId) ?? []]);
-    return [...saved, ...managed].map(projectConnectedAccount);
+    const [saved, managed, expired] = await Promise.all([
+      savedAccounts(userId), mcpPresetBroker?.listConnections(userId) ?? [], googleWorkspace?.listExpiredDiscord(userId) ?? [],
+    ]);
+    // A refresh can advance between the two reads. Prefer the non-callable state.
+    const recovering = new Set(expired.map(row => row.id));
+    return [...saved.filter(row => !recovering.has(row.id)), ...managed, ...expired].map(connection => ({
+      ...projectConnectedAccount(connection),
+      ...("refresh_pending" in connection && connection.refresh_pending ? { refresh_pending: true } : {}),
+    }));
   }
 
   async function connectedAppServiceIds(userId: string) {

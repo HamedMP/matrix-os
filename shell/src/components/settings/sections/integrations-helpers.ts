@@ -9,6 +9,7 @@ export interface ConnectedService {
   status: string;
   connected_at: string;
   connection_method?: GmailConnectionMethod;
+  refresh_pending?: boolean;
 }
 
 /** Only fixed backend contracts get an explanatory partial-service notice. */

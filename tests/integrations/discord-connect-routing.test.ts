@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
+import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
+import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { createConfiguredGoogleWorkspace } from "../../packages/gateway/src/integrations/google-workspace/startup.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
@@ -40,6 +42,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   let currentRefresh = refreshToken;
   let identityStatus = 200;
   let identitySubject = discordUser;
+  let onIdentityCheck: (() => Promise<void>) | undefined;
   const refreshInputs: string[] = [];
   const sendCalls: unknown[] = [];
   const guilds = [{ id: guild, name: "Test guild", owner: false, permissions: "68608", features: [] }];
@@ -86,6 +89,7 @@ async function fixture(pipedream?: PipedreamConnectClient) {
         expect(isBot).toBe(true);
         return Response.json({ id: botApplication });
       case "/users/@me":
+        await onIdentityCheck?.();
         expect(isUser).toBe(true);
         return identityStatus === 200
           ? Response.json({ id: identitySubject, username: "test-owner", global_name: "Test Owner" })
@@ -147,11 +151,13 @@ async function fixture(pipedream?: PipedreamConnectClient) {
   const request = (path: string, method: string, body?: unknown, signal?: AbortSignal) => app.request(path, { method, signal,
     ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
-  return { app, request, provider, owner, other, db, sendCalls, guilds, channels, messages, refreshInputs,
+  const core = createCoreConnectedApps({ db, googleWorkspace: configured.runtime, pipedream });
+  return { app, request, core, provider, owner, other, db, sendCalls, guilds, channels, messages, refreshInputs,
     setActor: (id: string) => { actor = id; }, setMember: (yes: boolean) => { member = yes; },
     setCanSend: (yes: boolean) => { canSend = yes; }, setHistory: (yes: boolean) => { visibleHistory = yes; },
     setBotApplication: (id: string) => { botApplication = id; },
     setIdentityStatus: (status: number) => { identityStatus = status; },
+    duringIdentityCheck: (check: () => Promise<void>) => { onIdentityCheck = check; },
     setIdentitySubject: (id: string) => { identitySubject = id; },
     disconnectCallerOnSend: (disconnect: () => void) => { onSend = disconnect; },
     retire: () => { isRetired = true; }, close: async () => { await configured.close(); await db.destroy(); } };
@@ -287,16 +293,152 @@ describe("Matrix Discord Connect Apps", () => {
 
       if (expired) instant += 3_600_000;
       f.setIdentityStatus(200);
-      const resumed = await refresh();
+      const [retry] = await (await f.request("/", "GET")).json();
+      expect(retry).toMatchObject({ id: direct.id, service: "discord", status: "expired", refresh_pending: true });
+      const resumed = await f.request(`/${retry.id}/refresh`, "POST");
       expect(resumed.status).toBe(200);
       expect(f.refreshInputs).toEqual(expired ? [refreshToken, "replacement-refresh-token"] : [refreshToken]);
       expect((await f.db.getConnectedService(direct.id))?.status).toBe("active");
-      expect(await (await call()).json()).toMatchObject({ data: f.guilds });
+      expect(await (await f.request("/", "GET")).json()).toMatchObject([{ id: direct.id, status: "active" }]);
+      expect((await f.core.list(f.owner)).map(app => app.connectionId)).toEqual([direct.id]);
+      expect(await (await f.request("/read-call", "POST", { service: "discord", action: "list_servers",
+        label: "Work", params: { limit: 15 } })).json()).toMatchObject({ data: f.guilds });
       expect(new Headers(f.provider.mock.lastCall?.[1]?.headers).get("authorization"))
         .toBe(expired ? "Bearer replacement-user-token-2" : "Bearer replacement-user-token");
     } finally {
       await f.close();
       clock.mockRestore();
+    }
+  });
+
+  it("shows interrupted verification only to its owner for recovery or disconnect, never as a callable grant", async () => {
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      f.setIdentityStatus(503);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(502);
+      f.provider.mockClear();
+      expect(await f.db.listConnectedServices(f.owner)).toEqual([]);
+      expect(await f.core.list(f.owner)).toEqual([]);
+      f.setActor(f.other);
+      expect(await (await f.request("/", "GET")).json()).toEqual([]);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(403);
+      expect((await f.request(`/${direct.id}`, "DELETE")).status).toBe(403);
+      f.setActor(f.owner);
+      const listed = await (await f.request("/", "GET")).json();
+      expect(listed).toMatchObject([{ id: direct.id, account_label: "Work", status: "expired", refresh_pending: true }]);
+      expect(JSON.stringify(listed)).not.toMatch(/token|encrypted|pipedream_account_id|subject|revision|user_id/);
+      expect((await (await f.request("/sync", "POST")).json()).services).toEqual(listed);
+      expect((await f.request("/read-call", "POST", { service: "discord", action: "list_servers",
+        connectionId: listed[0].id, label: "Work", params: { limit: 15 } })).ok).toBe(false);
+      expect(f.provider).not.toHaveBeenCalled();
+      expect((await f.request(`/${listed[0].id}`, "DELETE")).status).toBe(200);
+      expect(f.provider).toHaveBeenCalledOnce();
+      expect((await f.request(`/${listed[0].id}/refresh`, "POST")).status).toBe(404);
+      expect(await (await f.request("/", "GET")).json()).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each(["mismatch", "revoked"])("never activates an interrupted rotation after %s", async reason => {
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      f.setIdentityStatus(503);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(502);
+      const [retry] = await (await f.request("/", "GET")).json();
+      expect(retry).toMatchObject({ id: direct.id, status: "expired", refresh_pending: true });
+      f.setIdentityStatus(reason === "revoked" ? 401 : 200);
+      if (reason === "mismatch") f.setIdentitySubject(guild);
+      expect((await f.request(`/${retry.id}/refresh`, "POST")).status).toBe(409);
+      f.setIdentityStatus(200);
+      f.setIdentitySubject(discordUser);
+      const [failed] = await (await f.request("/", "GET")).json();
+      expect(failed).toMatchObject({ id: direct.id, status: "expired" });
+      expect(failed.refresh_pending).toBeUndefined();
+      expect((await f.request(`/${retry.id}/refresh`, "POST")).status).toBe(409);
+      expect(await f.core.list(f.owner)).toEqual([]);
+      expect((await f.request("/call", "POST", { service: "discord", action: "list_servers",
+        connectionId: direct.id, label: "Work", params: { limit: 15 } })).ok).toBe(false);
+      expect(f.provider.mock.calls.some(([url]) => new URL(String(url)).pathname.endsWith("/users/@me/guilds"))).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each(["expiry", "revocation"])("does not activate an interrupted rotation after %s during verification", async event => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      f.setIdentityStatus(503);
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).status).toBe(502);
+      f.setIdentityStatus(200);
+      f.duringIdentityCheck(async () => {
+        if (event === "expiry") now += 3_600_000;
+        else await f.db.disconnectService(direct.id);
+      });
+      expect((await f.request(`/${direct.id}/refresh`, "POST")).ok).toBe(false);
+      expect((await f.db.getConnectedService(direct.id))?.status).toBe(event === "expiry" ? "expired" : "revoked");
+      expect(await f.core.list(f.owner)).toEqual([]);
+      if (event === "revocation") expect(await (await f.request("/", "GET")).json()).toEqual([]);
+    } finally {
+      await f.close();
+      clock.mockRestore();
+    }
+  });
+
+  it.each(["revoking", "rotated", "unbound", "after commit"])("blocks a Discord send without the preflight grant during approval consumption (%s)", async phase => {
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      const core = new CoreToolService({ apps: f.core, approvals: f.db,
+        broker: { list: async () => [], describe: vi.fn(), callSelectedTool: vi.fn() } });
+      const caller = { userId: f.owner, actorId: "user_discord", entryPoint: "external_mcp" as const, externalClientId: "test-client" };
+      const service = (await core.serviceSlugs(f.owner)).get(direct.id)!;
+      const write = { service, tool: "send_message", arguments: { channelId: visible, content: "Approved text" } };
+      const pending = await core.callTool(caller, write);
+      if (pending.status !== "pending_approval") throw new Error("Approval was not requested");
+      const { approvalId } = pending;
+      expect(await f.db.decideExternalCustomMcpToolApproval({ userId: f.owner, approvalId, decision: "approve" }))
+        .toEqual({ status: "approved" });
+      const store = f.db.googleWorkspaceStore!;
+      const original = await store.getGrant(f.owner, "discord", direct.id);
+      const consume = f.db.consumeExternalIntegrationToolApproval.bind(f.db);
+      // Pause approval consumption after Discord permissions have been checked.
+      const consumption = vi.spyOn(f.db, "consumeExternalIntegrationToolApproval").mockImplementationOnce(async input => {
+        if (phase === "unbound") return consume({ ...input, discordGrantRevision: undefined });
+        const committed = phase === "after commit" ? await consume(input) : undefined;
+        if (phase === "rotated") await f.request(`/${direct.id}/refresh`, "POST");
+        else await store.beginRevoke(f.owner, "discord", direct.id, original!.revision);
+        return committed ?? consume(input);
+      });
+      await expect(core.callTool(caller, { ...write, approvalId })).rejects.toBeDefined();
+      expect(consumption).toHaveBeenCalledOnce();
+      const changed = await store.getGrant(f.owner, "discord", direct.id);
+      expect(changed).toMatchObject({ status: "active", revoking: phase === "revoking" || phase === "after commit" });
+      if (phase !== "unbound") expect(changed!.revision).not.toBe(original!.revision);
+      expect(f.sendCalls).toEqual([]);
+      expect((await core.getApproval(caller, approvalId)).status).toBe(phase === "after commit" ? "consumed" : "approved");
+    } finally {
+      await f.close();
+    }
+  });
+
+  it("refuses a direct Core bot send without the approval consumption callback", async () => {
+    const f = await fixture();
+    try {
+      const direct = await connect(f);
+      f.provider.mockClear();
+      await expect(f.core.call({ userId: f.owner, connectionId: direct.id, action: "send_message",
+        arguments: { channelId: visible, content: "Unapproved" }, signal: new AbortController().signal }))
+        .rejects.toMatchObject({ code: "forbidden" });
+      expect(f.provider).not.toHaveBeenCalled();
+      expect(f.sendCalls).toEqual([]);
+    } finally {
+      await f.close();
     }
   });
 

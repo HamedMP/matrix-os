@@ -567,6 +567,38 @@ describe("desktop integrations settings section", () => {
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${CONN_ID}`));
   });
 
+  it("keeps the existing Gmail reauthorization action when status has expired", async () => {
+    const api = makeApi({ connections: [{ ...GMAIL_CONNECTION, status: "expired" }] });
+    useConnection.setState({ api: api as never });
+    render(<IntegrationsSettingsSection />);
+    expect(await screen.findByRole("button", { name: "Add another Gmail account" })).toBeTruthy();
+  });
+
+  it.each(["retry", "disconnect"])("lets the owner %s pending Discord verification without treating it as connected", async action => {
+    const row = { ...GMAIL_CONNECTION, service: "discord", status: "expired", account_email: null, refresh_pending: true };
+    const api = makeApi({ available: [{ id: "discord", category: "communication", name: "Discord" }], connections: [row] });
+    useConnection.setState({ api: api as never });
+    render(<IntegrationsSettingsSection />);
+    const retry = await screen.findByRole("button", { name: "Retry verification for Work" });
+    expect(screen.queryByLabelText("Discord connected")).toBeNull();
+    if (action === "disconnect") {
+      fireEvent.click(screen.getByTestId(`integration-disconnect-${CONN_ID}`));
+      fireEvent.click(await screen.findByRole("button", { name: /^Disconnect$/ }));
+      await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${CONN_ID}`));
+      expect(api.post).not.toHaveBeenCalled();
+      return;
+    }
+    vi.mocked(api.post).mockImplementationOnce(async () => {
+      row.status = "active";
+      row.refresh_pending = false;
+      return { id: row.id, service: "discord", status: "active" };
+    });
+    fireEvent.click(retry);
+    expect(await screen.findByLabelText("Discord connected")).toBeTruthy();
+    expect(vi.mocked(api.post).mock.calls.map(([path]) => path)).toEqual([`/api/integrations/${CONN_ID}/refresh`]);
+    expect(screen.queryByRole("button", { name: "Retry verification for Work" })).toBeNull();
+  });
+
   it("disconnects an account after confirmation", async () => {
     const api = makeApi();
     useConnection.setState({ api: api as never });
