@@ -6,6 +6,8 @@ import type { PlatformDb } from "../platform-db.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
 import { getAction, getService } from "./registry.js";
+import { isWorkspaceAccountId } from "./google-workspace/types.js";
+import { isNativeGmailConnection } from "./legacy-gmail-retirement.js";
 import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection } from "./connection-selection.js";
 import {
   executeIntegrationAction,
@@ -94,6 +96,11 @@ export function createIntegrationBridgeRoutes(options: IntegrationBridgeRoutesOp
       return context.json({ error: `Service ${service} is not connected` }, 404);
     }
     const connection = selection.connection;
+    // The development bridge has only a legacy transport. Never send Matrix grants to it.
+    if (isNativeGmailConnection(connection)
+      || isWorkspaceAccountId(connection.pipedream_account_id)) {
+      return context.json({ error: "Integration service unavailable" }, 503);
+    }
 
     const fullUser = await options.platformDb.getUserById(userId);
     const externalId = fullUser?.pipedream_external_id || userId;

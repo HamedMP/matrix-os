@@ -16,6 +16,20 @@ describe('native Gmail startup config', () => {
     const invalid: Record<string, string | undefined> = { ...env, [key]: undefined }; expect(() => loadNativeGmailConfig(invalid)).toThrow('Gmail OAuth configuration unavailable');
   });
   it.each(['http://app.matrix-os.com/api/integrations/gmail/oauth/callback', 'https://app.matrix-os.com/wrong', 'https://x:secret@app.matrix-os.com/api/integrations/gmail/oauth/callback', `${env.GMAIL_OAUTH_CALLBACK_URL}?secret=x`])('rejects invalid callback %s', redirect => expect(() => loadNativeGmailConfig({ ...env, GMAIL_OAUTH_CALLBACK_URL: redirect })).toThrow());
+  it.each(['http://app.matrix-os.com', 'https://user@app.matrix-os.com', 'https://app.matrix-os.com/path',
+    'https://app.matrix-os.com?query', 'https://app.matrix-os.com#fragment', 'https://app.matrix-\nos.com', ''])(
+    'rejects malformed browser origin %j even with a valid API callback', origin => {
+      expect(() => loadNativeGmailConfig({ ...env, MATRIX_APP_ORIGIN: origin,
+        GMAIL_OAUTH_CALLBACK_URL: 'https://api.matrix-os.com/api/integrations/gmail/oauth/callback' })).toThrow('Gmail OAuth configuration unavailable');
+    });
+  it('requires an exact callback on the configured app or API origin', () => {
+    for (const origin of ['https://attacker.example', 'https://app.matrix-os.com', 'https://api.matrix-os.com',
+      'https://api.example.test:9999', 'https://api.example.test/..', 'https://ap\ni.example.test']) {
+      expect(() => loadNativeGmailConfig({ ...env, MATRIX_APP_ORIGIN: 'https://app.example.test',
+        MATRIX_API_ORIGIN: 'https://api.example.test', PLATFORM_PUBLIC_URL: 'https://api.matrix-os.com',
+        GMAIL_OAUTH_CALLBACK_URL: `${origin}/api/integrations/gmail/oauth/callback` })).toThrow('Gmail OAuth configuration unavailable');
+    }
+  });
   it('requires a dedicated key', () => expect(() => loadNativeGmailConfig({ ...env, PLATFORM_SECRET: env.GMAIL_CREDENTIAL_ENCRYPTION_KEY })).toThrow());
   it('rejects a reused encryption key expressed in a different encoding', () => {
     expect(() => loadNativeGmailConfig({ ...env, MCP_CREDENTIAL_ENCRYPTION_KEY: Buffer.from(env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, 'hex').toString('base64') })).toThrow();

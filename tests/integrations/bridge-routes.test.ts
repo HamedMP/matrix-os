@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { workspaceAccountId } from "../../packages/gateway/src/integrations/google-workspace/types.js";
 import { createIntegrationBridgeRoutes } from "../../packages/gateway/src/integrations/bridge-routes.js";
 
 describe("integration bridge route extraction", () => {
@@ -7,6 +8,39 @@ describe("integration bridge route extraction", () => {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ service: "gmail", action: "get_profile", label }),
+  });
+
+  const id = "a449f9a0-18d6-4500-85c1-bacd74506a8c";
+  it.each([
+    ["gmail", "get_profile", `gmail_${id}`],
+    ["google_drive", "list_files", workspaceAccountId(id, "google_drive")],
+    ["linear", "list_issues", workspaceAccountId(id, "linear")],
+    ["slack", "list_channels", workspaceAccountId(id, "slack")],
+    ["github", "get_notifications", workspaceAccountId(id, "github")],
+  ])("does not send a Matrix-owned %s connection to the legacy development bridge", async (service, action, accountId) => {
+    const platformDb = {
+      listConnectedServices: async () => [{
+        id, service, account_label: "Work", pipedream_account_id: accountId,
+        user_id: "owner", status: "active",
+      }],
+      getUserById: async () => ({ pipedream_external_id: null }),
+      updatePipedreamExternalId: vi.fn(),
+      touchServiceUsage: vi.fn(),
+    };
+    const pipedream = { proxyGet: vi.fn(async () => ({ value: [] })), proxyPost: vi.fn(), runAction: vi.fn() };
+    const app = createIntegrationBridgeRoutes({
+      platformDb: platformDb as never, pipedream: pipedream as never,
+      resolveUserId: async () => "owner",
+    });
+    const response = await app.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service, action, label: "Work" }),
+    });
+    expect(pipedream.proxyGet).not.toHaveBeenCalled();
+    expect(pipedream.proxyPost).not.toHaveBeenCalled();
+    expect(pipedream.runAction).not.toHaveBeenCalled();
+    expect(platformDb.updatePipedreamExternalId).not.toHaveBeenCalled();
+    expect(response.status).toBe(503);
   });
 
   it("rejects an ambiguous exact account label before any provider call", async () => {
