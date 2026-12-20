@@ -1,11 +1,12 @@
 # Matrix-owned Slack Connect Apps
 
-Connect Apps keeps the `slack` service and the five existing actions. Matrix verifies a workspace-level Slack user grant and stores it against the Matrix owner, Slack workspace ID and Slack user ID. Connect Apps uses a dedicated OAuth client and encryption key. The separate Slack Messaging and Factory flows keep their existing credentials and permissions.
+Connect Apps keeps the `slack` service and the six existing actions. Matrix verifies a workspace-level Slack user grant and stores it against the Matrix owner, Slack workspace ID and Slack user ID. Connect Apps uses a dedicated OAuth client and encryption key. The separate Slack Messaging and Factory flows keep their existing credentials and permissions.
 
 | Action | Slack method | User permission |
 | --- | --- | --- |
 | `list_channels` | `conversations.list` | `channels:read`, `groups:read` |
 | `list_messages` | `conversations.history` | `channels:history`, `groups:history`, `im:history`, `mpim:history` |
+| `list_replies` | `conversations.replies` | `channels:history`, `groups:history`, `im:history`, `mpim:history` |
 | `search` | `search.messages` | `search:read` |
 | `send_message` | `chat.postMessage` | `chat:write` |
 | `react` | `reactions.add` | `reactions:write` |

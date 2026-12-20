@@ -11,11 +11,12 @@ const messageHistory = ["channels:history", "groups:history", "im:history", "mpi
 const scopeByAction = {
   list_channels: channels,
   list_messages: messageHistory,
+  list_replies: messageHistory,
   search: ["search:read"],
   send_message: ["chat:write"],
   react: ["reactions:write"],
 } as const;
-export const SLACK_CONNECT_SCOPES = Object.values(scopeByAction).flat();
+export const SLACK_CONNECT_SCOPES = [...new Set(Object.values(scopeByAction).flat())];
 const reply = z.looseObject({ ok: z.boolean() });
 const slackErrors = z.object({ error: z.string().max(64) });
 const maxRequestBytes = 512 * 1024;

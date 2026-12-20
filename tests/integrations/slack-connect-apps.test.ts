@@ -78,6 +78,8 @@ describe("direct Slack Connect Apps actions", () => {
       { cursor: "opts==", limit: "3", exclude_archived: "true", types: "public_channel,private_channel" }, { channels: [{ id: "C42" }], response_metadata: { next_cursor: "p2" } }],
     ["list_messages", { channel: "C42", cursor: "p2" }, "GET", "conversations.history",
       { channel: "C42", cursor: "p2", limit: "20" }, { messages: [{ ts: "123.456", text: "hello" }], has_more: true }],
+    ["list_replies", { channel: "C42", ts: "123.456", cursor: "next==" }, "GET", "conversations.replies",
+      { channel: "C42", ts: "123.456", limit: "15", cursor: "next==" }, { messages: [{ ts: "124.000", thread_ts: "123.456" }] }],
     ["search", { query: "hello from:me", page: 2, count: 4 }, "GET", "search.messages",
       { query: "hello from:me", page: "2", count: "4" }, { messages: { matches: [{ text: "hello" }], paging: { count: 4, page: 2 } } }],
     ["send_message", { channel: "C42", text: "hello" }, "POST", "chat.postMessage",
@@ -109,6 +111,9 @@ describe("direct Slack Connect Apps actions", () => {
       beforeSend: async () => { throw new Error("approval denied"); } };
     await expect(execute(credential, input)).rejects.toThrow("approval denied");
     await expect(execute({ ...credential, scopes: ["search:read"] }, input)).rejects.toMatchObject({ status: 403 });
+    await expect(execute({ ...credential, scopes: ["search:read"] }, {
+      actionId: "list_replies", params: { channel: "C42", ts: "123.456" },
+    })).rejects.toMatchObject({ status: 403 });
     expect(fetcher).not.toHaveBeenCalled();
   });
 
