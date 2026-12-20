@@ -138,6 +138,22 @@ describe("Slack in Connect Apps", () => {
     expect((await db.getConnectedService(connection.id))?.status).toBe("active");
   });
 
+  it("refreshes the selected legacy Slack account without restoring a replaced or revoked grant", async () => {
+    const old = await db.connectService({ userId: owner, service: "slack", pipedreamAccountId: "apn_slack",
+      accountLabel: "Work", scopes: [] });
+    await db.updateServiceStatus(old.id, "expired");
+    expect(await db.refreshLegacyService({ ...old, pipedream_account_id: "apn_previous" })).toBe(false);
+    expect((await db.getConnectedService(old.id))?.status).toBe("expired");
+
+    const { send } = fixture({ getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient);
+    expect((await send(`/${old.id}/refresh`, "POST")).status).toBe(200);
+    expect((await db.getConnectedService(old.id))?.status).toBe("active");
+
+    await db.disconnectService(old.id);
+    expect(await db.refreshLegacyService(old)).toBe(false);
+    expect((await db.getConnectedService(old.id))?.status).toBe("revoked");
+  });
+
   it("blocks the retired owner's legacy Slack action and leaves revocation retryable", async () => {
     const old = await db.connectService({ userId: owner, service: "slack", pipedreamAccountId: "apn_slack",
       accountLabel: "Work", scopes: [] });

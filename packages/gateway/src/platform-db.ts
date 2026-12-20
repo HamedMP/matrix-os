@@ -655,8 +655,9 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         .where("service", "=", expected.service)
         .where("pipedream_account_id", "=", expected.pipedream_account_id)
         .where("status", "!=", "revoked")
+        .returning("id")
         .executeTakeFirst();
-      return result.numUpdatedRows === 1n;
+      return result?.id === expected.id;
     },
 
     async updateServiceStatus(id: string, status: Exclude<ServiceStatus, "active">): Promise<void> {
