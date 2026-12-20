@@ -107,6 +107,13 @@ describe("Direct Linear through Connect Apps", () => {
     expect(await (await send("/read-call", "POST", read)).json()).toMatchObject({ data: issueResponse });
     expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get("authorization")).toBe("Bearer owned-token");
 
+    fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+    const direct = await send("/call", "POST", { ...call, connectionId: account.id });
+    expect(direct.status).toBe(200);
+    expect(await direct.json()).toMatchObject({ data: issueResponse });
+    expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get("authorization")).toBe("Bearer owned-token");
+    expect((await db.getUserById(owner))?.pipedream_external_id).toBeNull();
+
     const apps = createCoreConnectedApps({ db, googleWorkspace: runtime });
     const [app] = await apps.list(owner);
     expect(app).toMatchObject({ connectionId: account.id, serviceId: "linear" });
@@ -175,11 +182,19 @@ describe("Direct Linear through Connect Apps", () => {
       { id: "apn_slack", app: "slack", email: "slack@example.test" },
     ]);
     const revokeAccount = vi.fn(async () => undefined);
-    const platform = fixture({ proxyPost, createConnectToken, getOAuthUrl, listAccounts, revokeAccount, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient);
+    const pipedream = { proxyPost, createConnectToken, getOAuthUrl, listAccounts, revokeAccount,
+      getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
+    const platform = fixture(pipedream);
+    const core = createCoreConnectedApps({ db, googleWorkspace: platform.runtime, pipedream });
     const direct = await connect(platform);
     const { send, routes } = platform;
     const read = { service: "linear", action: "list_issues", label: fixtureLabel };
     expect((await send("/call", "POST", read)).status).toBe(409);
+    expect((await send("/read-call", "POST", read)).status).toBe(409);
+    expect((await core.list(owner)).map(app => app.connectionId).sort()).toEqual([direct.id, old.id].sort());
+    fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+    const scoped = await send("/read-call", "POST", { ...read, connectionId: direct.id });
+    expect(await scoped.json()).toMatchObject({ data: issueResponse });
     fetcher.mockResolvedValueOnce(Response.json(issueResponse));
     expect((await send("/call", "POST", { ...read, connectionId: direct.id })).status).toBe(200);
     expect(proxyPost).not.toHaveBeenCalled();
@@ -193,14 +208,25 @@ describe("Direct Linear through Connect Apps", () => {
       url: "https://pipedream.com/connect?token=fixture&app=linear",
     });
     expect(createConnectToken).toHaveBeenCalledOnce();
-    expect((await send("/call", "POST", read)).status).toBe(200);
+    expect((await send("/call", "POST", read)).status).toBe(409);
+    expect((await send("/read-call", "POST", read)).status).toBe(409);
+    expect(proxyPost).not.toHaveBeenCalled();
+    expect((await send("/call", "POST", { ...read, connectionId: old.id })).status).toBe(200);
     expect(proxyPost).toHaveBeenCalledOnce();
 
     enabled = true;
     retired = true;
     expect((await send("/call", "POST", { ...read, connectionId: old.id })).status).toBe(409);
+    expect((await send("/read-call", "POST", { ...read, connectionId: old.id })).status).toBe(409);
+    expect(await (await routes.request(`/${old.id}/status`)).json()).toMatchObject({ id: old.id, status: "reconnect_required" });
+    expect(await (await routes.request(`/${direct.id}/status`)).json()).toMatchObject({ id: direct.id, status: "active" });
+    expect((await core.list(owner)).map(app => app.connectionId)).toEqual([direct.id]);
+    await expect(core.call({ userId: owner, connectionId: old.id, action: "list_issues", signal: new AbortController().signal }))
+      .rejects.toMatchObject({ code: "unavailable" });
+    expect((await send("/call", "POST", read)).status).toBe(409);
+    expect((await send("/read-call", "POST", read)).status).toBe(409);
     fetcher.mockResolvedValueOnce(Response.json(issueResponse));
-    expect((await send("/read-call", "POST", read)).status).toBe(200);
+    expect((await send("/read-call", "POST", { ...read, connectionId: direct.id })).status).toBe(200);
     expect((await send(`/${old.id}/refresh`, "POST")).status).toBe(409);
     expect(proxyPost).toHaveBeenCalledOnce();
     expect(await (await send("/sync", "POST")).json()).toMatchObject({ synced: 1 });
@@ -208,6 +234,14 @@ describe("Direct Linear through Connect Apps", () => {
       expect.objectContaining({ id: old.id, status: "reconnect_required" }),
       expect.objectContaining({ id: direct.id, status: "active" }),
     ]));
+    await db.updateAccountLabel(old.id, "Original");
+    const original = { ...read, label: "Original" };
+    expect((await send("/call", "POST", original)).status).toBe(409);
+    enabled = false;
+    expect((await send("/call", "POST", original)).status).toBe(200);
+    expect((await send("/read-call", "POST", original)).status).toBe(200);
+    expect(proxyPost).toHaveBeenCalledTimes(3);
+    enabled = true;
     expect((await send(`/${old.id}`, "DELETE")).status).toBe(200);
     expect(revokeAccount).toHaveBeenCalledExactlyOnceWith("apn_linear");
   });

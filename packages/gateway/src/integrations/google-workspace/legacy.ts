@@ -1,6 +1,6 @@
 import { resolveIntegrationConnection } from "../connection-selection.js";
 import type { GoogleWorkspaceRuntime } from "./runtime.js";
-import { WORKSPACE_OAUTH_SERVICES, isWorkspaceAccountId } from "./types.js";
+import { WORKSPACE_OAUTH_SERVICES, isWorkspaceAccountId, isWorkspaceOAuthService } from "./types.js";
 
 export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES];
 export const WORKSPACE_RECONNECT = { error: "Reconnect this account in Matrix to continue." };
@@ -14,23 +14,27 @@ export async function retiredWorkspaceServices(runtime: LegacyPolicy | undefined
   return WORKSPACE_OAUTH_SERVICES.filter((_, index) => retired[index]);
 }
 
-export async function filterRetiredWorkspaceConnections<T extends Connection>(runtime: LegacyPolicy | undefined,
+export async function selectWorkspaceConnection<T extends Connection>(runtime: LegacyPolicy | undefined,
   owner: string, service: string, rows: T[], label?: string, connectionId?: string,
 ) {
   const retired = await runtime?.legacyRetired(owner, service) ?? false;
-  if (label && !connectionId && resolveIntegrationConnection(rows, service, label).kind === "ambiguous") {
-    return { rows, retired, reconnect: false };
+  const select = (candidates: T[]) => resolveIntegrationConnection(candidates, service, label, connectionId);
+  // The same label can refer to different provider accounts throughout a rollout or rollback.
+  // Resolve ambiguity against the full active inventory before hiding disabled or retired connections.
+  if (label && !connectionId && isWorkspaceOAuthService(service)) {
+    const selection = select(rows);
+    if (selection.kind === "ambiguous") return { selection, retired, reconnect: false };
   }
   if (!retired) {
     // Implicit selection can continue through the legacy grant while native consent is disabled.
     const native = (row: T) => row.service === service && isWorkspaceAccountId(row.pipedream_account_id);
     const selectable = !connectionId && rows.some(native) && !await runtime?.eligible(owner, service)
       ? rows.filter(row => !native(row)) : rows;
-    return { rows: selectable, retired, reconnect: false };
+    return { selection: select(selectable), retired, reconnect: false };
   }
   const legacy = (row: T) => row.service === service && !isWorkspaceAccountId(row.pipedream_account_id);
   const selectable = rows.filter(row => !legacy(row));
   const matches = (row: T) => row.service === service && (connectionId ? row.id === connectionId : !label || row.account_label === label);
-  return { rows: selectable, retired,
+  return { selection: select(selectable), retired,
     reconnect: rows.some(row => legacy(row) && matches(row)) && !selectable.some(matches) };
 }
