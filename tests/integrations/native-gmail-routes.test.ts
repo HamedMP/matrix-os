@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { createNativeGmailRoutes, type NativeGmailLifecycle } from '../../packages/gateway/src/integrations/native-gmail/routes.js';
 const connection = { id: '11111111-1111-4111-8111-111111111111', user_id: 'owner', service: 'gmail', pipedream_account_id: 'gmail_11111111-1111-4111-8111-111111111111', status: 'active' };
 function setup(nativeMobileTarget?: 'gmail-pilot') {
-  const oauth = { start: vi.fn(async () => ({ url: 'https://accounts.google.com/o/oauth2/v2/auth?state=opaque&redirect_uri=https%3A%2F%2Fapp.matrix-os.com%2Fapi%2Fintegrations%2Fgmail%2Foauth%2Fcallback' })),
+  const oauth = { start: vi.fn(async () => ({ browserOrigin: 'https://app.matrix-os.com', url: 'https://accounts.google.com/o/oauth2/v2/auth?state=opaque&redirect_uri=https%3A%2F%2Fapp.matrix-os.com%2Fapi%2Fintegrations%2Fgmail%2Foauth%2Fcallback' })),
     authorization: vi.fn(async () => ({ url: 'https://accounts.google.com/o/oauth2/v2/auth?state=opaque', browserProof: 'ab'.repeat(32) })),
     complete: vi.fn<NativeGmailLifecycle['complete']>(async () => ({ connectionId: connection.id, accountLabel: 'Gmail' })), cancel: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}), revoke: vi.fn(async () => true) };

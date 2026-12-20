@@ -75,16 +75,27 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-/** Match only the configured Matrix launcher with one canonical opaque state. */
-export function isMatrixOAuthAuthorizePath(path: string): boolean {
-  return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || path === LINEAR_AUTHORIZE_PATH || path === SLACK_CONNECT_AUTHORIZE_PATH || path === GITHUB_CONNECT_AUTHORIZE_PATH;
+export const GMAIL_AUTHORIZE_PATH = "/auth/gmail";
+const directAuthorizationPaths = {
+  gmail: GMAIL_AUTHORIZE_PATH,
+  linear: LINEAR_AUTHORIZE_PATH,
+  slack: SLACK_CONNECT_AUTHORIZE_PATH,
+  github: GITHUB_CONNECT_AUTHORIZE_PATH,
+} as const;
+
+export function matrixOAuthAuthorizePath(service: string): string | null {
+  if (isGoogleWorkspaceService(service)) return GOOGLE_WORKSPACE_AUTHORIZE_PATH;
+  return Object.hasOwn(directAuthorizationPaths, service)
+    ? directAuthorizationPaths[service as keyof typeof directAuthorizationPaths] : null;
 }
 
+export function isMatrixOAuthAuthorizePath(path: string): boolean {
+  return path === GOOGLE_WORKSPACE_AUTHORIZE_PATH || Object.values(directAuthorizationPaths).some(value => value === path);
+}
+
+/** Match only the configured Matrix launcher with one canonical opaque state. */
 export function isMatrixOAuthAuthorizeUrl(value: string, service: string, platformOrigin: string): boolean {
-  const authorizePath = service === "linear" ? LINEAR_AUTHORIZE_PATH
-    : service === "slack" ? SLACK_CONNECT_AUTHORIZE_PATH
-    : service === "github" ? GITHUB_CONNECT_AUTHORIZE_PATH
-    : isGoogleWorkspaceService(service) ? GOOGLE_WORKSPACE_AUTHORIZE_PATH : null;
+  const authorizePath = matrixOAuthAuthorizePath(service);
   if (!authorizePath) return false;
   let origin: URL;
   try {

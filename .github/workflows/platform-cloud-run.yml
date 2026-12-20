@@ -19,6 +19,7 @@ on:
       - "scripts/ci/platform-posthog-rest-env.sh"
       - "scripts/ci/platform-sites-env.sh"
       - "scripts/ci/platform-whatsapp-env.sh"
+      - "scripts/ci/platform-connect-apps-env.mjs"
       - "scripts/ci/platform-google-analytics-env.sh"
       - "scripts/ci/platform-slack-env.sh"
       - "scripts/ci/platform-metal-env.sh"
@@ -244,10 +245,38 @@ jobs:
           fi
 
       - name: Validate deployment configuration
+        env: &connect_apps_installation
+          # Optional installations. Only client IDs and pinned Secret Manager versions belong here.
+          GOOGLE_DRIVE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_DRIVE_OAUTH_CLIENT_ID }}
+          GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_CALENDAR_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_CALENDAR_OAUTH_CLIENT_ID }}
+          GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_DOCS_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_DOCS_OAUTH_CLIENT_ID }}
+          GOOGLE_DOCS_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_DOCS_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_SHEETS_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_SHEETS_OAUTH_CLIENT_ID }}
+          GOOGLE_SHEETS_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_SHEETS_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_CONTACTS_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_CONTACTS_OAUTH_CLIENT_ID }}
+          GOOGLE_CONTACTS_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_CONTACTS_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_SLIDES_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_SLIDES_OAUTH_CLIENT_ID }}
+          GOOGLE_SLIDES_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GOOGLE_SLIDES_OAUTH_CLIENT_SECRET_VERSION }}
+          GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY_VERSION }}
+          LINEAR_OAUTH_CLIENT_ID: ${{ vars.LINEAR_OAUTH_CLIENT_ID }}
+          LINEAR_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.LINEAR_OAUTH_CLIENT_SECRET_VERSION }}
+          LINEAR_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.LINEAR_CREDENTIAL_ENCRYPTION_KEY_VERSION }}
+          SLACK_CONNECT_OAUTH_CLIENT_ID: ${{ vars.SLACK_CONNECT_OAUTH_CLIENT_ID }}
+          SLACK_CONNECT_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.SLACK_CONNECT_OAUTH_CLIENT_SECRET_VERSION }}
+          SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION }}
+          MATRIX_GITHUB_CONNECT_OAUTH_CLIENT_ID: ${{ vars.MATRIX_GITHUB_CONNECT_OAUTH_CLIENT_ID }}
+          MATRIX_GITHUB_CONNECT_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.MATRIX_GITHUB_CONNECT_OAUTH_CLIENT_SECRET_VERSION }}
+          MATRIX_GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.MATRIX_GITHUB_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION }}
+          DISCORD_CONNECT_OAUTH_CLIENT_ID: ${{ vars.DISCORD_CONNECT_OAUTH_CLIENT_ID }}
+          DISCORD_CONNECT_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.DISCORD_CONNECT_OAUTH_CLIENT_SECRET_VERSION }}
+          DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.DISCORD_CONNECT_CREDENTIAL_ENCRYPTION_KEY_VERSION }}
+          DISCORD_CONNECT_BOT_TOKEN_VERSION: ${{ vars.DISCORD_CONNECT_BOT_TOKEN_VERSION }}
         run: |
           set -euo pipefail
           missing=()
-          for name in GMAIL_OAUTH_ENABLED GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CALLBACK_URL GMAIL_OAUTH_CLIENT_SECRET_VERSION GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION PLATFORM_PUBLIC_URL MATRIX_API_ORIGIN; do
+          for name in GMAIL_OAUTH_ENABLED GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CALLBACK_URL GMAIL_OAUTH_CLIENT_SECRET_VERSION GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION PLATFORM_PUBLIC_URL MATRIX_API_ORIGIN MATRIX_APP_URL; do
             if [[ "${!name:-}" == *"|"* || "${!name:-}" == *$'\n'* || "${!name:-}" == *$'\r'* ]]; then
               echo "Gmail configuration cannot contain deployment delimiters or line breaks." >&2
               exit 1
@@ -285,13 +314,22 @@ jobs:
             done
             node <<'NODE'
           try {
-            const origin = new URL(process.env.PLATFORM_PUBLIC_URL);
             const callback = new URL(process.env.GMAIL_OAUTH_CALLBACK_URL);
-            if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== '/'
-              || callback.protocol !== 'https:' || callback.username || callback.password || callback.search || callback.hash
-              || process.env.GMAIL_OAUTH_CALLBACK_URL !== `${process.env.PLATFORM_PUBLIC_URL.replace(/\/$/, '')}/api/integrations/gmail/oauth/callback`) throw new Error();
+            if (callback.protocol !== 'https:' ||
+              process.env.GMAIL_OAUTH_CALLBACK_URL !== callback.origin + '/api/integrations/gmail/oauth/callback') throw new Error();
+            // Match loadNativeGmailConfig. Cloud Run maps MATRIX_APP_URL to NEXT_PUBLIC_MATRIX_APP_URL
+            // and supplies MATRIX_API_ORIGIN explicitly. Cleanup after rollback needs no active host.
+            if (process.env.GMAIL_OAUTH_ENABLED === 'true') {
+              const httpsOrigin = raw => {
+                const url = new URL(raw);
+                if (url.protocol !== 'https:' || (raw !== url.origin && raw !== url.origin + '/')) throw new Error();
+                return url.origin;
+              };
+              if (callback.origin !== httpsOrigin(process.env.MATRIX_APP_URL)
+                && callback.origin !== httpsOrigin(process.env.MATRIX_API_ORIGIN)) throw new Error();
+            }
           } catch {
-            console.error('Gmail callback must use the exact HTTPS public platform origin and /api/integrations/gmail/oauth/callback path.');
+            console.error('Gmail requires an exact HTTPS callback at /api/integrations/gmail/oauth/callback on the configured app or API origin when enabled.');
             process.exit(1);
           }
           NODE
@@ -372,6 +410,7 @@ jobs:
           scripts/ci/platform-whatsapp-env.sh validate
           scripts/ci/platform-account-deletion-env.sh validate
           scripts/ci/platform-sites-env.sh validate
+          node scripts/ci/platform-connect-apps-env.mjs validate
           bash scripts/ci/platform-google-analytics-env.sh validate
           if ! [[ "$MATRIX_STARTER_TRIAL_DAYS" =~ ^(0*[1-9]|0*[12][0-9]|0*30)$ ]]; then
             echo "MATRIX_STARTER_TRIAL_DAYS must be an integer from 1 to 30." >&2
@@ -541,6 +580,31 @@ jobs:
               | jq -e --arg member "serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" \
                 'any(.bindings[]?; .role == "roles/secretmanager.secretAccessor" and .condition == null and (.members | index($member)) != null)' >/dev/null; then
               echo "Gmail OAuth secrets must grant unconditional secretAccessor to the Cloud Run runtime identity." >&2
+              exit 1
+            fi
+          done
+
+      - name: Verify Connect Apps credential metadata
+        env: *connect_apps_installation
+        run: |
+          set -euo pipefail
+          bindings="$(node scripts/ci/platform-connect-apps-env.mjs secret-bindings)"
+          if [ -z "$bindings" ]; then exit 0; fi
+          IFS=',' read -r -a registrations <<< "${bindings#,}"
+          for binding in "${registrations[@]}"; do
+            entry="${binding#*=}"
+            secret_name="${entry%:*}"
+            secret_version="${entry##*:}"
+            state="$(gcloud secrets versions describe "$secret_version" --secret "$secret_name" \
+              --project "$GCP_PROJECT_ID" --quiet --format='value(state)')"
+            if [ "$state" != "ENABLED" ]; then
+              echo "Connect Apps requires an enabled pinned version of $secret_name." >&2
+              exit 1
+            fi
+            if ! gcloud secrets get-iam-policy "$secret_name" --quiet --project "$GCP_PROJECT_ID" --format=json \
+              | jq -e --arg member "serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" \
+                'any(.bindings[]?; .role == "roles/secretmanager.secretAccessor" and .condition == null and (.members | index($member)) != null)' >/dev/null; then
+              echo "Connect Apps requires runtime secretAccessor on $secret_name." >&2
               exit 1
             fi
           done
@@ -1211,6 +1275,7 @@ jobs:
         run: node scripts/ci/platform-source-compatibility.mjs
 
       - name: Deploy tagged revision
+        env: *connect_apps_installation
         run: |
           set -euo pipefail
           if ! command -v jq >/dev/null 2>&1; then
@@ -1236,6 +1301,8 @@ jobs:
           if [ "$POSTHOG_SERVER_FLAGS_ENABLED" = "true" ]; then
             posthog_flags_secret_bindings=",POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=posthog-feature-flags-secure-api-key:latest"
           fi
+          connect_apps_env_bindings="$(node scripts/ci/platform-connect-apps-env.mjs env-bindings)"
+          connect_apps_secret_bindings="$(node scripts/ci/platform-connect-apps-env.mjs secret-bindings)"
           google_env_bindings="$(bash scripts/ci/platform-google-analytics-env.sh env-bindings)"
           google_secret_bindings="$(bash scripts/ci/platform-google-analytics-env.sh secret-bindings)"
           if [ -n "$GOOGLE_ANALYTICS_MEASUREMENT_ID" ]; then
@@ -1329,8 +1396,8 @@ jobs:
             --ingress all \
             --allow-unauthenticated \
             "${traffic_flags[@]}" \
-            --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_BACKGROUND_WORKERS_ENABLED=false|PLATFORM_PORT=8080|PLATFORM_PUBLIC_URL=${PLATFORM_PUBLIC_URL}|MATRIX_PUBLIC_SITES_ENABLED=${MATRIX_PUBLIC_SITES_ENABLED}|MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED=${MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED}|MATRIX_PAGE_EMAIL_EDGE_VERIFIED=${MATRIX_PAGE_EMAIL_EDGE_VERIFIED}|MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED=${MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED}|MATRIX_API_ORIGIN=${MATRIX_API_ORIGIN}|GMAIL_PIPEDREAM_ATTEMPTS_ENABLED=${GMAIL_PIPEDREAM_ATTEMPTS_ENABLED}|GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED=${GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED}|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION}|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_APP_DOMAIN_HOSTS=${MATRIX_APP_DOMAIN_HOSTS}|MATRIX_CODE_DOMAIN_HOSTS=${MATRIX_CODE_DOMAIN_HOSTS}|NEXT_PUBLIC_MATRIX_APP_URL=${MATRIX_APP_URL}|MATRIX_BILLING_PROVIDER=stripe|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED}|MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT}|MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE}|ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED}|ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED}|POSTHOG_HOST=https://eu.i.posthog.com|POSTHOG_API_HOST=https://eu.i.posthog.com|NEXT_PUBLIC_POSTHOG_HOST=${POSTHOG_PUBLIC_HOST}|NEXT_PUBLIC_POSTHOG_API_HOST=${POSTHOG_PUBLIC_API_HOST}|R2_PREFIX_ROOT=matrixos-sync|GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED}|GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED}|GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${MCP_OAUTH_CALLBACK_URL}|MCP_OAUTH_CLIENT_ID=${MCP_OAUTH_CLIENT_ID}|MATRIX_MCP_ENABLED=${MATRIX_MCP_ENABLED}|MATRIX_MCP_RESOURCE_URL=${MATRIX_MCP_RESOURCE_URL}|MATRIX_MCP_OAUTH_ISSUER=${MATRIX_MCP_OAUTH_ISSUER}|MATRIX_MCP_OAUTH_JWKS_URL=${MATRIX_MCP_OAUTH_JWKS_URL}|MATRIX_MCP_ALLOWED_ORIGINS=${MATRIX_MCP_ALLOWED_ORIGINS}|MATRIX_MCP_REQUIRED_SCOPES=${MATRIX_MCP_REQUIRED_SCOPES}|MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID=${MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID}|MATRIX_COLLABORATION_ALLOWED_ORIGINS=${MATRIX_COLLABORATION_ALLOWED_ORIGINS}|REDDIT_PIXEL_ID=a2_jo0odxapssmi${ats_env_bindings}${gmail_env_bindings}${oauth_client_env_bindings}${funded_ai_env_bindings}${FUNDED_PRICING_ENV_BINDINGS:-}${speech_env_bindings}${whatsapp_env_bindings}${google_env_bindings}${metal_env_bindings}${app_store_env_bindings}" \
-            --set-secrets "PLATFORM_DATABASE_URL=platform-database-url:latest,PLATFORM_SECRET=platform-secret:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret:latest,PLATFORM_JWT_SECRET=platform-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,STRIPE_SECRET_KEY=stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json:latest,PIPEDREAM_CLIENT_ID=pipedream-client-id:latest,PIPEDREAM_CLIENT_SECRET=pipedream-client-secret:latest,PIPEDREAM_PROJECT_ID=pipedream-project-id:latest,PIPEDREAM_ENVIRONMENT=pipedream-environment:latest,R2_ACCOUNT_ID=r2-account-id:latest,R2_BUCKET=r2-bucket:latest,R2_ENDPOINT=r2-endpoint:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,HETZNER_API_TOKEN=hetzner-api-token:latest,MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key:latest,POSTHOG_TOKEN=posthog-token:latest,POSTHOG_PROJECT_TOKEN=posthog-project-token:latest,POSTHOG_CONVERSATIONS_IDENTITY_SECRET=posthog-conversations-identity-secret:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,NEXT_PUBLIC_POSTHOG_KEY=next-public-posthog-key:latest,NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=next-public-posthog-project-token:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys:latest,CLERK_ORGANIZATION_WEBHOOK_SIGNING_SECRET=clerk-organization-webhook-signing-secret:latest${ats_secret_bindings}${reddit_secret_bindings}${custom_mcp_secret_bindings}${gmail_secret_bindings}${funded_ai_secret_bindings}${FUNDED_PRICING_SECRET_BINDINGS:-}${speech_secret_bindings}${whatsapp_secret_bindings}${slack_secret_bindings}${google_secret_bindings}${account_deletion_secret_bindings}${sites_secret_bindings}${metal_secret_bindings}${app_store_secret_bindings}${posthog_flags_secret_bindings}" \
+            --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_BACKGROUND_WORKERS_ENABLED=false|PLATFORM_PORT=8080|PLATFORM_PUBLIC_URL=${PLATFORM_PUBLIC_URL}|MATRIX_PUBLIC_SITES_ENABLED=${MATRIX_PUBLIC_SITES_ENABLED}|MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED=${MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED}|MATRIX_PAGE_EMAIL_EDGE_VERIFIED=${MATRIX_PAGE_EMAIL_EDGE_VERIFIED}|MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED=${MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED}|MATRIX_API_ORIGIN=${MATRIX_API_ORIGIN}|GMAIL_PIPEDREAM_ATTEMPTS_ENABLED=${GMAIL_PIPEDREAM_ATTEMPTS_ENABLED}|GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED=${GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED}|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION}|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_APP_DOMAIN_HOSTS=${MATRIX_APP_DOMAIN_HOSTS}|MATRIX_CODE_DOMAIN_HOSTS=${MATRIX_CODE_DOMAIN_HOSTS}|NEXT_PUBLIC_MATRIX_APP_URL=${MATRIX_APP_URL}|MATRIX_BILLING_PROVIDER=stripe|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED}|MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT}|MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE}|ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED}|ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED}|POSTHOG_HOST=https://eu.i.posthog.com|POSTHOG_API_HOST=https://eu.i.posthog.com|NEXT_PUBLIC_POSTHOG_HOST=${POSTHOG_PUBLIC_HOST}|NEXT_PUBLIC_POSTHOG_API_HOST=${POSTHOG_PUBLIC_API_HOST}|R2_PREFIX_ROOT=matrixos-sync|GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED}|GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED}|GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${MCP_OAUTH_CALLBACK_URL}|MCP_OAUTH_CLIENT_ID=${MCP_OAUTH_CLIENT_ID}|MATRIX_MCP_ENABLED=${MATRIX_MCP_ENABLED}|MATRIX_MCP_RESOURCE_URL=${MATRIX_MCP_RESOURCE_URL}|MATRIX_MCP_OAUTH_ISSUER=${MATRIX_MCP_OAUTH_ISSUER}|MATRIX_MCP_OAUTH_JWKS_URL=${MATRIX_MCP_OAUTH_JWKS_URL}|MATRIX_MCP_ALLOWED_ORIGINS=${MATRIX_MCP_ALLOWED_ORIGINS}|MATRIX_MCP_REQUIRED_SCOPES=${MATRIX_MCP_REQUIRED_SCOPES}|MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID=${MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID}|MATRIX_COLLABORATION_ALLOWED_ORIGINS=${MATRIX_COLLABORATION_ALLOWED_ORIGINS}|REDDIT_PIXEL_ID=a2_jo0odxapssmi${ats_env_bindings}${gmail_env_bindings}${oauth_client_env_bindings}${funded_ai_env_bindings}${FUNDED_PRICING_ENV_BINDINGS:-}${speech_env_bindings}${whatsapp_env_bindings}${google_env_bindings}${metal_env_bindings}${app_store_env_bindings}${connect_apps_env_bindings}" \
+            --set-secrets "PLATFORM_DATABASE_URL=platform-database-url:latest,PLATFORM_SECRET=platform-secret:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret:latest,PLATFORM_JWT_SECRET=platform-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,STRIPE_SECRET_KEY=stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json:latest,PIPEDREAM_CLIENT_ID=pipedream-client-id:latest,PIPEDREAM_CLIENT_SECRET=pipedream-client-secret:latest,PIPEDREAM_PROJECT_ID=pipedream-project-id:latest,PIPEDREAM_ENVIRONMENT=pipedream-environment:latest,R2_ACCOUNT_ID=r2-account-id:latest,R2_BUCKET=r2-bucket:latest,R2_ENDPOINT=r2-endpoint:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,HETZNER_API_TOKEN=hetzner-api-token:latest,MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key:latest,POSTHOG_TOKEN=posthog-token:latest,POSTHOG_PROJECT_TOKEN=posthog-project-token:latest,POSTHOG_CONVERSATIONS_IDENTITY_SECRET=posthog-conversations-identity-secret:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,NEXT_PUBLIC_POSTHOG_KEY=next-public-posthog-key:latest,NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=next-public-posthog-project-token:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys:latest,CLERK_ORGANIZATION_WEBHOOK_SIGNING_SECRET=clerk-organization-webhook-signing-secret:latest${ats_secret_bindings}${reddit_secret_bindings}${custom_mcp_secret_bindings}${gmail_secret_bindings}${funded_ai_secret_bindings}${FUNDED_PRICING_SECRET_BINDINGS:-}${speech_secret_bindings}${whatsapp_secret_bindings}${slack_secret_bindings}${google_secret_bindings}${account_deletion_secret_bindings}${sites_secret_bindings}${metal_secret_bindings}${app_store_secret_bindings}${connect_apps_secret_bindings}${posthog_flags_secret_bindings}" \
             --format=json); then
             exit 1
           fi

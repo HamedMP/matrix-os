@@ -20,20 +20,26 @@ it.each([
 ] as const)("completes same-ID Gmail reauthorization via %s after %s recovery", async (mode, recovery) => {
   const before = recovery === "status" ? { ...account, status: "expired" } : account;
   const after = recovery === "timestamp" ? { ...account, connected_at: "2026-10-08T10:00:00.000Z" } : account;
+  let launched = false;
+  const url = "https://app.matrix-os.com/auth/gmail?state=" + "a".repeat(43);
   const api = { forRuntime() { return this; },
     get: vi.fn(async (path: string) => path.endsWith("/available") ? [{ id: "gmail", name: "Gmail", category: "google", actions: {} }]
-      : path.endsWith("/connection-options") ? { methods: ["matrix", "pipedream"], defaultMethod: "matrix" } : [before]),
-    post: vi.fn(async (path: string) => path.endsWith("/connect") ? { url: "https://app.matrix-os.com/auth/gmail?state=opaque", service: "gmail" }
-      : { synced: 0, services: [after] }),
+      : path.endsWith("/connection-options") ? { methods: ["matrix", "pipedream"], defaultMethod: "matrix" } : [launched ? after : before]),
+    post: vi.fn(async (path: string) => {
+      if (!path.endsWith("/connect")) return { synced: 0, services: [after] };
+      launched = true;
+      return { url, service: "gmail" };
+    }),
   } as unknown as ApiClient;
-  useConnection.setState({ status: "signed-in", handle: "operator", api: api as never });
+  useConnection.setState({ status: "signed-in", handle: "operator", platformHost: "https://app.matrix-os.com", api: api as never });
   render(<IntegrationsSettingsSection pollIntervals={mode === "poll" ? [10, 10] : [60_000]} />);
   fireEvent.click(await screen.findByTestId("integration-connect-gmail"));
   fireEvent.click(await screen.findByRole("button", { name: "Connect with Matrix (internal preview)" }));
-  await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledOnce());
+  await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
   if (mode === "manual") fireEvent.click(screen.getByRole("button", { name: /I've connected/i }));
   await waitFor(() => expect(screen.queryByText(/waiting for|Still waiting|Not connected yet/i)).toBeNull());
-  expect(api.post).toHaveBeenCalledWith("/api/integrations/sync", {});
+  expect(api.post).not.toHaveBeenCalledWith("/api/integrations/sync", {});
+  expect(useIntegrations.getState().connections[0]).toMatchObject({ id: after.id, status: "active", connectedAt: after.connected_at });
 });
 
 it.each(['pending', 'expired', 'unavailable'])('never substitutes account availability for a %s receipt', async receiptState => {
