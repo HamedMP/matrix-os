@@ -15,9 +15,9 @@ export const listValidation = {
   repos: z.strictObject({ sort: z.enum(["created", "updated", "pushed", "full_name"]).optional(), per_page: limit(100), page }),
   issues: z.strictObject({ repo, state: z.enum(["open", "closed", "all"]).optional(), per_page: limit(100), page }),
   notifications: z.strictObject({ all: z.boolean().optional(), per_page: limit(100), page }),
-  channels: z.strictObject({ limit: limit(1000), cursor }),
+  channels: z.strictObject({ limit: limit(999), cursor }),
   messages: z.strictObject({ channel: text.min(1), limit: limit(100), cursor }),
-  search: z.strictObject({ query: text, page, count: limit(100) }),
+  search: z.strictObject({ query: text, page: limit(100), count: limit(100) }),
   servers: z.strictObject({ ...discordPaging, limit: limit(200) })
     .refine((p) => !(p.before && p.after)),
   discordMessages: z.strictObject({ channelId: z.string().regex(/^\d{17,20}$/), ...discordPaging, limit: limit(100) })
