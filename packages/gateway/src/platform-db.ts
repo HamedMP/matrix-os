@@ -210,7 +210,8 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
   listConnectedServices(userId: string, options?: { includeExpiredFor: readonly string[] }): Promise<ConnectedServicesTable[]>;
   getConnectedService(id: string): Promise<ConnectedServicesTable | null>;
   disconnectService(id: string): Promise<void>;
-  updateServiceStatus(id: string, status: ServiceStatus): Promise<void>;
+  refreshLegacyService(expected: ConnectedServicesTable): Promise<boolean>;
+  updateServiceStatus(id: string, status: Exclude<ServiceStatus, "active">): Promise<void>;
   updateAccountEmail(id: string, email: string): Promise<void>;
   updateAccountLabel(id: string, label: string): Promise<void>;
   touchServiceUsage(id: string): Promise<void>;
@@ -645,9 +646,22 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       });
     },
 
-    async updateServiceStatus(id: string, status: ServiceStatus): Promise<void> {
+    async refreshLegacyService(expected: ConnectedServicesTable): Promise<boolean> {
+      // Rollout policy can yield while the owner disconnects or replaces this account.
+      const result = await kysely.updateTable("connected_services")
+        .set({ status: "active" })
+        .where("id", "=", expected.id)
+        .where("user_id", "=", expected.user_id)
+        .where("service", "=", expected.service)
+        .where("pipedream_account_id", "=", expected.pipedream_account_id)
+        .where("status", "!=", "revoked")
+        .executeTakeFirst();
+      return result.numUpdatedRows === 1n;
+    },
+
+    async updateServiceStatus(id: string, status: Exclude<ServiceStatus, "active">): Promise<void> {
       await kysely.transaction().execute(async tx=>{
-        if(status!=='active')await revokeGoogleConnectedAccount(tx,id);
+        await revokeGoogleConnectedAccount(tx,id);
         await tx.updateTable('connected_services').set({status}).where('id','=',id).execute();
       });
     },

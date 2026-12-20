@@ -858,7 +858,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     // Pipedream handles token refresh automatically.
     // We update status to active in case it was marked expired.
-    await db.updateServiceStatus(id, "active");
+    if (!await db.refreshLegacyService(result)) return c.json({ error: "Connection changed" }, 409);
 
     return c.json({ id, status: "active", service: result.service });
   });

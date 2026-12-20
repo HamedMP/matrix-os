@@ -1,14 +1,13 @@
 import { randomBytes } from "node:crypto";
-import pg from 'pg';
-import { PostgresDialect } from 'kysely';
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
-import { createPlatformDb, type PlatformDb } from "../../packages/gateway/src/platform-db.js";
+import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
-import { createTestIntegrationDb } from "./native-integration-db-test-helper.js";
+import { createNativeIntegrationFixtureManager } from "./native-integration-db-test-helper.js";
 
 const callbackUrl = "https://app.example.test/api/integrations/gmail/pipedream/callback";
 describe("Gmail Pipedream attempt receipts", () => {
+  const fixtures = createNativeIntegrationFixtureManager({ concurrentTransactions: true });
   let db: PlatformDb;
   let owner: string | null;
   let app: ReturnType<typeof createIntegrationRoutes>;
@@ -20,16 +19,7 @@ describe("Gmail Pipedream attempt receipts", () => {
   let admit = vi.fn(async (_input: unknown, persist: () => Promise<void>) => persist());
   const metadata = { id: "apn_work", externalUserId: "pd_owner", app: "gmail", healthy: true, dead: false };
   beforeEach(async () => {
-    ({ db } = await createTestIntegrationDb());
-    if (process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL) {
-      // Use a real multi-connection pool for races; the fixture manager keeps its
-      // independent owner connection until after our pool drains in afterEach.
-      const database = (await db.raw("SELECT current_database() AS name", [])).rows[0]!.name;
-      const url = new URL(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL);
-      url.pathname = "/" + String(database);
-      db = createPlatformDb({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url.href, max: 10 }) }) });
-      await db.migrate();
-    }
+    ({ db } = await fixtures.createTestPlatformDb());
     owner = (await db.createUser({ clerkId: "attempt-owner", handle: "attemptowner", displayName: "Owner", email: "owner@example.invalid", containerId: "attempt-owner", pipedreamExternalId: "pd_owner" })).id;
     issued = []; eligible = true; retired = false; inspectAccount.mockReset(); inspectAccount.mockResolvedValue(metadata);
     admit = vi.fn(async (_input, persist) => persist());
@@ -45,7 +35,8 @@ describe("Gmail Pipedream attempt receipts", () => {
       verifiedConnectedWebhook: (input, persist) => admit(input, persist), nativeGmailEligible: async () => eligible,
       pipedreamGmailAttempts: { callbackUrl, environment: "production" }, isLegacyGmailRetired: async () => retired });
   });
-  afterEach(async () => { await db.destroy(); vi.restoreAllMocks(); });
+  afterEach(async () => { vi.restoreAllMocks(); await fixtures.drainClones(); }, 60_000);
+  afterAll(() => fixtures.shutdown(), 120_000);
   async function start(label?: string) {
     const result = await app.request("/connect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service: "gmail", connectionMethod: "pipedream", ...(label ? { label } : {}) }) });
     expect(result.status).toBe(200);
@@ -101,6 +92,42 @@ describe("Gmail Pipedream attempt receipts", () => {
     expect(issued[0]!.scope).toBe('connect:accounts:read connect:accounts:write');
     expect(pipedream.createConnectToken).toHaveBeenCalledWith('pd_owner', expect.objectContaining({ scope: 'connect:accounts:read connect:accounts:write', expiresIn: 600 }));
   });
+  it("keeps a legacy account disconnected when an earlier refresh resumes after the rollout check", async () => {
+    const account = await db.connectService({
+      userId: owner!, service: "gmail", pipedreamAccountId: metadata.id, accountLabel: "Work", scopes: ["read"],
+    });
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<boolean>();
+    const routes = createIntegrationRoutes({
+      db, pipedream, webhookSecret: "legacy-test-secret", resolveUserId: async () => owner,
+      isLegacyGmailRetired: async () => {
+        entered.resolve();
+        return resume.promise;
+      },
+    });
+    const refresh = routes.request(`/${account.id}/refresh`, { method: "POST" });
+    await entered.promise;
+    try {
+      expect((await app.request(`/${account.id}`, { method: "DELETE" })).status).toBe(200);
+      expect(pipedream.revokeAccount).toHaveBeenCalledWith(metadata.id);
+    } finally {
+      resume.resolve(false);
+    }
+    const result = await refresh;
+    expect((await db.getConnectedService(account.id))?.status).toBe("revoked");
+    expect(await db.listConnectedServices(owner!)).toEqual([]);
+    expect(result.status).toBe(409);
+  });
+
+  it("allows a legacy owner to refresh an expired account that still matches", async () => {
+    const account = await db.connectService({
+      userId: owner!, service: "gmail", pipedreamAccountId: metadata.id, accountLabel: "Work", scopes: ["read"],
+    });
+    await db.updateServiceStatus(account.id, "expired");
+    expect((await app.request(`/${account.id}/refresh`, { method: "POST" })).status).toBe(200);
+    expect((await db.listConnectedServices(owner!)).map(row => row.id)).toEqual([account.id]);
+  });
+
   it("completes exactly one receipt and preserves a same-ID account and its renamed label", async () => {
     const original = await db.connectService({ userId: owner!, service: "gmail", pipedreamAccountId: "apn_work", accountLabel: "Finance", scopes: ["read"] });
     const attempt = await start();
