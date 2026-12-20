@@ -96,7 +96,7 @@ export function createNativeGmailActionTransport(options: { legacy?: PipedreamCo
       }
       const target = new URL(`${BASE}/labels`); let body: Record<string, unknown> | undefined;
       if (input.kind === 'labels') target.searchParams.set('fields', 'labels(id,name,type)');
-      else if (input.kind === 'create-label') body = { name: input.name, labelListVisibility: 'labelShow', messageListVisibility: 'show' };
+      else if (input.kind === 'create-label') body = { name: input.name };
       else {
         target.pathname = `/gmail/v1/users/me/messages/${input.messageId}${input.kind === 'add-labels' ? '/modify' : ''}`;
         target.searchParams.set('fields', 'id,threadId,labelIds');
