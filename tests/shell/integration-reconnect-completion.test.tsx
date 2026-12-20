@@ -99,3 +99,46 @@ it('keeps terminal receipt failure when an older tick finishes inventory later',
   await act(async () => { finishInventory({ ok: true, json: async () => [{ ...current, account_label: 'Stale receipt inventory', account_email: 'stale-receipt@example.invalid' }] }); await earlier; });
   expect(screen.queryByText('stale-receipt@example.invalid')).toBeNull();
 });
+
+it("keeps a successful disconnect authoritative while the Outlook account's reauthorization poll is in flight", async () => {
+  const active = { ...account, id: "80c32544-5902-4c37-b2c5-a685e699a943", service: "microsoft_outlook", outlook_connection: "matrix", outlook_authorization_id: "6c79456c-95a8-4bef-815b-c9fab02985f3" };
+  let poll!: () => Promise<void>;
+  let resolveInventory!: (value: Response) => void;
+  const delayed = new Promise<Response>(resolve => { resolveInventory = resolve; });
+  const interval = globalThis.setInterval;
+  vi.spyOn(globalThis, "setInterval").mockImplementation((callback, delay, ...args) => {
+    if (delay === 2_000) poll = callback as () => Promise<void>;
+    return interval(callback, delay, ...args);
+  });
+  const available = [
+    { id: active.service, name: 'Microsoft Outlook', category: 'communication', authType: 'oauth' },
+    { id: 'microsoft_outlook_calendar', name: 'Outlook Calendar', category: 'communication', authType: 'oauth' },
+  ];
+  let started = false;
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/available')) return Response.json(available);
+    if (path.endsWith('/connection-options')) return Response.json({ methods: ['matrix', 'pipedream'], defaultMethod: 'matrix' });
+    if (path.endsWith('/connect')) {
+      started = true;
+      return Response.json({ service: active.service, url: 'https://app.matrix-os.com/api/integrations/outlook/oauth/authorize?state=' + 'a'.repeat(43) });
+    }
+    if (path.endsWith('/' + active.id) && init?.method === 'DELETE') return Response.json({ ok: true });
+    return started ? delayed : Response.json([active]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  vi.spyOn(window, "open").mockReturnValue({ location: { href: "about:blank" }, close: vi.fn() } as unknown as Window);
+  render(<IntegrationsSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Work" }));
+  await waitFor(() => expect(poll).toBeTypeOf("function"));
+  const pending = poll();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
+  await act(async () => {
+    resolveInventory(Response.json([{ ...active, outlook_authorization_id: "2f3451bd-a98f-4156-b32b-1bf563f67f97" }]));
+    await pending;
+  });
+  expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect((screen.getByRole("button", { name: "Connect Outlook Calendar" }) as HTMLButtonElement).disabled).toBe(false);
+});

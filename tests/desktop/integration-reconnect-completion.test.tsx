@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IntegrationsSettingsSection, useIntegrations } from "../../desktop/src/renderer/src/features/integrations";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+import { DesktopPreviewSummarySchema } from "../../desktop/src/shared/preview-pair";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
 
 const account = { id: "7d3f6f1e-2b3c-4a5d-8e9f-0a1b2c3d4e5f", service: "gmail", account_label: "Work", account_email: "work@example.invalid", status: "active", connected_at: "2026-10-01T10:00:00.000Z" };
@@ -115,4 +116,37 @@ it('keeps terminal failure when an older receipt inventory refresh resolves late
   expect(useIntegrations.getState().errorMessage).toBe(terminalError);
   expect(useIntegrations.getState().status).toBe('ready');
   expect(useIntegrations.getState().connections[0]?.accountLabel).toBe('Work');
+});
+
+it("reconnects Outlook on the preview browser origin and confirms through inventory", async () => {
+  const service = "microsoft_outlook";
+  const browserOrigin = "https://cp-1234abcd-g1-ui---matrix-platform-preview-qa.run.app";
+  const preview = DesktopPreviewSummarySchema.parse({
+    role: "owner", pr: 3801, sourceSha: "a".repeat(40), handle: "cp-3801-1234abcd-1-a",
+    organizationId: "org_qa", browserOrigin,
+  });
+  const url = browserOrigin + "/api/integrations/outlook/oauth/authorize?state=" + "a".repeat(43);
+  window.operator.invoke = vi.fn(async (channel: string) =>
+    channel === "app:get-preview" ? preview : { ok: true });
+  const row = { ...account, service, outlook_connection: "matrix", outlook_authorization_id: "6c79456c-95a8-4bef-815b-c9fab02985f3" };
+  let launched = false;
+  const api = {
+    forRuntime() { return this; },
+    get: vi.fn(async (path: string) => path.endsWith("/available")
+      ? [{ id: service, name: "Microsoft Outlook", category: "communication", actions: {} }]
+      : path.endsWith("/connection-options") ? { methods: ["pipedream"], defaultMethod: "pipedream" }
+      : [launched ? { ...row, outlook_authorization_id: "2f3451bd-a98f-4156-b32b-1bf563f67f97" } : row]),
+    post: vi.fn(async (path: string) => {
+      if (path !== "/api/integrations/connect") throw new Error("Unexpected legacy sync");
+      launched = true;
+      return { url, service };
+    }),
+  } as unknown as ApiClient;
+  useConnection.setState({ status: "signed-in", handle: "operator", api: api as never });
+  render(<IntegrationsSettingsSection pollIntervals={[15, 30, 60]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect Work" }));
+  await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("shell:open-external", { url }));
+  await waitFor(() => expect(useIntegrations.getState().connections[0]?.outlookAuthorizationId).toBe("2f3451bd-a98f-4156-b32b-1bf563f67f97"));
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith("/api/integrations/connect", { service, connectionId: row.id });
 });

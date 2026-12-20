@@ -46,14 +46,22 @@ export function useOnboardingAppConnect(api: ApiClient | null, dispatch: (event:
       const url = await useIntegrations.getState().startConnect(serviceId, api);
       if (!isCurrent()) return;
       if (!url) { fail(); return; }
-      const matrixConsent = isMatrixOutlookConsentUrl(serviceId, url, import.meta.env.VITE_MATRIX_APP_ORIGIN);
+      const matrixConsent = new URL(url).pathname === "/api/integrations/outlook/oauth/authorize";
+      if (matrixConsent) {
+        const preview = await invoke("app:get-preview", {});
+        if (!isCurrent()) return;
+        if (!isMatrixOutlookConsentUrl(serviceId, url, preview?.browserOrigin ?? import.meta.env.VITE_MATRIX_APP_ORIGIN)) {
+          fail();
+          return;
+        }
+      }
       await invoke("shell:open-external", { url });
       if (!isCurrent()) return;
       // Each attempt stops only its own poll: a newer attempt owns cancelPollRef by then.
       const cancelPoll = startConnectPoll({
         tick: async () => {
           if (!isCurrent()) { cancelPoll(); return; }
-          const result = await useIntegrations.getState().syncNow(api, matrixConsent);
+          const result = await useIntegrations.getState().syncNow(api, serviceId, matrixConsent);
           if (!isCurrent() || result === "superseded") cancelPoll();
         },
         isDone: () => hasNewActiveConnection(useIntegrations.getState().connections, serviceId, previouslyActive),

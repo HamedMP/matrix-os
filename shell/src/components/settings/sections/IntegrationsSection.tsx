@@ -48,6 +48,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const gmailChoice = useGmailConnectionChoice(loadGmailOptions);
   const connectInFlight = useRef(false);
   const connectGeneration = useRef(0);
+  const pendingConsent = useRef<{ service: string; connectionId?: string; finish: () => void } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -207,6 +208,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
     const isCurrent = () => connectGeneration.current === generation;
     const settleConnect = (message?: string, list?: ConnectedService[]) => {
       if (!isCurrent()) return;
+      pendingConsent.current = null;
       connectGeneration.current += 1;
       connectInFlight.current = false;
       if (pollRef.current) clearInterval(pollRef.current);
@@ -217,6 +219,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       if (message) setError(message);
       setConnecting(null);
     };
+    pendingConsent.current = { service: serviceId, connectionId, finish: settleConnect };
     const previousConnections = connected.map(connection => ({ ...connection }));
     let popup: Window | null = null;
     setConnecting(serviceId);
@@ -260,7 +263,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
       const matrixConsent = isMatrixOutlookConsentUrl(serviceId, consentUrl.href, process.env.NEXT_PUBLIC_MATRIX_APP_URL);
-      if (consentUrl.protocol !== "https:" || (connectionId && !matrixConsent)) throw new Error("Invalid consent URL");
+      if (consentUrl.protocol !== "https:" || ((connectionId || consentUrl.pathname === "/api/integrations/outlook/oauth/authorize") && !matrixConsent)) {
+        throw new Error("Invalid consent URL");
+      }
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
@@ -348,6 +353,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   // react-doctor-disable-next-line react-doctor/exhaustive-deps -- unmount-only teardown must clear whichever poll interval/timeout is live at cleanup time; pollRef/pollTimeoutRef are reassigned by handleConnect, so snapshotting them at mount would always capture the initial null and never clear an active poll.
   useEffect(() => {
     return () => {
+      pendingConsent.current = null;
       connectGeneration.current += 1;
       if (pollRef.current) {
         clearInterval(pollRef.current);
@@ -361,6 +367,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   }, []);
 
   const handleDisconnect = async (id: string) => {
+    const attempt = pendingConsent.current;
+    const sameService = connected.some(row => row.id === id && row.service === attempt?.service);
     setDisconnecting(id);
     setConfirmDisconnect(null);
     setError(null);
@@ -371,6 +379,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
+        // A delayed poll can still carry the deleted grant. End only the matching attempt.
+        if (attempt && sameService && (!attempt.connectionId || attempt.connectionId === id)) attempt.finish();
         setConnected((prev) => prev.filter((c) => c.id !== id));
       } else {
         setError("Failed to disconnect service");

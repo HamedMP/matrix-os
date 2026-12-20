@@ -1,9 +1,10 @@
-import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
 // Integrations store: catalog + connected accounts from the gateway proxy
 // routes /api/integrations*. Bounded, serializable state only (arrays, caps
 // enforced by the parsers). All user-facing error strings go through the
 // shared display boundary — upstream provider/platform text never renders.
 import { create } from "zustand";
+import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
+import { invoke } from "../../lib/operator";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { directIntegrationSyncService, GmailConnectionMethodSchema, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { AppError, categoryMessage } from "../../../../shared/app-error";
@@ -46,7 +47,7 @@ interface IntegrationsState {
   // Connection settlement runs after the catalog loaded. Invalidate earlier
   // reads and restore that catalog without clearing its data or error message.
   cancelPendingRefresh: () => void;
-  // Pulls the authoritative account list (POST /sync). "superseded" means the
+  // Matrix consent reads owner inventory. Legacy consent polls /sync. "superseded" means the
   // account/computer changed mid-flight -- not a failure, and callers must not
   // show an error for it. Failures leave errorMessage alone; callers decide.
   syncNow: (apiOverride?: ApiClient | null, serviceId?: string, matrixConsent?: boolean) => Promise<"ok" | "failed" | "superseded">;
@@ -192,7 +193,11 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
         ...(connectionId ? { connectionId } : {}), ...(connectionMethod ? { connectionMethod } : {}) });
       if (!isCurrentRuntimeGeneration(runtimeGeneration)) return null;
       const response = parseIntegrationConnectResponse(raw);
-      if (!response || (connectionId && !isMatrixOutlookConsentUrl(serviceId, response.url, import.meta.env.VITE_MATRIX_APP_ORIGIN))) {
+      const preview = connectionId && typeof window !== "undefined" && window.operator
+        ? await invoke("app:get-preview", {}) : null;
+      if (!isCurrentRuntimeGeneration(runtimeGeneration)) return null;
+      if (!response || (connectionId && !isMatrixOutlookConsentUrl(serviceId, response.url,
+        preview?.browserOrigin ?? import.meta.env.VITE_MATRIX_APP_ORIGIN))) {
         logWarn("connect returned no usable https url", new Error("invalid_connect_url"));
         set({ errorMessage: categoryMessage("server") });
         return null;

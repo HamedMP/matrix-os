@@ -155,7 +155,18 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
       settleConnect();
       return;
     }
+    let matrixOwned = false;
     try {
+      if (new URL(url).pathname === "/api/integrations/outlook/oauth/authorize") {
+        const preview = await invoke("app:get-preview", {});
+        if (!isCurrentAttempt()) return;
+        matrixOwned = isMatrixOutlookConsentUrl(serviceId, url, preview?.browserOrigin ?? import.meta.env.VITE_MATRIX_APP_ORIGIN);
+        if (!matrixOwned) {
+          useIntegrations.getState().showError(GENERIC_ERROR);
+          settleConnect();
+          return;
+        }
+      }
       await invoke("shell:open-external", { url });
     } catch (err: unknown) {
       if (!isCurrentAttempt()) return;
@@ -167,7 +178,6 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     if (!isCurrentAttempt()) return;
 
     let receipt: IntegrationAttemptStatus = { status: "pending" };
-    const matrixOwned = isMatrixOutlookConsentUrl(serviceId, url, import.meta.env.VITE_MATRIX_APP_ORIGIN);
     const isLanded = () => {
       const current = useIntegrations.getState().connections;
       if (receiptId) return isCompletedIntegrationAttempt(receipt, serviceId, current);

@@ -410,7 +410,7 @@ describe("useIntegrations store", () => {
     const apiOrigin = "https://api.example.com";
     const reconnect = (origin: string) => {
       const api = { ...makeApi({ post: async () => ({ url: origin + authorize, service }) }), baseUrl: apiOrigin };
-      return useIntegrations.getState().startConnect(service, api, CONNECTIONS[0].id);
+      return useIntegrations.getState().startConnect(service, api, undefined, undefined, CONNECTIONS[0].id);
     };
 
     vi.stubEnv("VITE_MATRIX_APP_ORIGIN", "");

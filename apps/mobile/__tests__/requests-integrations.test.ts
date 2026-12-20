@@ -199,7 +199,7 @@ describe("integration requests", () => {
     const connectionId = "8c463220-041b-4e5e-a86c-075b07a3ff3a";
     const state = "s".repeat(43);
     const url = `https://app.matrix-os.com/api/integrations/outlook/oauth/authorize?state=${state}`;
-    const connect = () => createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/owner", "microsoft_outlook", connectionId);
+    const connect = () => createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/owner", "microsoft_outlook", { connectionId });
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
       ok: true,
       json: jest.fn().mockResolvedValue({ url, service: "microsoft_outlook" }),

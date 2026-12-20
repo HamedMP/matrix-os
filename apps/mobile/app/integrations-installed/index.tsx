@@ -56,7 +56,7 @@ export default function InstalledIntegrationsScreen() {
   const reconnect = async (connection: ConnectedIntegration) => {
     setActionError(null);
     try {
-      const url = await startConnection(connection.service, connection.id);
+      const url = await startConnection(connection.service, { connectionId: connection.id });
       noteConnectAppsSignIn(from === "settings" ? "settings" : "apps");
       await Linking.openURL(url);
       return true;
