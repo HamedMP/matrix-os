@@ -30,6 +30,31 @@ describe("Direct Linear GraphQL and OAuth", () => {
     }
   });
 
+  describe.each([
+    { actionId: "create_issue", params: { teamId: "team", title: "New" } },
+    { actionId: "update_issue", params: { issueId: "issue", title: "Updated" } },
+  ])("$actionId priority", ({ actionId, params }) => {
+    it.each([-1, 1.5, 5, "2"])("rejects %j before write admission or provider dispatch", async (priority) => {
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: { result: { success: true } } }));
+      const beforeSend = vi.fn(async () => {});
+      const execute = createLinearAction({ fetcher });
+      await expect(execute(grant, { actionId, params: { ...params, priority }, beforeSend }))
+        .rejects.toMatchObject({ status: 400 });
+      expect(beforeSend).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, null, 0, 1, 2, 3, 4])("preserves priority %j without coercion", async (priority) => {
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: { result: { success: true } } }));
+      const execute = createLinearAction({ fetcher });
+      const values = priority === undefined ? params : { ...params, priority };
+      await execute(grant, { actionId, params: values });
+      const { input } = JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).variables;
+      if (priority === undefined) expect(input).not.toHaveProperty("priority");
+      else expect(input.priority).toBe(priority);
+    });
+  });
+
   it("blocks ungranted writes and fails a partial GraphQL reply without leaking provider details", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: { viewer: null }, errors: [{ message: "private upstream" }] }));
     const execute = createLinearAction({ fetcher });

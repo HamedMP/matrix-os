@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { SLACK_THREAD_READ_ACTION } from "./slack-thread-action.js";
 import { integrationWriteActions } from "./registry-writes.js";
 import { officeReadActions } from "./office-actions.js";
@@ -70,6 +71,15 @@ function stringArrayOrUndefined(value: unknown): string[] | undefined {
 function linearGraphqlBody(query: string, variables?: Record<string, unknown>): Record<string, unknown> {
   return variables ? { query, variables } : { query };
 }
+
+// Core advertises paramsSchema as the whole tool input. Keep all existing issue fields.
+const linearIssueFields = {
+  description: z.string().nullish(),
+  projectId: z.string().nullish(),
+  stateId: z.string().nullish(),
+  assigneeId: z.string().nullish(),
+  priority: z.int().min(0).max(4).nullish(),
+};
 
 type RegistryServiceInput = Omit<ServiceDefinition, "actions" | "connectorKind"> & {
   connectorKind?: ServiceDefinition["connectorKind"];
@@ -400,6 +410,9 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       create_issue: {
         description: "Create a Linear issue",
         risk: "write",
+        paramsSchema: z.looseObject({
+          ...linearIssueFields, teamId: z.string(), title: z.string(), labelIds: z.array(z.unknown()).nullish(),
+        }),
         params: {
           teamId: { type: "string", required: true },
           title: { type: "string", required: true },
@@ -407,7 +420,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           projectId: { type: "string" },
           stateId: { type: "string" },
           assigneeId: { type: "string" },
-          priority: { type: "number" },
+          priority: { type: "number", minimum: 0, maximum: 4 },
           labelIds: { type: "array" },
         },
         directApi: {
@@ -430,7 +443,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
                 ...(p.projectId ? { projectId: String(p.projectId) } : {}),
                 ...(p.stateId ? { stateId: String(p.stateId) } : {}),
                 ...(p.assigneeId ? { assigneeId: String(p.assigneeId) } : {}),
-                ...(p.priority !== undefined ? { priority: Number(p.priority) } : {}),
+                ...(p.priority !== undefined ? { priority: p.priority } : {}),
                 ...(labelIds && labelIds.length > 0 ? { labelIds } : {}),
               },
             });
@@ -440,6 +453,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       update_issue: {
         description: "Update a Linear issue",
         risk: "write",
+        paramsSchema: z.looseObject({ ...linearIssueFields, issueId: z.string(), title: z.string().nullish() }),
         params: {
           issueId: { type: "string", required: true },
           title: { type: "string" },
@@ -447,7 +461,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           projectId: { type: "string" },
           stateId: { type: "string" },
           assigneeId: { type: "string" },
-          priority: { type: "number" },
+          priority: { type: "number", minimum: 0, maximum: 4 },
         },
         directApi: {
           method: "POST",
@@ -467,7 +481,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
               ...(p.projectId !== undefined ? { projectId: String(p.projectId) } : {}),
               ...(p.stateId !== undefined ? { stateId: String(p.stateId) } : {}),
               ...(p.assigneeId !== undefined ? { assigneeId: String(p.assigneeId) } : {}),
-              ...(p.priority !== undefined ? { priority: Number(p.priority) } : {}),
+              ...(p.priority !== undefined ? { priority: p.priority } : {}),
             },
           }),
         },
