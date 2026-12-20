@@ -3,7 +3,6 @@ import { z } from "zod/v4";
 import { withinIntegrationDeadline } from "../bounded-proxy-transport.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "./provider-response.js";
 
-export const GOOGLE_WORKSPACE_AUTHORIZE = "/api/integrations/google-workspace/oauth/authorize";
 export const GOOGLE_WORKSPACE_CALLBACK = "/api/integrations/google-workspace/oauth/callback";
 const authorizeEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
 const tokenEndpoint = "https://oauth2.googleapis.com/token";

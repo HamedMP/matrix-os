@@ -71,12 +71,13 @@ describe("parseAvailableIntegrations", () => {
     ]);
   });
 
-  it("uses the Pipedream logo fallback when Slack has no logo in the catalog response", () => {
-    expect(parseAvailableIntegrations([
-      { id: "slack", name: "Slack", category: "communication" },
-    ])).toEqual([
-      { id: "slack", name: "Slack", category: "communication", logoUrl: "https://pipedream.com/s.v0/slack/logo/48" },
-    ]);
+  it.each([
+    ["slack", "https://a.slack-edge.com/9cc0056/img/icons/favicon-32.png"],
+    ["linear", "https://linear.app/static/apple-touch-icon.png?v=2"],
+    ["discord", "https://discord.com/assets/favicon.ico"],
+  ])("uses a direct %s logo when the catalog omits the image", (id, logoUrl) => {
+    expect(parseAvailableIntegrations([{ id, name: id, category: "other" }]))
+      .toEqual([{ id, name: id, category: "other", logoUrl }]);
   });
 
   it("accepts the { services: [...] } envelope the shell tolerates", () => {
@@ -95,7 +96,7 @@ describe("parseAvailableIntegrations", () => {
       id: "github",
       name: "github",
       category: "developer",
-      logoUrl: "https://pipedream.com/s.v0/github/logo/48",
+      logoUrl: "https://github.githubassets.com/favicons/favicon.png",
     }]);
   });
 

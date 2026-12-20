@@ -13,7 +13,7 @@ import { isNativeGmailAccount } from "../native-gmail/request.js";
 import { isLegacyGmailConnection, type LegacyGmailRetirement } from "../legacy-gmail-retirement.js";
 import { retiredWorkspaceServices } from "../google-workspace/legacy.js";
 import type { GoogleWorkspaceRuntime } from "../google-workspace/runtime.js";
-import { isWorkspaceAccountId } from "../google-workspace/types.js";
+import { isDirectDiscord, isWorkspaceAccountId } from "../google-workspace/types.js";
 import { validateActionParams } from "../parameter-validation.js";
 import type { PipedreamConnectClient } from "../pipedream.js";
 import { getService } from "../registry.js";
@@ -39,12 +39,15 @@ export interface CoreConnectedApp {
   /** The owner-chosen account label; never the provider account email. */
   accountLabel: string;
   tools: CoreConnectedAppTool[];
+  /** Internal dispatch capability. No provider details are included in the public catalog. */
+  approvalBeforeSend?: true;
 }
 
 export interface CoreConnectedAppSource {
   list(userId: string): Promise<CoreConnectedApp[]>;
   call(input: {
     userId: string; connectionId: string; action: string; arguments?: Record<string, unknown>; signal: AbortSignal;
+    beforeSend?: (grantRevision: string) => Promise<void>;
   }): Promise<unknown>;
 }
 
@@ -153,6 +156,7 @@ export function createCoreConnectedApps(options: {
         }
         apps.push({
           connectionId: row.id, serviceId: def.id, name: displayName(def, row.account_label), accountLabel: row.account_label,
+          ...(isDirectDiscord(row) ? { approvalBeforeSend: true as const } : {}),
           tools: Object.entries(def.actions).map(([name, action]) => ({
             name, description: action.description, inputSchema: connectedAppInputSchema(action), risk: action.risk,
           })),
@@ -168,12 +172,17 @@ export function createCoreConnectedApps(options: {
       const def = connection ? pipedreamService(connection) : undefined;
       const actionDef = def && Object.hasOwn(def.actions, input.action) ? def.actions[input.action] : undefined;
       if (!connection || !def || !actionDef) throw new CoreConnectedAppError("forbidden");
+      // Recheck the dispatch path. A stale catalog must not switch how approval is consumed.
+      const requiresApprovalCallback = isDirectDiscord(connection) && input.action === "send_message";
+      if (requiresApprovalCallback !== (typeof input.beforeSend === "function")) throw new CoreConnectedAppError("forbidden");
       if (isLegacyGmailConnection(connection) && await options.isLegacyGmailRetired?.(input.userId)) throw new CoreConnectedAppError("forbidden");
       if (!validateActionParams(actionDef, input.arguments).valid) throw new CoreConnectedAppError("invalid");
       input.signal.throwIfAborted();
       const running = isWorkspaceAccountId(connection.pipedream_account_id) ? (() => {
         if (!options.googleWorkspace) throw new CoreConnectedAppError("unavailable");
-        return options.googleWorkspace.execute(input.userId, connection, { actionId: input.action, params: input.arguments, signal: input.signal });
+        return options.googleWorkspace.execute(input.userId, connection, {
+          actionId: input.action, params: input.arguments, signal: input.signal, beforeSend: input.beforeSend,
+        });
       })() : (async () => {
         if (await options.googleWorkspace?.legacyRetired(input.userId, connection.service)) throw new CoreConnectedAppError("unavailable");
         const user = await options.db.getUserById(input.userId);

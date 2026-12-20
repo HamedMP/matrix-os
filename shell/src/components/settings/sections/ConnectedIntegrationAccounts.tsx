@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { ConnectedService } from "./integrations-helpers";
 import type { IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
-import { integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
+import { canRetryDiscordRefresh, integrationConnectionMethodLabel, integrationConnectionStatusLabel } from "@matrix-os/contracts";
 
 const CATEGORY_COLORS: Record<string, string> = {
   google: "bg-blue-500",
@@ -197,10 +197,11 @@ export function ConnectedIntegrationAccounts({ connected, available, renamingId,
                           <button
                             type="button"
                             onClick={() => handleCheckStatus(conn.id)}
+                            aria-label={canRetryDiscordRefresh(conn) ? `Retry verification for ${conn.account_label}` : undefined}
                             disabled={checkingStatus === conn.id}
                             className="rounded-md border border-border/60 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors disabled:opacity-50"
                           >
-                            {checkingStatus === conn.id ? "Checking..." : "Check Status"}
+                            {checkingStatus === conn.id ? "Checking..." : canRetryDiscordRefresh(conn) ? "Retry verification" : "Check Status"}
                           </button>
                           {confirmDisconnect === conn.id ? (
                             <div className="flex items-center gap-1">

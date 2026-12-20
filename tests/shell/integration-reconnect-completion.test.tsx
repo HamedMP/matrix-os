@@ -21,12 +21,14 @@ it.each(["timestamp", "status"])("completes same-ID Gmail reauthorization after 
     if (delay === 2_000) poll = callback as () => Promise<void>;
     return setInterval(callback, delay, ...args);
   });
+  let launched = false;
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith("/connect")) launched = true;
     const body = url.endsWith("/available") ? [{ id: "gmail", name: "Gmail", category: "google", authType: "oauth" }]
       : url.endsWith("/connection-options") ? { methods: ["matrix", "pipedream"], defaultMethod: "matrix" }
-      : url.endsWith("/connect") ? { url: "https://app.matrix-os.com/auth/gmail?state=opaque" }
-      : url.endsWith("/sync") ? { synced: 0, services: [after] } : [before];
+      : url.endsWith("/connect") ? { url: "https://app.matrix-os.com/auth/gmail?state=" + "a".repeat(43) }
+      : url.endsWith("/sync") ? { synced: 0, services: [after] } : [launched ? after : before];
     return { ok: true, status: 200, json: async () => body };
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -37,6 +39,7 @@ it.each(["timestamp", "status"])("completes same-ID Gmail reauthorization after 
   await waitFor(() => expect(poll).toBeTypeOf("function"));
   expect((screen.getByRole("button", { name: "Add another Gmail account" }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => poll());
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/sync"))).toBe(false);
   expect((screen.getByRole("button", { name: "Add another Gmail account" }) as HTMLButtonElement).disabled).toBe(false);
 });
 it.each(['pending', 'succeeded', 'expired', 'unavailable'])('uses exact receipt status %s instead of inventory completion', async receiptState => {
@@ -98,4 +101,46 @@ it('keeps terminal receipt failure when an older tick finishes inventory later',
   expect(screen.getByText('Could not confirm connection. Try connecting again.')).toBeTruthy();
   await act(async () => { finishInventory({ ok: true, json: async () => [{ ...current, account_label: 'Stale receipt inventory', account_email: 'stale-receipt@example.invalid' }] }); await earlier; });
   expect(screen.queryByText('stale-receipt@example.invalid')).toBeNull();
+});
+it("keeps a successful disconnect authoritative while the same service's reauthorization poll is in flight", async () => {
+  let poll!: () => Promise<void>;
+  let resolveInventory!: (value: Response) => void;
+  const delayed = new Promise<Response>(resolve => { resolveInventory = resolve; });
+  const interval = globalThis.setInterval;
+  vi.spyOn(globalThis, "setInterval").mockImplementation((callback, delay, ...args) => {
+    if (delay === 2_000) poll = callback as () => Promise<void>;
+    return interval(callback, delay, ...args);
+  });
+  const available = [
+    { id: 'gmail', name: 'Gmail', category: 'google', authType: 'oauth' },
+    { id: 'google_drive', name: 'Google Drive', category: 'files', authType: 'oauth' },
+  ];
+  let started = false;
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/available')) return Response.json(available);
+    if (path.endsWith('/connection-options')) return Response.json({ methods: ['matrix', 'pipedream'], defaultMethod: 'matrix' });
+    if (path.endsWith('/connect')) {
+      started = true;
+      return Response.json({ service: 'gmail', url: 'https://app.matrix-os.com/auth/gmail?state=' + 'a'.repeat(43) });
+    }
+    if (path.endsWith('/work') && init?.method === 'DELETE') return Response.json({ ok: true });
+    return started ? delayed : Response.json([account]);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  vi.spyOn(window, "open").mockReturnValue({ location: { href: "about:blank" }, close: vi.fn() } as unknown as Window);
+  render(<IntegrationsSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add another Gmail account" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect with Matrix (internal preview)" }));
+  await waitFor(() => expect(poll).toBeTypeOf("function"));
+  const pending = poll();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
+  await act(async () => {
+    resolveInventory(Response.json([{ ...account, connected_at: '2026-11-01T00:00:00.000Z' }]));
+    await pending;
+  });
+  expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect((screen.getByRole("button", { name: "Connect Google Drive" }) as HTMLButtonElement).disabled).toBe(false);
 });

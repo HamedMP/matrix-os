@@ -6,7 +6,7 @@
 // for confirmation first. The renderer only displays name/category/label/
 // email/status and public app logos — never tokens or upstream error text.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { INTEGRATION_RECONNECT_REQUIRED, isMatrixOAuthAuthorizePath, hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
+import { isExpiredDiscordConnection, INTEGRATION_RECONNECT_REQUIRED, isMatrixOAuthAuthorizePath, hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
 import { diagnosticErrorKind } from "../../lib/errors";
@@ -75,6 +75,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
   const [manualBusy, setManualBusy] = useState(false);
   const [manualNote, setManualNote] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const cancelPollRef = useRef<(() => void) | null>(null);
   const previousConnectionsRef = useRef<ConnectedIntegration[] | null>(null);
@@ -98,6 +99,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     setManualBusy(false);
     setManualNote(null);
     setConfirmId(null);
+    setRetrying(false);
     setDisconnectingId(null);
     void useIntegrations.getState().refresh(api);
   }, [api]);
@@ -273,6 +275,25 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
 
   const handleCancelConnect = settleConnect;
 
+  const handleRetryRefresh = async (account: ConnectedIntegration) => {
+    if (!api || !account.refreshPending || retrying) return;
+    const generation = captureRuntimeGeneration();
+    const isCurrent = () => isCurrentRuntimeGeneration(generation) && useConnection.getState().api === api;
+    setRetrying(true);
+    let failed = false;
+    try {
+      await api.post(`/api/integrations/${account.id}/refresh`, {});
+    } catch (error: unknown) {
+      console.warn("[integrations] Verification unavailable:", diagnosticErrorKind(error));
+      failed = true;
+    }
+    if (!isCurrent()) return;
+    await useIntegrations.getState().refresh(api);
+    if (!isCurrent()) return;
+    setRetrying(false);
+    if (failed) useIntegrations.getState().showError("Could not verify this account. Try again or reconnect.");
+  };
+
   const handleDisconnect = async (): Promise<void> => {
     if (!api || !confirmId) return;
     const connectionId = confirmId;
@@ -297,7 +318,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
 
   function renderCatalog(services: typeof catalogServices, developer?: IntegrationRowPresentation) {
     const entries = developer ? withGithubDeveloperCatalogEntry(services) : services;
-    const connectedIds = connections.map(connection => connection.service).filter(id => id !== GITHUB_DEVELOPER_SERVICE_ID);
+    const connectedIds = connections.filter(row => !isExpiredDiscordConnection(row)).map(connection => connection.service).filter(id => id !== GITHUB_DEVELOPER_SERVICE_ID);
     if (developer?.ready) connectedIds.push(GITHUB_DEVELOPER_SERVICE_ID);
     if (entries.length === 0) return null;
 
@@ -308,14 +329,15 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
           const accounts = isDeveloper ? [] : connections.filter(connection => connection.service === service.id
             || (service.id === "posthog_oauth" && connection.service === "posthog" && connection.status === INTEGRATION_RECONNECT_REQUIRED));
-          const connected = isDeveloper ? connectedIds.includes(service.id) : accounts.some(connection => connection.status !== INTEGRATION_RECONNECT_REQUIRED);
+          const connected = isDeveloper ? connectedIds.includes(service.id) : accounts.some(connection => connection.status !== INTEGRATION_RECONNECT_REQUIRED && !isExpiredDiscordConnection(connection));
           return (
             <AvailableServiceCard service={service} connected={connected}
               connections={accounts}
               connecting={connectingService === service.id}
-              disabled={connectingService !== null}
-              connectDisabled={connectingService !== null || !available.some(app => app.id === service.id)}
+              disabled={connectingService !== null || retrying}
+              connectDisabled={connectingService !== null || retrying || !available.some(app => app.id === service.id)}
               onConnect={() => { if (!isDeveloper) requestConnect(service.id); }}
+              onRetryRefresh={target => void handleRetryRefresh(target)}
               onDisconnect={target => setConfirmId(target.id)}
               presentation={isDeveloper ? developer : undefined} />
           );
