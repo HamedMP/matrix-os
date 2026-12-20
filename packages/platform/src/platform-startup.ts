@@ -771,9 +771,13 @@ async function startPlatformServerWithCleanup(
       });
     }
     const integrationProviders = { outlook, outlookGraph: outlook?.graph, pipedreamAvailable: Boolean(integrationConfig) };
-    if (legacyPipedream || outlook) {
-      coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream ?? createUnavailablePipedreamClient(),
-        outlookGraph: outlook?.graph, outlookLegacyRetired: outlook?.legacyRetired };
+    if (legacyPipedream) {
+      coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    }
+    if (outlook) {
+      coreConnectedAppDeps ??= { db: trustedPlatformDb, pipedream: createUnavailablePipedreamClient() };
+      coreConnectedAppDeps.outlookGraph = outlook.graph;
+      coreConnectedAppDeps.outlookLegacyRetired = outlook.legacyRetired;
     }
     const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
       ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;

@@ -25,6 +25,58 @@ describe("Outlook lifecycle through the existing integration routes", () => {
     await db?.destroy();
   });
 
+  it("lists and uses the selected Calendar account when no Pipedream client is installed", async () => {
+    const calendar = "microsoft_outlook_calendar";
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "Bearer" }))
+      .mockResolvedValueOnce(Response.json({ id: "graph-calendar", mail: "owner@example.test" }))
+      .mockResolvedValueOnce(Response.json({ value: [{ id: "calendar" }] }))
+      .mockResolvedValueOnce(Response.json({ id: "focus" }, { status: 201 }));
+    const outlook = await createOutlookRuntime({
+      db, clientId: "99c876a4-a5bd-4ad4-82ab-80a7d58ca7ad", clientSecret: "client-secret",
+      encryptionKey: Buffer.alloc(32, 23).toString("hex"), redirectUri, fetcher,
+    });
+    const app = createIntegrationRoutes({
+      db, webhookSecret: "", outlook, outlookGraph: outlook.graph, pipedreamAvailable: false,
+      resolveUserId: async () => ownerId,
+    });
+    const post = (path: string, payload: unknown) => app.request(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
+    });
+    const available = await (await app.request("/available")).json() as Array<{ id: string }>;
+    expect.soft(available.map(entry => entry.id)).toEqual(expect.arrayContaining([service, calendar]));
+    expect(available.map(entry => entry.id)).not.toContain("google_docs");
+    const start = await post("/connect", { service: calendar, label: "Test" });
+    expect(start.status).toBe(200);
+    const url = new URL((await start.json()).url);
+    const launch = await app.request("/outlook/oauth/authorize" + url.search);
+    expect(launch.status).toBe(302);
+    const scope = new URL(launch.headers.get("location")!).searchParams.get("scope")!.split(" ");
+    expect(scope).toContain("https://graph.microsoft.com/Calendars.ReadWrite");
+    expect(scope).not.toContain("https://graph.microsoft.com/Mail.ReadWrite");
+    const complete = await app.request("/outlook/oauth/callback", {
+      method: "POST", headers: {
+        "content-type": "application/x-www-form-urlencoded", Cookie: launch.headers.get("set-cookie")!.split(";")[0],
+      },
+      body: new URLSearchParams({ state: url.searchParams.get("state")!, code: "mock-code" }),
+    });
+    expect(complete.status).toBe(200);
+    const [connection] = (await (await post("/sync?service=" + calendar, {})).json()).services;
+    const selected = { service: calendar, label: "Test", connectionId: connection.id };
+    const read = await post("/read-call", { ...selected, action: "list_calendars" });
+    expect.soft(read.status).toBe(200);
+    expect.soft(await read.json()).toMatchObject({ data: { value: [{ id: "calendar" }] } });
+    const write = await post("/call", { ...selected, action: "create_event", params: {
+      calendarId: "calendar", subject: "Focus", startDateTime: "2026-11-27T10:00:00Z", endDateTime: "2026-11-27T11:00:00Z",
+    } });
+    expect.soft(write.status).toBe(200);
+    expect.soft(await write.json()).toMatchObject({ data: { id: "focus" } });
+    expect((await app.request("/" + connection.id, { method: "DELETE" })).status).toBe(200);
+    expect((await post("/read-call", { ...selected, action: "list_calendars" })).ok).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect((await db.getUserById(ownerId))?.pipedream_external_id).toBeNull();
+  });
+
   it("connects, performs an exact scoped read, refreshes and disconnects without Pipedream", async () => {
     const tokens = { access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "Bearer" };
     const fetcher = vi.fn<typeof fetch>()
