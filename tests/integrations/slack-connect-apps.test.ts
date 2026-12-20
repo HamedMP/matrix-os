@@ -104,6 +104,21 @@ describe("direct Slack Connect Apps actions", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { actionId: "list_channels", field: "limit", max: 999, params: {} },
+    { actionId: "search", field: "page", max: 100, params: { query: "hello" } },
+  ])("enforces Slack's $actionId $field boundary before approval and dispatch", async ({ actionId, field, max, params }) => {
+    const fetcher = vi.fn<typeof fetch>(async () => slackReply({ ok: true }));
+    const beforeSend = vi.fn(async () => {});
+    const execute = createSlackConnectAction({ fetcher });
+    await expect(execute(credential, { actionId, params: { ...params, [field]: max + 1 }, beforeSend }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    await execute(credential, { actionId, params: { ...params, [field]: max }, beforeSend });
+    expect(new URL(String(fetcher.mock.calls[0]![0])).searchParams.get(field)).toBe(String(max));
+  });
+
   it("honors denied approval and missing scopes without any side effect", async () => {
     const fetcher = vi.fn<typeof fetch>();
     const execute = createSlackConnectAction({ fetcher });
