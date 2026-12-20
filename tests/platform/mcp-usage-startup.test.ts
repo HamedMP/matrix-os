@@ -3,6 +3,7 @@ import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as connectedAppsModule from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import * as coreModule from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
+import { googleWorkspaceAccountId } from "../../packages/gateway/src/integrations/google-workspace/types.js";
 import type { McpUsageDatabase } from "../../packages/platform/src/mcp-usage/database.js";
 import { createPlatformCoreMcp } from "../../packages/platform/src/mcp-usage/startup.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../packages/platform/src/organizations/database.js";
@@ -84,6 +85,33 @@ describe("platform Matrix Core MCP composition", () => {
     expect(source).toMatch(/coreConnectedAppDeps = \{\s*db: trustedPlatformDb,\s*pipedream: legacyPipedream,\s*googleWorkspace,\s*isLegacyGmailRetired,?\s*\}/);
     expect(source).toMatch(/connectedApps: \{ module: connectedAppsModule, \.\.\.coreConnectedAppDeps \}/);
     expect(source).toMatch(/ownerApprovals: customDb,\s*coreServiceSlugs: coreMcp\.serviceSlugs,/);
+  });
+
+  it("routes a Matrix Docs grant through Core without a Pipedream client", async () => {
+    const connection = await fixture.db.connectService({ userId: fixture.userId, service: "google_docs",
+      pipedreamAccountId: googleWorkspaceAccountId("qa-docs"), accountLabel: "qa-docs", scopes: [] });
+    const dispatched: unknown[] = [];
+    const googleWorkspace = {
+      eligible: async (owner: string, service: string) => owner === fixture.userId && service === "google_docs",
+      legacyRetired: async () => true,
+      execute: async (owner: string, row: { id: string }, input: { actionId: string; params: unknown }) => {
+        dispatched.push({ owner, connectionId: row.id, action: input.actionId, params: input.params });
+        return { data: { documentId: "F1" } };
+      },
+    };
+    const db = new Kysely<McpUsageDatabase>({ dialect: fixture.pglite.dialect });
+    const runtime = await createPlatformCoreMcp({ db, coreModule, broker: fixture.broker, approvals: fixture.db, maintenance: false,
+      connectedApps: { module: connectedAppsModule, db: fixture.db, googleWorkspace } });
+    try {
+      const service = (await runtime.serviceSlugs(fixture.userId)).get(connection.id);
+      expect(service).toBeTruthy();
+      const core = runtime.core as coreModule.CoreToolService;
+      await core.callTool({ userId: fixture.userId, actorId: fixture.actorId, entryPoint: "stdio" },
+        { service: service!, tool: "get_document", arguments: { documentId: "F1" } });
+      expect(dispatched).toEqual([{ owner: fixture.userId, connectionId: connection.id, action: "get_document", params: { documentId: "F1" } }]);
+    } finally {
+      await runtime.shutdown();
+    }
   });
 
   it("drains Core usage after the broker settles and before the feature database closes", async () => {
