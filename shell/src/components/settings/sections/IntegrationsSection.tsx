@@ -1,6 +1,7 @@
 "use client";
 
 import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
+import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
@@ -233,15 +234,18 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       });
       if (!isCurrent()) { popup?.close(); return; }
       if (!res.ok) {
-        const body = res.status === 403 ? await res.json().catch((err: unknown) => {
+        const figmaConflict = serviceId === FIGMA_SERVICE_ID && res.status === 409;
+        const body = res.status === 403 || figmaConflict ? await res.json().catch((err: unknown) => {
           console.warn("[integrations] Invalid connect refusal", err instanceof Error ? err.name : "UnknownError");
           return null;
         }) : null;
-        if (isCurrent() && body?.code === PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE) {
+        if (!isCurrent()) { popup?.close(); return; }
+        if (res.status === 403 && body?.code === PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE) {
           setAppsUnavailable("preview");
           settleConnect();
         } else {
-          settleConnect("Could not start connection. Try again.");
+          settleConnect(figmaConflict && body?.code === FIGMA_DISCONNECT_REQUIRED
+            ? FIGMA_DISCONNECT_MESSAGE : "Could not start connection. Try again.");
         }
         popup?.close();
         return;

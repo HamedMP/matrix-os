@@ -11,6 +11,7 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
+import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import { SettingsRow } from "@/components/settings/SettingsSurface";
@@ -99,7 +100,8 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
       console.warn("[integrations] Connection unavailable:", error instanceof Error ? error.name : "UnknownError");
       if (gmailAttempt.current !== attempt) return;
       setConnectingServiceId(null);
-      setConnectionError("Could not start connection. Try again.");
+      setConnectionError(error instanceof FigmaConnectionError && error.code === FIGMA_DISCONNECT_REQUIRED
+        ? FIGMA_DISCONNECT_MESSAGE : "Could not start connection. Try again.");
     } finally {
       if (gmailAttempt.current === attempt) connectInFlight.current = false;
     }

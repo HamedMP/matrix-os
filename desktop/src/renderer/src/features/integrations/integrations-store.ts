@@ -3,6 +3,7 @@
 // enforced by the parsers). All user-facing error strings go through the
 // shared display boundary — upstream provider/platform text never renders.
 import { create } from "zustand";
+import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { directIntegrationSyncService, GmailConnectionMethodSchema, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { AppError, categoryMessage } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
@@ -204,6 +205,11 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
       }
       if (err instanceof AppError && err.category === "notFound") {
         set({ status: "unavailable", available: [], connections: [], connectionsSource: null, errorMessage: null });
+        return null;
+      }
+      if (serviceId === FIGMA_SERVICE_ID && err instanceof AppError && err.httpStatus === 409
+        && err.detail === FIGMA_DISCONNECT_REQUIRED) {
+        set({ errorMessage: FIGMA_DISCONNECT_MESSAGE });
         return null;
       }
       set({ errorMessage: toUserMessage(err) });
