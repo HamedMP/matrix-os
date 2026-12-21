@@ -1,8 +1,9 @@
 "use client";
 
-import { canRetryDiscordRefresh, isExpiredDiscordConnection, isMatrixOAuthAuthorizePath, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
+import { canRetryDiscordRefresh, isExpiredDiscordConnection, isGoogleWorkspaceService, isMatrixOAuthAuthorizePath, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import {
@@ -34,7 +35,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [appsUnavailable, setAppsUnavailable] = useState<"service" | "preview" | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState<{ service: string; stopWaiting?: () => void } | null>(null);
+  const connecting = signIn?.service ?? null;
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState<string | null>(null);
@@ -217,12 +219,12 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       pollTimeoutRef.current = null;
       if (list) setConnected(list);
       if (message) setError(message);
-      setConnecting(null);
+      setSignIn(null);
     };
     pendingConsent.current = { service: serviceId, finish: settleConnect };
     const previousConnections = connected.map(connection => ({ ...connection }));
     let popup: Window | null = null;
-    setConnecting(serviceId);
+    setSignIn({ service: serviceId });
     setError(null);
     try {
       popup = window.open("about:blank", "_blank", "width=600,height=700");
@@ -271,6 +273,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
+      // Closing the consent window may send no callback. Only release this attempt's local wait.
+      const canStop = isGoogleWorkspaceService(serviceId) || ["gmail", "linear", "slack", "github", "discord"].includes(serviceId);
+      if (workspace && !attemptId && canStop) setSignIn({ service: serviceId, stopWaiting: () => settleConnect() });
 
       // Clear any existing poll before starting a new one
       if (pollRef.current) {
@@ -490,6 +495,17 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
           {refreshing ? "Refreshing..." : "Refresh"}
         </button> : null}
       </div>
+
+      {signIn?.stopWaiting ? (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-card px-4 py-3 shadow-sm">
+          <p role="status" className="text-sm text-muted-foreground">
+            Waiting for sign-in. If you canceled, close that window and stop waiting to try again.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={signIn.stopWaiting}>
+            Stop waiting
+          </Button>
+        </div>
+      ) : null}
 
       <GithubDeveloperIntegration active={active} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal}>
         {developer => {

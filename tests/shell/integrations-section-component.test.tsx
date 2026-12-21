@@ -273,6 +273,7 @@ describe("Connect Apps consent window", () => {
     connectResponse.resolve({ ok: true, json: async () => ({ url: "https://pipedream.com/connect/test" }) } as Response);
     await waitFor(() => expect(popup.location.href).toBe("https://pipedream.com/connect/test"));
     expect(popup.opener).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop waiting" })).toBeNull();
   });
   it("completes Matrix Calendar consent by polling the owner inventory instead of legacy sync", async () => {
     buildAuthenticatedWebSocketUrl.mockReturnValue(new Promise(() => {}));
