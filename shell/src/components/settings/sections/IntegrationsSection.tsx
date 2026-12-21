@@ -493,7 +493,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       </div>
 
       {signIn?.stopWaiting ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 px-4 py-3">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-card px-4 py-3 shadow-sm">
           <p role="status" className="text-sm text-muted-foreground">
             Waiting for Outlook. If you canceled sign-in, close that window and stop waiting to try again.
           </p>
