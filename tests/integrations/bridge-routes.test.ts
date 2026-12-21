@@ -81,6 +81,31 @@ describe("integration bridge route extraction", () => {
     expect(resolveUserId).not.toHaveBeenCalled();
   });
 
+  it("refuses a misplaced Slack thread target before forwarding to a legacy account", async () => {
+    const proxyPost = vi.fn(async () => ({ ok: true }));
+    const platformDb = {
+      listConnectedServices: async () => [
+        { id: "work", service: "slack", account_label: "Work", pipedream_account_id: "apn_work" },
+      ],
+      getUserById: async () => ({ pipedream_external_id: "pd_owner" }),
+      touchServiceUsage: vi.fn(),
+    };
+    const app = createIntegrationBridgeRoutes({
+      platformDb: platformDb as never, pipedream: { proxyPost } as never, resolveUserId: async () => "owner",
+    });
+    const post = (body: unknown) => app.request("/", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const params = { channel: "C001", text: "Reply" };
+    const call = { service: "slack", action: "send_message", label: "Work" };
+    const thread_ts = "123.456000";
+    expect((await post({ ...call, params, thread_ts })).status).toBe(400);
+    expect(proxyPost).not.toHaveBeenCalled();
+    expect((await post({ ...call, params: { ...params, thread_ts } })).status).toBe(200);
+    expect(proxyPost).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: "apn_work", body: { ...params, thread_ts },
+    }));
+  });
+
   it("keeps missing integration dependencies behind a generic service error", async () => {
     const app = new Hono();
     app.route("/api/bridge/service", createIntegrationBridgeRoutes({

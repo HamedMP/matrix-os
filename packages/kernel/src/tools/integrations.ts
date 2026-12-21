@@ -223,10 +223,20 @@ export interface CallServiceInput {
   label?: string;
 }
 
+/** Run before the SDK projects tool arguments onto the gateway request. */
+export function hasUnexpectedSlackMessageFields(input: unknown, chat = false): boolean {
+  if (!input || typeof input !== "object" || !("service" in input) || input.service !== "slack"
+    || !("action" in input) || input.action !== "send_message") return false;
+  return Object.keys(input).some(key => !["service", "action", "params", "label"].includes(key)
+    && !(chat && key === "matrix_approval_receipt"));
+}
+
 export async function callServiceHandler(
   input: CallServiceInput,
   fetcher: GatewayFetcher = defaultFetcher(),
 ): Promise<ToolResult> {
+  const slackSend = input.service === "slack" && input.action === "send_message";
+  const unconfirmed = "Message delivery is unconfirmed. Check the channel or thread before retrying.";
   try {
     const res = await fetcher(`${GATEWAY_BASE}/api/integrations/call`, {
       method: "POST",
@@ -241,6 +251,9 @@ export async function callServiceHandler(
     });
 
     if (!res.ok) {
+      if (slackSend) return errorResult(res.status === 400
+        ? "Matrix rejected the message. Check channel, text and params.thread_ts for replies."
+        : unconfirmed);
       const data = (await res.json()) as { error?: string };
       return textResult(data.error ?? `Call to ${input.service}/${input.action} failed (status ${res.status})`);
     }
@@ -253,7 +266,8 @@ export async function callServiceHandler(
       }),
     );
   } catch (err: unknown) {
-    console.error("[integrations] call_service error:", err instanceof Error ? err.message : err);
+    console.error("[integrations] call_service error:", err instanceof Error ? err.name : "UnknownError");
+    if (slackSend) return errorResult(unconfirmed);
     return textResult("Integration service is temporarily unavailable. Please try again later.");
   }
 }

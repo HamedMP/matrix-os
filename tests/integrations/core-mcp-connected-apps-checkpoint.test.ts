@@ -154,6 +154,17 @@ describe("Connect Apps through Matrix Core MCP", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("keeps accepting client metadata on unrelated tool calls", async () => {
+    const personal = (await services()).find(entry => entry.account === "personal")!;
+    const read = await tool("client-a", "call_tool", {
+      service: personal.service, tool: "get_document", arguments: { documentId: "FILE123" }, client_tag: "legacy",
+    });
+    expect(read.isError).toBe(false);
+    expect(calls).toEqual([expect.objectContaining({
+      accountId: "apn_personal", url: "https://docs.googleapis.com/v1/documents/FILE123",
+    })]);
+  });
+
   it("keeps an app write pending until the owner approves it in Matrix, then runs it exactly once", async () => {
     // Fault: an external client auto-runs a Connect Apps write, or reuses/alters an approval.
     const work = (await services()).find(entry => entry.account === "work")!;
@@ -187,7 +198,7 @@ describe("Connect Apps through Matrix Core MCP", () => {
       .toEqual(expect.arrayContaining(["approval_required", "ok"]));
   });
 
-  it("uses the exact approved message and Slack workspace once with direct Slack", async () => {
+  it.each(["channel", "thread"])("sends the approved Slack %s message once to its exact target", async destination => {
     await fixture.db.googleWorkspaceStore!.migrate();
     slack.mockResolvedValueOnce(Response.json({ ok: true, team: { id: "T001" }, authed_user: {
       id: "U001", access_token: "xoxp-fixture", token_type: "user", scope: SLACK_CONNECT_SCOPES.join(","),
@@ -197,7 +208,20 @@ describe("Connect Apps through Matrix Core MCP", () => {
     const { proof } = await workspace.authorize(fixture.userId, state, "slack");
     const connected = await workspace.complete(state, proof, "temporary-code", undefined, "slack");
     const app = (await services()).find(entry => entry.serverId === connected?.connection.id)!;
-    const write = { service: app.service, tool: "send_message", arguments: { channel: "C001", text: "Approved text" } };
+    const message = { channel: "C001", text: "Approved text" };
+    const thread_ts = "123.456000";
+    const args = destination === "thread" ? { ...message, thread_ts } : message;
+    const write = { service: app.service, tool: "send_message", arguments: args };
+    for (const name of [write.tool, `${app.service}.${write.tool}`]) {
+      const misplaced = await tool("client-a", "call_tool", { ...write, tool: name, thread_ts: "321.123" });
+      expect(misplaced.isError).toBe(true);
+      expect(misplaced.text).not.toMatch(/thread_ts|321\.123/);
+    }
+    for (const invalid of [{ threadTs: thread_ts }, { thread_ts: "wrong" }]) {
+      const attempt = await tool("client-a", "call_tool", { ...write, arguments: { ...message, ...invalid } });
+      expect(attempt.isError).toBe(true);
+    }
+    expect(await (await owner.request("/api/mcp-servers/core/external-approvals")).json()).toMatchObject({ approvals: [] });
     const pending = JSON.parse((await tool("client-a", "call_tool", write)).text) as { status: string; approvalId: string };
     expect(pending.status).toBe("pending_approval");
     expect(slack).toHaveBeenCalledTimes(2);
@@ -205,15 +229,17 @@ describe("Connect Apps through Matrix Core MCP", () => {
     const approved = await owner.request(`/api/mcp-servers/core/external-approvals/${pending.approvalId}`, { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: "approve" }) });
     expect(await approved.json()).toEqual({ status: "approved" });
-    expect((await tool("client-a", "call_tool", { ...write, arguments: { channel: "C002", text: "Approved text" },
-      approval_id: pending.approvalId })).isError).toBe(true);
+    const other = destination === "thread" ? message : { ...message, thread_ts };
+    for (const altered of [{ ...args, channel: "C002" }, other, { ...message, thread_ts: "321.123" }]) {
+      expect((await tool("client-a", "call_tool", { ...write, arguments: altered, approval_id: pending.approvalId })).isError).toBe(true);
+    }
     expect(slack).toHaveBeenCalledTimes(2);
     slack.mockResolvedValueOnce(Response.json({ ok: true, channel: "C001", ts: "123.456" }));
     expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(false);
     expect((await tool("client-a", "call_tool", { ...write, approval_id: pending.approvalId })).isError).toBe(true);
     expect(slack).toHaveBeenCalledTimes(3);
     expect(slack.mock.lastCall).toEqual(["https://slack.com/api/chat.postMessage", expect.objectContaining({
-      body: JSON.stringify({ channel: "C001", text: "Approved text" }),
+      body: JSON.stringify(args),
       headers: expect.objectContaining({ Authorization: "Bearer xoxp-fixture" }),
     })]);
     expect(calls).toEqual([]);

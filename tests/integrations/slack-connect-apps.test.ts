@@ -84,9 +84,13 @@ describe("direct Slack Connect Apps actions", () => {
       { query: "hello from:me", page: "2", count: "4" }, { messages: { matches: [{ text: "hello" }], paging: { count: 4, page: 2 } } }],
     ["send_message", { channel: "C42", text: "hello" }, "POST", "chat.postMessage",
       { channel: "C42", text: "hello" }, { ts: "123.456", channel: "C42" }],
+    ["send_message", { channel: "#qa", text: "root" }, "POST", "chat.postMessage",
+      { channel: "#qa", text: "root" }, { ts: "123.456", channel: "C42" }],
+    ["send_message", { channel: "C42", text: "reply", thread_ts: "123.456000" }, "POST", "chat.postMessage",
+      { channel: "C42", text: "reply", thread_ts: "123.456000" }, { ts: "124.000", channel: "C42" }],
     ["react", { channel: "C42", timestamp: "123.456", emoji: ":tada:" }, "POST", "reactions.add",
       { channel: "C42", timestamp: "123.456", name: "tada" }, {}],
-  ])("preserves %s inputs, execution order, and Slack response data", async (actionId, params, method, endpoint, payload, data) => {
+  ])("preserves %s inputs %j, execution order, and Slack response data", async (actionId, params, method, endpoint, payload, data) => {
     const approve = vi.fn(async () => {});
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (request, init) => {
       expect(approve).toHaveBeenCalledTimes(1);
@@ -117,6 +121,21 @@ describe("direct Slack Connect Apps actions", () => {
     expect(fetcher).not.toHaveBeenCalled();
     await execute(credential, { actionId, params: { ...params, [field]: max }, beforeSend });
     expect(new URL(String(fetcher.mock.calls[0]![0])).searchParams.get(field)).toBe(String(max));
+  });
+
+  it.each([
+    { thread_ts: null }, { thread_ts: "" }, { thread_ts: 123.456 }, { thread_ts: "123" },
+    { thread_ts: "123.123456789" }, { thread_ts: "12345678901234567.1" },
+    { threadTs: "123.456" }, { ts: "123.456" },
+  ])("rejects an invalid reply target before dispatch (%j)", async target => {
+    const fetcher = vi.fn<typeof fetch>(async () => slackReply({ ok: true }));
+    const beforeSend = vi.fn(async () => {});
+    const execute = createSlackConnectAction({ fetcher });
+    await expect(execute(credential, {
+      actionId: "send_message", params: { channel: "C42", text: "reply", ...target }, beforeSend,
+    })).rejects.toMatchObject({ status: 400 });
+    expect(beforeSend).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("honors denied approval and missing scopes without any side effect", async () => {
