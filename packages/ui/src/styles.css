@@ -60,7 +60,11 @@
   }
 }
 
-.matrix-add-to-slack {
+a.matrix-add-to-slack {
+  background: transparent;
+}
+
+button.matrix-add-to-slack {
   background: var(--matrix-card, var(--bg-surface, var(--card)));
 }
 

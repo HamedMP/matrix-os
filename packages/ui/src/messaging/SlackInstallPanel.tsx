@@ -14,7 +14,7 @@ export function SlackInstallPanel({
   const open=async(url:string)=>{try {setError(false);await onInstall?.(url);} catch (error:unknown) {
     console.warn('[messaging] browser unavailable',error instanceof Error ? error.name : 'UnknownError');setError(true);
   }};
-  return <section aria-label="Slack" style={{maxWidth:640,marginTop:24,color:'var(--matrix-fg, var(--text-primary, var(--foreground)))'}}>
+  return <section aria-label="Slack" style={{maxWidth:640,marginTop:24}}>
     <div style={{border:'1px solid var(--matrix-border, var(--border-subtle, var(--border)))',borderRadius:'var(--matrix-radius-lg, 14px)',padding:24}}>
       <h3 style={{display:'flex',alignItems:'center',gap:10,fontSize:17,fontWeight:600}}><SlackMark />Slack</h3>
       <p style={{lineHeight:1.6,margin:'12px 0 20px'}}>{preview

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SlackInstallPanel } from '../../packages/ui/src/messaging/SlackInstallPanel';
+import { WhatsAppSettingsPanel } from '../../packages/ui/src/messaging/WhatsAppSettingsPanel';
 import { AddToSlack } from '../../packages/ui/src/messaging/AddToSlack';
 const sharedStyles = readFileSync(resolve(process.cwd(), 'packages/ui/src/styles.css'), 'utf8');
 let stylesheet: HTMLStyleElement;
@@ -14,6 +15,21 @@ beforeEach(() => {
  document.head.appendChild(stylesheet);
 });
 afterEach(() => { cleanup(); stylesheet.remove(); window.history.replaceState(null, '', '/'); });
+it('matches Connect WhatsApp in Messaging and shows the Slack mark only in the heading', async () => {
+  render(<>
+    <WhatsAppSettingsPanel scope="owner" load={async () => ({ connected: false, admission: 'public' })} />
+    <SlackInstallPanel />
+  </>);
+  const whatsapp = await screen.findByRole('link', { name: 'Connect WhatsApp' });
+  const slack = screen.getByRole('link', { name: 'Add to Slack' });
+  const appearance = (element: HTMLElement) => {
+    const { minHeight, padding, borderRadius, fontSize, fontWeight, backgroundColor, color } = getComputedStyle(element);
+    return { minHeight, padding, borderRadius, fontSize, fontWeight, backgroundColor, color };
+  };
+  expect(appearance(slack)).toEqual(appearance(whatsapp));
+  expect(slack.querySelector('svg')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Slack' }).querySelector('svg')).not.toBeNull();
+});
 it.each([
  ['/vm/pv-2275-abcdef01', 'https://app.matrix-os.com'],
  ['/vm/pv-2275-abcdef01-extra', window.location.origin],

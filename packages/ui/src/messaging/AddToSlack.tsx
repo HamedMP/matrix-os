@@ -2,9 +2,34 @@ import type { CSSProperties } from 'react';
 import { isPrivatePreviewHandle, messagingPlatformUrl } from '@matrix-os/contracts';
 import { Button } from '../Button.js';
 
-const style: CSSProperties = {display:'inline-flex',alignItems:'center',justifyContent:'center',gap:10,minHeight:44,padding:'10px 18px',border:'1px solid var(--matrix-border, var(--border-subtle, var(--border)))',borderRadius:'var(--matrix-radius-md, 10px)',color:'var(--matrix-fg, var(--text-primary, var(--foreground)))',fontWeight:600,textDecoration:'none',fontSize:14,maxWidth:'100%',cursor:'pointer'};
-// The shared Messaging stylesheet owns the background and focus ring.
-const buttonStyle: CSSProperties = { ...style, background: undefined, outline: undefined };
+// Match the adjacent WhatsApp connection link. The separate installer has
+// its own primary action and no Slack mark in a surrounding card heading.
+const linkStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minHeight: 44,
+  padding: '10px 14px',
+  border: '1px solid var(--matrix-border, var(--border))',
+  borderRadius: 10,
+  fontSize: 14,
+  fontWeight: 500,
+  textDecoration: 'none',
+  color: 'inherit',
+  maxWidth: '100%',
+  cursor: 'pointer',
+};
+const buttonStyle: CSSProperties = {
+  ...linkStyle,
+  gap: 10,
+  padding: '10px 18px',
+  border: '1px solid var(--matrix-border, var(--border-subtle, var(--border)))',
+  borderRadius: 'var(--matrix-radius-md, 10px)',
+  color: 'var(--matrix-fg, var(--text-primary, var(--foreground)))',
+  fontWeight: 600,
+  background: undefined,
+  outline: undefined,
+};
 
 export function SlackMark() {
   return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -46,7 +71,6 @@ export function AddToSlack({
   const url = onClick ? hostedUrl : onOpen
     ? previewInstallUrl(hostedUrl, desktopPreviewHandle, 'desktop')
     : previewInstallUrl(hostedUrl, browserPreviewCandidate(), 'browser');
-  const contents=<><SlackMark />{busy ? 'Opening Slack…' : 'Add to Slack'}</>;
   if (!url) {
     return <Button className="matrix-add-to-slack" variant="secondary" disabled
       style={{ ...buttonStyle, cursor: 'not-allowed' }}>Add to Slack</Button>;
@@ -56,8 +80,8 @@ export function AddToSlack({
     return <Button className="matrix-add-to-slack" variant="secondary" onClick={onClick}
       disabled={inactive} aria-busy={busy}
       style={inactive ? { ...buttonStyle, opacity: 0.6, cursor: 'not-allowed' } : buttonStyle}>
-      {contents}
+      <SlackMark />{busy ? 'Opening Slack…' : 'Add to Slack'}
     </Button>;
   }
-  return <a className="matrix-add-to-slack" href={url} onClick={onOpen ? event=>{event.preventDefault();onOpen(url);} : undefined} target="_blank" rel="noopener noreferrer" style={style}>{contents}</a>;
+  return <a className="matrix-add-to-slack" href={url} onClick={onOpen ? event=>{event.preventDefault();onOpen(url);} : undefined} target="_blank" rel="noopener noreferrer" style={linkStyle}>Add to Slack</a>;
 }
