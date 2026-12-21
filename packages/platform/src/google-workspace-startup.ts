@@ -194,7 +194,6 @@ type WorkspaceProviderConfigs = {
   notion?: ReturnType<typeof loadNotionConfig>;
   jira?: ReturnType<typeof loadJiraConnectConfig>;
   dropbox?: ReturnType<typeof loadDropboxConnectConfig>;
-  dropbox?: ReturnType<typeof loadDropboxConnectConfig>;
 };
 export interface PlatformGoogleWorkspace {
   execute(owner: string, connection: { id: string; user_id: string; service: string; pipedream_account_id: string }, input: {
