@@ -60,7 +60,11 @@ export function createOutlookBrowserRoutes(options: {
       }
       deleteCookie(c, name, cookieOptions);
       const result = await options.lifecycle.complete(parsed.data.state, proof, parsed.data.code, c.req.raw.signal);
-      if (!result) return c.json({ error: "Outlook connection was not completed" }, 400);
+      if (!result) {
+        return c.json({
+          error: "Outlook connection was not completed. If your organization requires approval, ask your administrator. Try again from Matrix.",
+        }, 400);
+      }
       if (result.redirectUri) return c.redirect(result.redirectUri, 303);
       return c.html(completePage);
     } catch (error: unknown) {

@@ -464,11 +464,18 @@ describe.skipIf(!databaseUrl)("Matrix Outlook persistence on pooled PostgreSQL",
         const state = url.searchParams.get("state")!;
         return (cancel = false) => app.request("/outlook/oauth/callback", {
           method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", cookie },
-          body: new URLSearchParams({ state, ...(cancel ? { error: "access_denied" } : { code: "mock-code" }) }),
+          body: new URLSearchParams({
+            state, ...(cancel ? { error: "access_denied", error_description: "private-tenant-detail" } : { code: "mock-code" }),
+          }),
         });
       };
       const canceled = await start();
-      expect((await canceled(true)).status).toBe(400);
+      const denied = await canceled(true);
+      expect(denied.status).toBe(400);
+      const message = await denied.text();
+      expect(message).toContain("ask your administrator");
+      expect(message).toContain("Try again from Matrix.");
+      expect(message).not.toContain("private-tenant-detail");
       const replay = await canceled();
       const expired = await start();
       await sql`UPDATE ${sql.id(schema, "matrix_outlook_attempts")} SET expires_at = now() - interval '1 minute'
