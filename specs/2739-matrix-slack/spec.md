@@ -8,7 +8,7 @@ Connect Apps keeps the `slack` service and the six existing actions. Matrix veri
 | `list_messages` | `conversations.history` | `channels:history`, `groups:history`, `im:history`, `mpim:history` |
 | `list_replies` | `conversations.replies` | `channels:history`, `groups:history`, `im:history`, `mpim:history` |
 | `search` | `search.messages` | `search:read` |
-| `send_message` | `chat.postMessage` | `chat:write` |
+| `send_message` | `chat.postMessage` for channel posts and replies | `chat:write` |
 | `react` | `reactions.add` | `reactions:write` |
 
 ## Matrix route authorization
@@ -24,6 +24,8 @@ Paths below share the `/api/integrations` prefix.
 | `POST /call`, `POST /read-call`, Matrix Core | Authenticate the owner or approved scoped caller and require the selected account. Validate the action arguments and consume exact approval for writes. Return a generic 403 when Slack denies permission. |
 
 Slack's regular OAuth v2 flow uses `user_scope`, an empty bot `scope`, a server-only client secret and the Matrix-owned browser consent state and cookie. `auth.test` must agree with the workspace and Slack user from the token exchange. Web and Electron return to Connect Apps after the completion page. Native Mobile returns on its existing Matrix deep link. A revoked user token marks only its account expired.
+
+To reply, pass the parent message's exact `ts` string as `params.thread_ts` on `/call` or `arguments.thread_ts` on Core `call_tool`. Omit the field for a channel post. Invalid or misplaced targets must fail before dispatch. A Core approval covers one destination, message and optional thread. Changing, adding or removing the thread requires a new approval. Read back with `list_replies` using the parent `ts`.
 
 Use a dedicated confidential Slack app with workspace installs, user-only scopes and token rotation disabled. Slack's `auth.revoke` revokes the non-rotating user authorization without requesting a workspace-wide uninstall. Matrix encrypts the user token at rest. Explicit refresh rechecks the credential and its identity. [OAuth v2](https://docs.slack.dev/authentication/installing-with-oauth/) · [Token revocation](https://docs.slack.dev/reference/methods/auth.revoke/) · [Token rotation and revocation behavior](https://docs.slack.dev/authentication/using-token-rotation/#uninstalling-apps)
 

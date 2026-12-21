@@ -123,6 +123,25 @@ describe("Slack in Connect Apps", () => {
     expect((await db.listConnectedServices(owner)).map(row => row.id)).toEqual([second.id]);
   });
 
+  it("never sends a channel post when the caller puts the reply target outside params", async () => {
+    const platform = fixture();
+    const connection = await connect(platform, "T001");
+    const call = { service: "slack", action: "send_message", connectionId: connection.id };
+    const params = { channel: "C001", text: "Reply" };
+    const target = "123.456000";
+    fetcher.mockClear().mockImplementation(async () => Response.json({ ok: true, channel: "C001", ts: "124.000" }));
+    for (const key of ["thread_ts", "threadTs", "ts"]) {
+      const response = await platform.send("/call", "POST", { ...call, params, [key]: target });
+      expect(response.status).toBe(400);
+      expect(fetcher).not.toHaveBeenCalled();
+    }
+    const reply = { ...params, thread_ts: target };
+    expect((await platform.send("/call", "POST", { ...call, params: reply, thread_ts: "321.654" })).status).toBe(400);
+    expect((await platform.send("/call", "POST", { ...call, params: reply })).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetcher.mock.lastCall?.[1]?.body))).toEqual(reply);
+  });
+
   it("returns a safe permission error on both action routes without expiring the grant", async () => {
     const platform = fixture();
     const connection = await connect(platform, "T001");

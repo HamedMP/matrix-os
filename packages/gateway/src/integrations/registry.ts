@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { SLACK_THREAD_READ_ACTION } from "./slack-thread-action.js";
+import { SLACK_THREAD_READ_ACTION, SLACK_THREAD_TIMESTAMP } from "./slack-thread-action.js";
 import { integrationWriteActions } from "./registry-writes.js";
 import { officeReadActions } from "./office-actions.js";
 import { INTEGRATION_PRESENTATION } from "@matrix-os/contracts/integration-marketplace";
@@ -555,11 +555,13 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     actions: {
       // chat.postMessage accepts a channel ID or public channel name.
       send_message: {
-        description: "Send a message to a channel",
+        description: "Send a channel message. For a reply, set thread_ts to the root message's ts.",
         risk: "write",
+        paramsSchema: z.strictObject({ channel: z.string(), text: z.string(), thread_ts: SLACK_THREAD_TIMESTAMP.optional() }),
         params: {
           channel: { type: "string", required: true },
           text: { type: "string", required: true },
+          thread_ts: { type: "string" },
         },
         directApi: {
           method: "POST",
@@ -567,6 +569,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           mapBody: (p) => ({
             channel: String(p.channel),
             text: String(p.text),
+            ...(p.thread_ts !== undefined ? { thread_ts: String(p.thread_ts) } : {}),
           }),
         },
       },
