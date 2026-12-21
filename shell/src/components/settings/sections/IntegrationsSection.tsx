@@ -4,6 +4,7 @@ import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
 import { parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import {
@@ -34,7 +35,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [appsUnavailable, setAppsUnavailable] = useState<"service" | "preview" | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState<{ service: string; stopWaiting?: () => void } | null>(null);
+  const connecting = signIn?.service ?? null;
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState<string | null>(null);
@@ -217,12 +219,12 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       pollTimeoutRef.current = null;
       if (list) setConnected(list);
       if (message) setError(message);
-      setConnecting(null);
+      setSignIn(null);
     };
     pendingConsent.current = { service: serviceId, connectionId, finish: settleConnect };
     const previousConnections = connected.map(connection => ({ ...connection }));
     let popup: Window | null = null;
-    setConnecting(serviceId);
+    setSignIn({ service: serviceId });
     setError(null);
     try {
       popup = window.open("about:blank", "_blank", "width=600,height=700");
@@ -262,13 +264,15 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       }
       const { url, attemptId } = started;
       const consentUrl = new URL(url);
-      const matrixConsent = isMatrixOutlookConsentUrl(serviceId, consentUrl.href, process.env.NEXT_PUBLIC_MATRIX_APP_URL);
-      if (consentUrl.protocol !== "https:" || ((connectionId || consentUrl.pathname === "/api/integrations/outlook/oauth/authorize") && !matrixConsent)) {
+      const outlook = isMatrixOutlookConsentUrl(serviceId, consentUrl.href, process.env.NEXT_PUBLIC_MATRIX_APP_URL);
+      if (consentUrl.protocol !== "https:" || ((connectionId || consentUrl.pathname === "/api/integrations/outlook/oauth/authorize") && !outlook)) {
         throw new Error("Invalid consent URL");
       }
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
+      // A declined Outlook callback leaves the inventory unchanged. Only end this attempt's local poll.
+      if (outlook) setSignIn({ service: serviceId, stopWaiting: () => settleConnect() });
 
       // Clear any existing poll before starting a new one
       if (pollRef.current) {
@@ -304,8 +308,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
             settleConnect(undefined, list);
             return;
           }
-          const syncRes = await fetch(`${GATEWAY}${matrixConsent ? "/api/integrations" : syncPath}`, {
-            method: matrixConsent ? "GET" : "POST",
+          const syncRes = await fetch(`${GATEWAY}${outlook ? "/api/integrations" : syncPath}`, {
+            method: outlook ? "GET" : "POST",
             signal: AbortSignal.timeout(10_000),
           });
           if (syncRes.ok) {
@@ -487,6 +491,17 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
           {refreshing ? "Refreshing..." : "Refresh"}
         </button> : null}
       </div>
+
+      {signIn?.stopWaiting ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 px-4 py-3">
+          <p role="status" className="text-sm text-muted-foreground">
+            Waiting for Outlook. If you canceled sign-in, close that window and stop waiting to try again.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={signIn.stopWaiting}>
+            Stop waiting
+          </Button>
+        </div>
+      ) : null}
 
       <GithubDeveloperIntegration active={active} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal}>
         {developer => {

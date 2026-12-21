@@ -8,6 +8,8 @@ Move Matrix's Outlook Mail and Outlook Calendar connections to a Matrix-owned Mi
 
 ## User journey
 
+In Web Desktop and Web Canvas, an owner who closes or declines Outlook sign-in can choose **Stop waiting** in Connect Apps and immediately try again. This stops the local wait for that attempt. It does not disconnect an account, revoke a grant or cancel a request already sent to Microsoft. Verify both Mail and Calendar. The saved connection must still work, and a delayed poll from the first attempt must not complete a later one.
+
 A user can connect Outlook Mail or Outlook Calendar from Connect Apps, complete Microsoft consent in the browser, and return to Matrix. Settings shows the verified Microsoft account and existing account label. The selected account works in Chat, Matrix Core MCP, agents, and existing app bindings. Users can refresh or disconnect it from the same surface.
 
 A user with a Pipedream-backed Outlook connection can reconnect it in place. The old connection stays usable until Matrix confirms that the new authorization belongs to the same Microsoft account and can perform the required actions. A cancelled, expired, failed, or wrong-account attempt preserves the existing binding. After a successful handoff, release the old Pipedream account with retryable cleanup. A user who prefers to leave can disconnect the legacy connection.
