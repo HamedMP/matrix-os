@@ -18,7 +18,7 @@ export function ConnectPendingBanner({
 }) {
   return (
     <div
-      className="mt-4 flex flex-col gap-2 rounded-xl border p-4"
+      className="sticky bottom-0 z-10 mt-4 flex flex-col gap-2 rounded-xl border p-4 shadow-sm"
       style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
     >
       <div className="flex items-center gap-2">
