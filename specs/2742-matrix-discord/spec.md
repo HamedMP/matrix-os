@@ -4,6 +4,8 @@
 
 An owner links their Discord identity with Matrix. They can list their guilds, discover channels that both they and the registered Matrix bot can view, read accessible guild channel history, and approve a bot-authored send. Discord's account OAuth grants membership reads. A Discord administrator installs the Matrix bot independently with the required channel permissions. The guild administrator can remove it at any time. Owner disconnect revokes the user grant and leaves the shared guild installation in place.
 
+In Web Connect Apps, an owner who closes the sign-in window can select **Stop waiting** and retry immediately. Discord shares this control with the Matrix-owned Google, Linear, Slack and GitHub flows. It ends only the local wait for that attempt. An earlier response cannot finish a newer attempt. Stopping the wait preserves the saved account and does not withdraw consent already submitted to the provider.
+
 ## Authority and failure handling
 
 | Path | Authority | Scope |
