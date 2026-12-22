@@ -55,7 +55,9 @@ export class SlackRepository {
   }
   async saveInstallation(
     input: Omit<SlackInstallation, "generation" | "state">,
-    options: { oauthStateHash?: string; ownerSlackUserId?: never } | { oauthStateHash: string; ownerSlackUserId: string } = {},
+    options: { oauthStateHash?: string; ownerSlackUserId?: never; refreshWorkspace?: never }
+      | { oauthStateHash: string; ownerSlackUserId?: never; refreshWorkspace: true }
+      | { oauthStateHash: string; ownerSlackUserId: string; refreshWorkspace?: never } = {},
   ): Promise<OAuthOwnerBinding | undefined> {
     const { oauthStateHash, ownerSlackUserId } = options;
     const work = async (trx: Kysely<SlackDatabase>) => {
@@ -68,11 +70,30 @@ export class SlackRepository {
           .where("app_id", "=", input.appId).where("organization_id", "=", input.organizationId).where("actor_id", "=", input.installedBy)
           .where("consumed_at", "is not", null).where("expires_at", ">", this.now()).returning("installation_generations").executeTakeFirst();
         if (!permit?.installation_generations) throw new SlackRepositoryError("conflict");
-        const current = await trx.selectFrom("slack_installations").select(["generation", "organization_id"])
+        const current = await trx.selectFrom("slack_installations").select(["generation", "organization_id", "state"])
           .where("app_id", "=", input.appId).where("team_id", "=", input.teamId).executeTakeFirst();
         const captured = Object.hasOwn(permit.installation_generations, input.teamId) ? permit.installation_generations[input.teamId] : undefined;
         if (current ? current.organization_id !== input.organizationId || captured !== current.generation : captured !== undefined) {
           throw new SlackRepositoryError("conflict");
+        }
+        if (options.refreshWorkspace && current?.state === "active") {
+          // Refresh credentials, not the authority pinned by each employee's private Chat.
+          // A different bot must go through explicit removal and a fresh installation.
+          const refreshed = await trx.updateTable("slack_installations")
+            .set({ encrypted_bot_token: input.encryptedBotToken, installed_by: input.installedBy, updated_at: this.now() })
+            .where("app_id", "=", input.appId).where("team_id", "=", input.teamId)
+            .where("organization_id", "=", input.organizationId).where("bot_user_id", "=", input.botUserId)
+            .where("generation", "=", current.generation).where("state", "=", "active")
+            .returning("generation").executeTakeFirst();
+          if (!refreshed) throw new SlackRepositoryError("conflict");
+          // Generation stays stable for delivery. Fence other pending or in-flight
+          // callbacks for this workspace without invalidating consent for other teams.
+          await trx.updateTable("slack_oauth_states")
+            .set({ installation_generations: sql`installation_generations - ${input.teamId}::text` })
+            .where("app_id", "=", input.appId).where("organization_id", "=", input.organizationId)
+            .where("expires_at", ">", this.now())
+            .where(sql<boolean>`installation_generations ? ${input.teamId}::text`).execute();
+          return undefined;
         }
       }
       const saved = await trx.insertInto("slack_installations").values({ app_id: input.appId, team_id: input.teamId,

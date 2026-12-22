@@ -1,5 +1,5 @@
 "use client";
-import { SlackInstallPanel, WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { SlackInstallPanel, WhatsAppSettingsPanel } from "@matrix-os/ui/messaging";
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";

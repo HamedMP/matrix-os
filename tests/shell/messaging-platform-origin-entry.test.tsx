@@ -10,10 +10,6 @@ vi.mock("../../desktop/src/renderer/src/stores/connection", () => ({ useConnecti
 vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({ invoke }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "synthetic-owner", sessionId: "synthetic-session", getToken: async () => "synthetic-token" }) }));
 vi.mock("@/lib/self-host-mode", () => ({ isSelfHostedRuntime: () => false }));
-vi.mock("@matrix-os/ui", async () => ({
-  ...await import("../../packages/ui/src/messaging/WhatsAppSettingsPanel"),
-  ...await import("../../packages/ui/src/messaging/SlackInstallPanel"),
-}));
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.clearAllMocks(); state.platformHost = "https://messaging-stage.example.com"; });
 
 it("keeps Electron platform links disabled until main-owned authority is available", async () => {

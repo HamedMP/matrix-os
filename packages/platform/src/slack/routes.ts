@@ -222,7 +222,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     try {
       const ownerBinding = await options.repository.saveInstallation({ ...installed, organizationId: state.organizationId, installedBy: actorId,
         encryptedBotToken: encryptSlackToken(installed.botToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`) },
-      owner?.success ? { oauthStateHash: hash, ownerSlackUserId: owner.data } : { oauthStateHash: hash });
+      owner?.success ? { oauthStateHash: hash, ownerSlackUserId: owner.data } : { oauthStateHash: hash, refreshWorkspace: true });
       return c.json({ connected: true, teamId: installed.teamId, ...(dev && ownerBinding ? { ownerBinding } : {}) });
     } catch (error: unknown) { return repositoryFailure(c, error); }
   }

@@ -51,8 +51,15 @@ install or employee link alone does not establish Gateway delivery.
 
 Keep the existing test application, workspace installation, signing keys and
 tagged OAuth and Events URLs. For #2275 the callback stays on `pr-3613`.
-The runtime handles are distinct `pv-2275-<8 lowercase hex>` values. Reinstalling
-would advance the installation generation and invalidate subscriptions.
+The runtime handles are distinct `pv-2275-<8 lowercase hex>` values.
+
+Repeating Add to Slack for an active shared installation refreshes its encrypted
+credential only when the app, team, organization and bot user still match.
+The delivery generation stays stable. Existing employee links and approved
+subscriptions continue to route to their own private Chats. A pending or
+in-flight consent from before the refresh can no longer overwrite that team's
+credential. Consent for other teams remains valid. Removing the installation
+still revokes access. A fresh installation never restores the old links.
 
 1. Verify the final commit on the registered bundle, both running computers
    and the isolated Platform image. Obtain each machine's status, public IPv4,
@@ -93,6 +100,7 @@ Each Gateway must read its own identity from `/internal/slack/workspace-source`
 using its handle and Slack bearer. Verify delivery at the corresponding signed
 `/api/internal/slack/workspace-event` receiver. A successful response alone
 does not prove an Agent Chat received a result. Check both private Chats
-before and after unlinking A. Remove revoked machines from the approved roster
+after repeating Add to Slack and again after unlinking A. Expect two eligible
+subscriptions after refresh and only B after unlink. Remove revoked machines from the approved roster
 or retire their isolated rows promptly. Registration never updates an existing
 machine, revives a deleted one or extends the original 72-hour lifetime.

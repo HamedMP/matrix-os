@@ -48,7 +48,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-it.for(["public", "private", "shared-preview"] as const)("%s channel summary isolation and unlink", { timeout: 60_000 }, async (visibility, { task }) => {
+it.for(["public", "private", "shared-preview"] as const)("%s channel summary isolation after reauthorization and unlink", { timeout: 60_000 }, async (visibility, { task }) => {
   const restricted = visibility !== "public";
   const shared = visibility === "shared-preview";
   const scopes = shared ? SLACK_SHARED_PREVIEW_BOT_SCOPES : SLACK_BOT_SCOPES;
@@ -70,6 +70,7 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
   // Exercise the production Slack API adapter. Only Slack's HTTP responses are simulated here.
   const challenges: Array<{ dm: string; text: string }> = [];
   const exchanges: string[] = [];
+  let botToken = "xoxb-fixture-bot-token";
   const unexpected: string[] = [];
   const slackFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -78,14 +79,15 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
     if (url.origin !== "https://slack.com") throw new Error("Unexpected Slack provider");
     if (url.pathname === "/api/oauth.v2.access") {
       exchanges.push(params.get("code") ?? "");
+      if (params.get("code") === "fixture-reauthorize") botToken = "xoxb-fixture-renewed-token";
       expect(params.get("redirect_uri")).toBe(config.publicBaseUrl + "/api/slack/oauth/callback");
       return Response.json({
         ok: true, app_id: workspace.appId, team: { id: workspace.teamId }, bot_user_id: "UBOT",
-        access_token: "xoxb-fixture-bot-token", token_type: "bot", scope: scopes.join(","),
+        access_token: botToken, token_type: "bot", scope: scopes.join(","),
         authed_user: { id: alpha.slackUserId },
       });
     }
-    expect(request.headers.get("authorization")).toBe("Bearer xoxb-fixture-bot-token");
+    expect(request.headers.get("authorization")).toBe(`Bearer ${botToken}`);
     const channel = channels.find(item => item.id === params.get("channel"));
     switch (url.pathname) {
       case "/api/chat.postMessage":
@@ -223,7 +225,9 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
     const gateway = new Hono();
     gateways.set(origin, gateway);
     cleanup.push(registerOwnerSlack({
-      app: gateway, ownerId, token, now, summaries, startDrain: false,
+      // The real home transport signs at dispatch time. Verify on that same clock,
+      // even when setting up both databases takes longer than the allowed skew.
+      app: gateway, ownerId, token, summaries, startDrain: false,
       authority: { authorize: async () => { throw new Error("Summary has no collaboration authority"); } },
     }).close);
     const instruction = `Summarize new messages from #${channel.name} in English in this private Chat.`;
@@ -283,6 +287,21 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
   };
   if (restricted) expect(crossChannelAccess).toEqual({ alphaReadsBeta: false, betaReadsAlpha: false });
 
+  // Repeat Add to Slack after both owners saved their rules. Do not rediscover or resubscribe.
+  const repeat = await start(admin);
+  if (repeat.status !== "ready") throw new Error("Expected administrator consent URL");
+  const state = new URL(repeat.url).searchParams.get("state")!;
+  const renewal = { state, code: "fixture-reauthorize" };
+  expect(await finishSlackOAuth(renewal, admin, shellFetch)).toBe("connected");
+  expect(await finishSlackOAuth(renewal, admin, shellFetch)).toBe("expired");
+  const renewed = await platform.repository.getInstallation(workspace.appId, workspace.teamId);
+  expect(renewed).toMatchObject({ generation: installed!.generation, state: "active", botUserId: installed!.botUserId });
+  const afterRenewal = await platform.repository.listWorkspaceSubscriptions(renewed!);
+  expect(afterRenewal).toEqual(subscriptions);
+  expect(renewed!.encryptedBotToken).not.toBe(installed!.encryptedBotToken);
+  expect(await a.canRead(aGrant!)).toBe(true);
+  expect(await b.canRead(bGrant!)).toBe(true);
+
   const inputs: Array<{ eventId: string; sender: string; channelId: string; marker: string }> = [];
   function send(offset: number, recipient: TestOwner, sender: TestOwner, marker: string) {
     const eventId = `EvRabbit${offset}`;
@@ -324,10 +343,10 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
   expect(revoke.status).toBe(204);
   expect(await platform.repository.getLink(workspace.appId, workspace.teamId, alpha.slackUserId)).toBeNull();
   expect(await platform.repository.getLink(workspace.appId, workspace.teamId, beta.slackUserId)).toMatchObject({ actorId: beta.ownerId });
-  expect(await platform.repository.getInstallation(workspace.appId, workspace.teamId)).toEqual(installed);
+  expect(await platform.repository.getInstallation(workspace.appId, workspace.teamId)).toEqual(renewed);
   expect(await installationCount()).toBe(1);
 
-  const survivors = await platform.repository.listWorkspaceSubscriptions(installed!);
+  const survivors = await platform.repository.listWorkspaceSubscriptions(renewed!);
   expect(survivors).toEqual([bGrant]);
   const accessAfterUnlink = { alpha: await a.canRead(aGrant!), beta: await b.canRead(bGrant!) };
   expect(accessAfterUnlink).toEqual({ alpha: false, beta: true });
@@ -358,14 +377,15 @@ it.for(["public", "private", "shared-preview"] as const)("%s channel summary iso
   }
   // The two connect DMs were the only Slack writes. Neither summary nor unlink permits a reply or reaction.
   expect(challenges.map(message => message.dm)).toEqual([alpha.dm, beta.dm]);
-  expect(exchanges).toEqual(["fixture-code"]);
+  expect(exchanges).toEqual(["fixture-code", "fixture-reauthorize"]);
   expect(unexpected).toEqual([]);
 
   // Machine-readable synthetic receipts for the JSON reporter. Never include OAuth or DM challenge material.
   Object.assign(task.meta, { fixture: {
     visibility, crossChannelAccess, dispatches,
     installationCount: await installationCount(), exchanges: exchanges.length, connectDMs: challenges.length,
-    subscriptionsBefore: subscriptions.length, subscriptionsAfter: survivors.length, accessAfterUnlink, inputs,
+    subscriptionsBefore: subscriptions.length, subscriptionsAfterRenewal: afterRenewal.length,
+    subscriptionsAfter: survivors.length, accessAfterUnlink, inputs,
     alpha: { chatId: alpha.chatId, receipts: await a.receipts() },
     beta: { chatId: beta.chatId, receipts: await b.receipts() },
   } });

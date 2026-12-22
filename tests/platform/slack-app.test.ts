@@ -214,6 +214,43 @@ describe("Slack app ingress", () => {
     callback=await startOAuth();api.exchangeCode.mockImplementationOnce(async()=>{admin=false;return {appId:"A123",teamId:"T123",botUserId:"UBOT",botToken:"secret"};});expect((await app.request(callback)).status).toBe(403);
     expect((await repo.getInstallation("A123","T123"))?.generation).toBe(1);
   });
+  it("rejects an older workspace callback after refresh without cancelling another team's consent", async () => {
+    const stale = await startOAuth();
+    const other = await startOAuth();
+    expect((await app.request(await startOAuth())).status).toBe(200);
+    const renewed = await repo.getInstallation("A123", "T123");
+    expect((await app.request(stale)).status).toBe(409);
+    expect(await repo.getInstallation("A123", "T123")).toEqual(renewed);
+    api.exchangeCode.mockResolvedValueOnce({ appId: "A123", teamId: "T999", botUserId: "UOTHER", botToken: "other" });
+    expect((await app.request(other)).status).toBe(200);
+    expect(await repo.getInstallation("A123", "T999")).toMatchObject({ state: "active", generation: 1 });
+  });
+  it("rejects a delayed exchange after a newer authorization has already committed", async () => {
+    const pending = await startOAuth();
+    const winner = await startOAuth();
+    let committed: Awaited<ReturnType<typeof repo.getInstallation>> = null;
+    api.exchangeCode.mockImplementationOnce(async () => {
+      expect((await app.request(winner)).status).toBe(200);
+      committed = await repo.getInstallation("A123", "T123");
+      return { appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "stale" };
+    });
+    expect((await app.request(pending)).status).toBe(409);
+    expect(committed).toMatchObject({ generation: 1, state: "active" });
+    expect(await repo.getInstallation("A123", "T123")).toEqual(committed);
+  });
+  it("starts a fresh installation after removal without restoring a prior employee link", async () => {
+    await linkEmployee();
+    expect((await mutation("/api/slack/workspaces/T123", "DELETE")).status).toBe(204);
+    expect((await app.request(await startOAuth())).status).toBe(200);
+    expect(await repo.getInstallation("A123", "T123")).toMatchObject({ state: "active", generation: 3 });
+    expect(await repo.getLink("A123", "T123", "U123")).toBeNull();
+  });
+  it("does not silently replace a different bot during workspace reauthorization", async () => {
+    const original = await repo.getInstallation("A123", "T123");
+    api.exchangeCode.mockResolvedValueOnce({ appId: "A123", teamId: "T123", botUserId: "UOTHER", botToken: "other" });
+    expect((await app.request(await startOAuth())).status).toBe(409);
+    expect(await repo.getInstallation("A123", "T123")).toEqual(original);
+  });
   it("returns bounded generic errors for raced OAuth consumption and database failures",async()=>{
     for(const error of [new SlackRepositoryError("capacity"),new SlackRepositoryError("forbidden"),new Error("private-database-path"),"private-database-path"]){
       const callback=await startOAuth();const spy=vi.spyOn(repo,"consumeOAuthState").mockRejectedValueOnce(error);const response=await app.request(callback);spy.mockRestore();
