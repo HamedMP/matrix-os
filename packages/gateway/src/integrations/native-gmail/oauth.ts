@@ -231,7 +231,8 @@ export class NativeGmailOAuthManager {
           body: new URLSearchParams({ token: credentials.refreshToken }) });
         const alreadyRevoked = response.status === 400 &&
           z.object({ error: z.literal("invalid_token") }).safeParse(this.parse(response.body)).success;
-        if (!alreadyRevoked && (response.status !== 200 || response.body.trim() !== "")) throw new NativeGmailOAuthError();
+        // RFC 7009 section 2.2 confirms revocation by status. Google may return {}.
+        if (response.status !== 200 && !alreadyRevoked) throw new NativeGmailOAuthError();
         if (!await this.options.store.remove(lease, new Date(this.now()))) throw new NativeGmailOAuthError();
         return true;
       } finally { await this.options.store.releaseLease(lease); }
