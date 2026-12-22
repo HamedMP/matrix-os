@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withAccountDeletionOwnerLock } from '../../packages/platform/src/account-deletion/admission.js';
 import { createPlatformDb, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createPurchaseGuardWorld, HOUR, OWNER, type PurchaseGuardWorld } from './app-store-purchase-guard-world.js';
+import { signAppStoreJws, transactionPayload } from './app-store-test-chain.js';
 
 /**
  * The purchase guards of spec 2796 on actual PostgreSQL, where requests from
@@ -208,6 +209,43 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('App Store purchase guard
       expect((await release(next.body.intentId)).body).toEqual({ released: true, reopenedIntentId: pending.body.intentId });
     });
 
+    it('closes a purchase Apple charged that this account could not take, so the device and the server agree', async () => {
+      const pending = await world.intent();
+      const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      // The replacement is bought on another Apple ID; then Apple approves the first one too.
+      const starter = await world.purchase({
+        transactionId: '2000000900000002', originalTransactionId: '2000000900000002',
+        productId: 'com.matrixos.mobile.plan.starter.monthly',
+      });
+      expect((await world.post('/app-store/transactions', { signedTransaction: starter, intentId: replacement.body.intentId })).body.status)
+        .toBe('active');
+
+      expect(await world.post('/app-store/transactions', { signedTransaction: await world.purchase(), intentId: pending.body.intentId }))
+        .toMatchObject({ status: 409, body: { code: 'billed_elsewhere' } });
+      expect(Object.fromEntries((await world.intents()).map((intent) => [intent.intent_id, intent.status]))).toEqual({
+        [pending.body.intentId as string]: 'refused', [replacement.body.intentId as string]: 'fulfilled',
+      });
+    });
+
+    it('holds the replaced purchase again when Apple charged the replacement and this account could not take it', async () => {
+      const current = await world.post('/app-store/transactions', { signedTransaction: await world.purchase({
+        transactionId: '2000000900000003', originalTransactionId: '2000000900000003',
+        productId: 'com.matrixos.mobile.plan.starter.monthly',
+      }) });
+      expect(current.body.status).toBe('active');
+      const pending = await world.intent({ originalTransactionId: '2000000900000003' });
+      const replacement = await world.intent({ planSlug: 'matrix_max', replacesIntentId: pending.body.intentId, originalTransactionId: '2000000900000003' });
+      // Bought on another Apple ID, so it is a second subscription this account cannot take.
+      const elsewhere = await world.purchase({ productId: 'com.matrixos.mobile.plan.max.monthly' });
+      expect(await world.post('/app-store/transactions', { signedTransaction: elsewhere, intentId: replacement.body.intentId }))
+        .toMatchObject({ status: 409, body: { code: 'billed_elsewhere' } });
+
+      expect(Object.fromEntries((await world.intents()).map((intent) => [intent.intent_id, intent.status]))).toMatchObject({
+        [pending.body.intentId as string]: 'open', [replacement.body.intentId as string]: 'refused',
+      });
+      expect((await world.intent({ originalTransactionId: '2000000900000003' })).body.code).toBe('purchase_in_progress');
+    });
+
     it('does not hold again for a replaced purchase that has since arrived', async () => {
       const pending = await world.intent();
       const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
@@ -216,6 +254,43 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('App Store purchase guard
         .body.status).toBe('active');
 
       expect((await release(replacement.body.intentId)).body).toEqual({ released: true, reopenedIntentId: null });
+    });
+  });
+
+  describe('two accounts claim one purchase that has no account', () => {
+    /** Waits until `count` connections of this database wait on any lock. */
+    async function blocked(count: number) {
+      await vi.waitFor(async () => {
+        const { rows } = await sql<{ waiting: number }>`
+          SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND datname = current_database()
+        `.execute(db.executor);
+        expect(rows[0]!.waiting).toBe(count);
+      }, { timeout: 10_000, interval: 20 });
+    }
+
+    it('links it to the first and tells the second it belongs to another account, without failing either', async () => {
+      world.apple.subscriptions.set('2000000900000001', transactionPayload());
+      const unowned = await signAppStoreJws(transactionPayload());
+      const [phone, tablet] = [world.platformInstance(), world.platformInstance()];
+      const claim = (device: typeof phone, owner: string) =>
+        device.post('/app-store/restore', { signedTransactions: [unowned], claim: true }, owner);
+
+      // The first claim records the purchase and then waits to store the subscription;
+      // the second reads before the first commits, so both try to record it.
+      const releaseTable = await holdLock(async (trx) => {
+        await sql`LOCK TABLE app_store_subscriptions IN SHARE ROW EXCLUSIVE MODE`.execute(trx.executor);
+      });
+      const first = claim(phone, OWNER);
+      await blocked(1);
+      const second = claim(tablet, 'user_appstoreother');
+      await blocked(2);
+      await releaseTable();
+
+      const answers = await Promise.all([first, second]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(answers.map((answer) => [answer.body.restored, answer.body.linkedElsewhere])).toEqual([[1, 0], [0, 1]]);
+      expect(await world.subscriptions()).toMatchObject([{ clerk_user_id: OWNER }]);
     });
   });
 

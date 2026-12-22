@@ -148,12 +148,27 @@ async function planRefusal(trx: PlatformDB, owner: string, request: PlanRequest,
 }
 
 /**
- * Gives back an intent StoreKit proved was not bought. If it replaced intents
- * whose purchase can still arrive, the newest of them holds the place again:
- * walking back, an intent given back before is passed over, and one that
- * arrived (`fulfilled`, `refused`) or lapsed ends the walk. One that lapsed
- * means the older ones have too, since each lasts 24 hours from its own start.
+ * Once the outstanding intent ends without its purchase holding the place
+ * (given back, or charged and refused), the newest intent it replaced whose
+ * purchase can still arrive holds it again. Walking back from `replaced`, an
+ * intent given back before is passed over, and one that arrived (`fulfilled`,
+ * `refused`) or lapsed ends the walk: when one lapsed the older ones have too,
+ * since each lasts 24 hours from its own start. Runs under the owner lock.
  */
+export async function reopenReplacedAppStoreIntent(trx: PlatformDB, input: {
+  clerkUserId: string;
+  replaced: string | null;
+  now: Date;
+}): Promise<string | null> {
+  const chain = input.replaced ? await replacedChain(trx, input.clerkUserId, input.replaced) : [];
+  const holder = chain.find((intent) => intent.status !== 'released');
+  if (!holder || holder.status !== 'replaced' || holder.expires_at <= input.now) return null;
+  await trx.executor.updateTable('app_store_purchase_intents').set({ status: 'open' })
+    .where('intent_id', '=', holder.intent_id).where('status', '=', 'replaced').execute();
+  return holder.intent_id;
+}
+
+/** Gives back an intent StoreKit proved was not bought; see `reopenReplacedAppStoreIntent`. */
 export async function releaseAppStorePlanIntent(db: PlatformDB, input: {
   clerkUserId: string;
   intentId: string;
@@ -167,11 +182,7 @@ export async function releaseAppStorePlanIntent(db: PlatformDB, input: {
       .where('kind', '=', 'plan').where('status', '=', 'open')
       .returning('replaces_intent_id').executeTakeFirst();
     if (!released) return { released: false, reopenedIntentId: null };
-    const chain = released.replaces_intent_id ? await replacedChain(trx, owner, released.replaces_intent_id) : [];
-    const holder = chain.find((intent) => intent.status !== 'released');
-    if (!holder || holder.status !== 'replaced' || holder.expires_at <= input.now) return { released: true, reopenedIntentId: null };
-    await trx.executor.updateTable('app_store_purchase_intents').set({ status: 'open' })
-      .where('intent_id', '=', holder.intent_id).where('status', '=', 'replaced').execute();
-    return { released: true, reopenedIntentId: holder.intent_id };
+    const reopenedIntentId = await reopenReplacedAppStoreIntent(trx, { clerkUserId: owner, replaced: released.replaces_intent_id, now: input.now });
+    return { released: true, reopenedIntentId };
   });
 }

@@ -7,6 +7,7 @@ import { ownerOnFreePlan } from '../free-tier/free-checkout-guard.js';
 import { subscriptionStateFromTransaction } from './apple-state.js';
 import { appStoreCreditEntryId } from './credit-refunds.js';
 import { setAppStoreRegionOnce } from './region-choice.js';
+import { reopenReplacedAppStoreIntent } from './intent-reservation.js';
 import { findAppStoreTokenOwner, lockAppStoreOwner } from './store.js';
 import {
   applyAppStoreEntitlement,
@@ -59,6 +60,29 @@ class Refusal extends Error {
     this.name = 'AppStoreFulfillmentRefusal';
   }
 }
+
+/**
+ * Closes the intent a purchase was bought with when Apple charged and this
+ * account could not take it: that purchase has arrived, so the intent holds
+ * nothing any more, and the app drops it too. When it was the outstanding
+ * one, an intent it replaced whose purchase can still arrive holds the place
+ * again, as when the app gives one back.
+ */
+async function closeChargedIntent(trx: PlatformDB, input: AppStoreFulfillmentInput): Promise<void> {
+  if (!input.intentId) return;
+  const intent = await trx.executor.selectFrom('app_store_purchase_intents').select(['status', 'replaces_intent_id'])
+    .where('intent_id', '=', input.intentId).where('clerk_user_id', '=', input.clerkUserId).where('kind', '=', 'plan')
+    .executeTakeFirst();
+  if (intent?.status !== 'open' && intent?.status !== 'replaced') return;
+  await trx.executor.updateTable('app_store_purchase_intents').set({ status: 'refused' })
+    .where('intent_id', '=', input.intentId).execute();
+  if (intent.status === 'open') {
+    await reopenReplacedAppStoreIntent(trx, { clerkUserId: input.clerkUserId, replaced: intent.replaces_intent_id, now: input.now });
+  }
+}
+
+/** Refusals of a purchase Apple charged that this account cannot take. */
+const CHARGED_REFUSALS: ReadonlySet<AppStoreFulfillment> = new Set(['linked_to_another_account', 'invalid_purchase', 'billed_elsewhere']);
 
 /** Marks the intent the app named fulfilled; its region (if any) is where the computer goes. */
 function fulfillIntent(trx: PlatformDB, input: AppStoreFulfillmentInput): Promise<string | null> {
@@ -145,6 +169,7 @@ async function applyPlan(trx: PlatformDB, input: AppStoreFulfillmentInput, optio
     pages.length = pagesBefore;
     await trx.executor.updateTable('app_store_transactions').set({ outcome: 'refused', updated_at: input.now })
       .where('transaction_id', '=', input.transaction.transactionId).execute();
+    await closeChargedIntent(trx, input);
     return 'billed_elsewhere';
   }
 }
@@ -196,52 +221,73 @@ async function adoptNamedIntentRegion(trx: PlatformDB, input: AppStoreFulfillmen
   });
 }
 
-/** Fulfills one transaction; see `AppStoreFulfillmentOutcome`. */
+/**
+ * Fulfills one transaction; see `AppStoreFulfillmentOutcome`. A refusal undoes
+ * everything the attempt wrote, except that a charged purchase the app sent
+ * with its intent closes that intent (`closeChargedIntent`).
+ */
 export async function fulfillAppStoreTransaction(
   db: PlatformDB,
   input: AppStoreFulfillmentInput,
 ): Promise<AppStoreFulfillmentOutcome> {
+  const { clerkUserId } = input;
+  return transactionWithPages(db, async (trx, pages): Promise<AppStoreFulfillmentOutcome> => {
+    await lockAppStoreOwner(trx, clerkUserId);
+    await sql`SAVEPOINT app_store_fulfillment`.execute(trx.executor);
+    try {
+      return await fulfillLocked(trx, input, pages);
+    } catch (err: unknown) {
+      if (!(err instanceof Refusal)) throw err;
+      await sql`ROLLBACK TO SAVEPOINT app_store_fulfillment`.execute(trx.executor);
+      pages.length = 0;
+      if (CHARGED_REFUSALS.has(err.result)) await closeChargedIntent(trx, input);
+      return { result: err.result, claimed: false, notApplied: false };
+    }
+  });
+}
+
+async function fulfillLocked(trx: PlatformDB, input: AppStoreFulfillmentInput, pages: SupportPages): Promise<AppStoreFulfillmentOutcome> {
   const { clerkUserId, transaction, now } = input;
   if (transaction.appAccountToken) {
-    const tokenOwner = await findAppStoreTokenOwner(db, transaction.appAccountToken);
-    if (!tokenOwner) return { result: 'invalid_purchase', claimed: false, notApplied: false };
-    if (tokenOwner !== clerkUserId) return { result: 'linked_to_another_account', claimed: false, notApplied: false };
+    const tokenOwner = await findAppStoreTokenOwner(trx, transaction.appAccountToken);
+    if (!tokenOwner) throw new Refusal('invalid_purchase');
+    if (tokenOwner !== clerkUserId) throw new Refusal('linked_to_another_account');
   }
-  try {
-    return await transactionWithPages(db, async (trx, pages): Promise<AppStoreFulfillmentOutcome> => {
-      await lockAppStoreOwner(trx, clerkUserId);
-      const owner = await linkedAppStoreOwner(trx, transaction.originalTransactionId);
-      if (owner !== undefined && owner !== clerkUserId) throw new Refusal('linked_to_another_account');
-      const claimed = !transaction.appAccountToken && owner === undefined;
-      // Only the owner's answer to the app's question links a purchase that has no account yet.
-      if (claimed && !input.claim) throw new Refusal('unclaimed');
-      const recorded = await trx.executor.selectFrom('app_store_transactions').select('outcome')
-        .where('transaction_id', '=', transaction.transactionId).executeTakeFirst();
-      if (recorded) return fulfillRecorded(trx, input, recorded.outcome, pages);
-      const freeOwner = transaction.product.kind === 'plan' && await ownerOnFreePlan(trx, clerkUserId);
-      await trx.executor.insertInto('app_store_transactions').values({
-        transaction_id: transaction.transactionId,
-        original_transaction_id: transaction.originalTransactionId,
-        clerk_user_id: clerkUserId,
-        product_id: transaction.product.productId,
-        kind: transaction.product.kind === 'plan' ? 'subscription' : 'credit',
-        credit_pack: transaction.product.kind === 'credit' ? transaction.product.pack : null,
-        intent_id: input.intentId ?? null,
-        purchase_date: transaction.purchasedAt,
-        revocation_date: transaction.revokedAt,
-        environment: transaction.environment,
-        outcome: transaction.revokedAt ? 'revoked' : freeOwner ? 'refused'
-          : transaction.product.kind === 'credit' ? 'credited' : 'fulfilled',
-        last_signed_at: transaction.signedAt,
-        created_at: now,
-        updated_at: now,
-      }).execute();
-      if (transaction.product.kind === 'credit') return { result: await applyCredit(trx, input), claimed, notApplied: false };
-      const result = await applyPlan(trx, input, { claimed, freeOwner, pages, pageSupport: true });
-      return { result, claimed, notApplied: result === 'pending' || result === 'billed_elsewhere' };
-    });
-  } catch (err: unknown) {
-    if (err instanceof Refusal) return { result: err.result, claimed: false, notApplied: false };
-    throw err;
+  const owner = await linkedAppStoreOwner(trx, transaction.originalTransactionId);
+  if (owner !== undefined && owner !== clerkUserId) throw new Refusal('linked_to_another_account');
+  const claimed = !transaction.appAccountToken && owner === undefined;
+  // Only the owner's answer to the app's question links a purchase that has no account yet.
+  if (claimed && !input.claim) throw new Refusal('unclaimed');
+  const recorded = await trx.executor.selectFrom('app_store_transactions').select('outcome')
+    .where('transaction_id', '=', transaction.transactionId).executeTakeFirst();
+  if (recorded) return fulfillRecorded(trx, input, recorded.outcome, pages);
+  const freeOwner = transaction.product.kind === 'plan' && await ownerOnFreePlan(trx, clerkUserId);
+  // Two accounts can claim one purchase that has no account at once, each under
+  // its own lock: the first records it, and the other is told whose it is.
+  const inserted = await trx.executor.insertInto('app_store_transactions').values({
+    transaction_id: transaction.transactionId,
+    original_transaction_id: transaction.originalTransactionId,
+    clerk_user_id: clerkUserId,
+    product_id: transaction.product.productId,
+    kind: transaction.product.kind === 'plan' ? 'subscription' : 'credit',
+    credit_pack: transaction.product.kind === 'credit' ? transaction.product.pack : null,
+    intent_id: input.intentId ?? null,
+    purchase_date: transaction.purchasedAt,
+    revocation_date: transaction.revokedAt,
+    environment: transaction.environment,
+    outcome: transaction.revokedAt ? 'revoked' : freeOwner ? 'refused'
+      : transaction.product.kind === 'credit' ? 'credited' : 'fulfilled',
+    last_signed_at: transaction.signedAt,
+    created_at: now,
+    updated_at: now,
+  }).onConflict((oc) => oc.column('transaction_id').doNothing()).returning('transaction_id').executeTakeFirst();
+  if (!inserted) {
+    const first = await trx.executor.selectFrom('app_store_transactions').select(['clerk_user_id', 'outcome'])
+      .where('transaction_id', '=', transaction.transactionId).executeTakeFirstOrThrow();
+    if (first.clerk_user_id !== clerkUserId) throw new Refusal('linked_to_another_account');
+    return fulfillRecorded(trx, input, first.outcome, pages);
   }
+  if (transaction.product.kind === 'credit') return { result: await applyCredit(trx, input), claimed, notApplied: false };
+  const result = await applyPlan(trx, input, { claimed, freeOwner, pages, pageSupport: true });
+  return { result, claimed, notApplied: result === 'pending' || result === 'billed_elsewhere' };
 }
