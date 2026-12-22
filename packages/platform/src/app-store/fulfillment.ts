@@ -6,6 +6,7 @@ import { getActiveUserMachineByClerkId, type PlatformDB } from '../db.js';
 import { ownerOnFreePlan } from '../free-tier/free-checkout-guard.js';
 import { subscriptionStateFromTransaction } from './apple-state.js';
 import { appStoreCreditEntryId } from './credit-refunds.js';
+import { setAppStoreRegionOnce } from './region-choice.js';
 import { findAppStoreTokenOwner, lockAppStoreOwner } from './store.js';
 import {
   applyAppStoreEntitlement,
@@ -64,7 +65,8 @@ function fulfillIntent(trx: PlatformDB, input: AppStoreFulfillmentInput): Promis
   if (!input.intentId) return Promise.resolve(null);
   return fulfillAppStoreIntent(trx, {
     clerkUserId: input.clerkUserId, productId: input.transaction.product.productId,
-    transactionId: input.transaction.transactionId, intentId: input.intentId, now: input.now,
+    transactionId: input.transaction.transactionId, purchasedAt: input.transaction.purchasedAt,
+    intentId: input.intentId, now: input.now,
   });
 }
 
@@ -151,7 +153,9 @@ async function applyPlan(trx: PlatformDB, input: AppStoreFulfillmentInput, optio
  * A transaction already on record, delivered again (StoreKit until the app
  * finishes it, Restore, or the app after Apple's notification).
  *
- * - Applied, refunded, or a credit pack: done, so the app can finish it.
+ * - Applied, refunded, or a credit pack: done, so the app can finish it. When
+ *   the app names its intent and Apple's notification recorded the purchase
+ *   first without a region, that intent's region is set now.
  * - Refused (Apple charged, this account could not take it): checked again,
  *   because the reason may be gone (the free computer was removed). If it now
  *   applies, it is recorded as applied; if not, the answer is the one given
@@ -163,6 +167,7 @@ async function fulfillRecorded(
 ): Promise<AppStoreFulfillmentOutcome> {
   const { clerkUserId, transaction, now } = input;
   if (outcome !== 'refused' || transaction.product.kind !== 'plan') {
+    if (transaction.product.kind === 'plan' && input.intentId) await adoptNamedIntentRegion(trx, input, pages);
     return { result: 'already_processed', claimed: false, notApplied: false };
   }
   const freeOwner = await ownerOnFreePlan(trx, clerkUserId);
@@ -179,6 +184,16 @@ async function fulfillRecorded(
     return { result, claimed: false, notApplied: false };
   }
   return { result: freeOwner ? 'pending' : 'billed_elsewhere', claimed: false, notApplied: true };
+}
+
+/** The intent the app names can still place a computer Apple's notification left without a region. */
+async function adoptNamedIntentRegion(trx: PlatformDB, input: AppStoreFulfillmentInput, pages: SupportPages): Promise<void> {
+  const regionSlug = await fulfillIntent(trx, input);
+  if (!regionSlug) return;
+  await setAppStoreRegionOnce(trx, {
+    clerkUserId: input.clerkUserId, regionSlug, originalTransactionId: input.transaction.originalTransactionId,
+    runtimeCatalog: input.runtimeCatalog, pages, now: input.now,
+  });
 }
 
 /** Fulfills one transaction; see `AppStoreFulfillmentOutcome`. */

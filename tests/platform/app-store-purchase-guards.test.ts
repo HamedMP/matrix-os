@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../packages/platform/src/db.js';
 import { signAppStoreJws, transactionPayload } from './app-store-test-chain.js';
-import { createPurchaseGuardWorld, type PurchaseGuardWorld } from './app-store-purchase-guard-world.js';
+import { createPurchaseGuardWorld, HOUR, NOW, type PurchaseGuardWorld } from './app-store-purchase-guard-world.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 
 /**
  * Purchase guards of spec 2796 that need no race: charges we could not
- * apply, and consent before Restore links a purchase. Through the real routes, Apple's webhook and Postgres (PGlite when
+ * apply, consent before Restore links a purchase, and the region a purchase
+ * takes. Through the real routes, Apple's webhook and Postgres (PGlite when
  * no fixture server is set).
  * Faults detected: a charge we did not apply answered as done (StoreKit stops
  * asking and support never hears) or paged on every launch; Restore reporting
  * "restored" or "nothing to restore" for a charge it could not apply; Restore
- * linking a purchase with no account to whoever is signed in without asking.
+ * linking a purchase with no account to whoever is signed in without asking;
+ * a notification giving a purchase the region of a different intent, and the
+ * app's later post unable to correct it.
  */
 
 const OTID = '2000000900000001';
@@ -121,6 +124,50 @@ describe('App Store purchase guards', () => {
     it('applies a purchase already tied to this account without asking', async () => {
       expect(await restore([await world.purchase()])).toMatchObject({ status: 200, body: { restored: 1, unclaimed: 0 } });
       expect(world.apple.tokenUpdates).toEqual([]);
+    });
+  });
+
+  describe('the region comes from the right purchase', () => {
+    /** Intents opened an hour before Apple's purchase date, as the app opens them. */
+    async function intentsBeforePurchase(regions: string[]) {
+      world.clock = new Date(NOW.getTime() - HOUR);
+      const ids: string[] = [];
+      for (const regionSlug of regions) {
+        const answer = await world.intent({ regionSlug, ...(ids.length ? { replacesIntentId: ids.at(-1) } : {}) });
+        expect(answer.status).toBe(201);
+        ids.push(answer.body.intentId as string);
+      }
+      world.clock = NOW;
+      return ids;
+    }
+
+    it('leaves the region unset when the purchase could come from intents in two regions, then takes the one the app names', async () => {
+      const [, ash] = await intentsBeforePurchase(['region_hel1', 'region_ash']);
+      const transaction = transactionPayload({ appAccountToken: await world.tokenOf() });
+
+      expect(await world.appleAnnounces(transaction)).toBe(200);
+      expect(await world.subscriptionRegion()).toBeNull();
+
+      expect(await transactions(await signAppStoreJws(transaction), ash))
+        .toMatchObject({ status: 200, body: { status: 'already_processed' } });
+      expect(await world.subscriptionRegion()).toBe('region_ash');
+      expect((await world.intents()).map((intent) => intent.status)).toEqual(['replaced', 'fulfilled']);
+    });
+
+    it('takes the region when every intent that could have made the purchase names it', async () => {
+      await intentsBeforePurchase(['region_hel1', 'region_hel1']);
+      expect(await world.appleAnnounces(transactionPayload({ appAccountToken: await world.tokenOf() }))).toBe(200);
+      expect(await world.subscriptionRegion()).toBe('region_hel1');
+    });
+
+    it('keeps a region the owner already chose when the app names its intent later', async () => {
+      const [, ash] = await intentsBeforePurchase(['region_hel1', 'region_ash']);
+      const transaction = transactionPayload({ appAccountToken: await world.tokenOf() });
+      await world.appleAnnounces(transaction);
+      expect(await world.post('/app-store/region', { regionSlug: 'region_nbg1' })).toMatchObject({ status: 200 });
+
+      await transactions(await signAppStoreJws(transaction), ash);
+      expect(await world.subscriptionRegion()).toBe('region_nbg1');
     });
   });
 });

@@ -46,32 +46,56 @@ export async function linkedAppStoreOwner(trx: PlatformDB, originalTransactionId
   return transaction ? transaction.clerk_user_id : undefined;
 }
 
+/** Apple's purchase date and our clock can disagree by this much; an intent opened within it still counts. */
+const INTENT_CLOCK_SKEW_MS = 5 * 60 * 1000;
+/** Past this many candidate intents a region is in doubt anyway. */
+const MAX_CANDIDATE_INTENTS = 50;
+
 /**
- * Marks an open intent for this product fulfilled and returns its region:
- * the one the app named, else the owner's newest (a notification can arrive
- * before the app posts the purchase).
+ * The intent a purchase answers, and its region (where the computer goes).
+ *
+ * - Named by the app: that intent, when this owner opened it for this
+ *   product and no other purchase used it, in any state: a deferred purchase
+ *   can arrive after its intent was replaced, released or expired.
+ * - Unnamed (a notification can arrive before the app posts the purchase):
+ *   every plan intent for this owner and product that could have made it,
+ *   opened by Apple's purchase date in any state, except those another
+ *   purchase used. Their region counts only when they all agree; otherwise
+ *   none is taken and the region step asks. The intent is marked only when
+ *   it is the only one.
  */
 export async function fulfillAppStoreIntent(trx: PlatformDB, input: {
   clerkUserId: string;
   productId: string;
   transactionId: string;
+  purchasedAt: Date;
   intentId?: string;
   now: Date;
 }): Promise<string | null> {
-  let intentId = input.intentId;
-  if (!intentId) {
-    const newest = await trx.executor.selectFrom('app_store_purchase_intents').select('intent_id')
-      .where('clerk_user_id', '=', input.clerkUserId).where('product_id', '=', input.productId)
-      .where('status', '=', 'open').where('expires_at', '>', input.now)
-      .orderBy('created_at', 'desc').limit(1).executeTakeFirst();
-    if (!newest) return null;
-    intentId = newest.intent_id;
-  }
+  if (input.intentId) return markIntentFulfilled(trx, input, input.intentId);
+  const candidates = await trx.executor.selectFrom('app_store_purchase_intents').select(['intent_id', 'region_slug'])
+    .where('clerk_user_id', '=', input.clerkUserId).where('product_id', '=', input.productId)
+    .where('created_at', '<=', new Date(input.purchasedAt.getTime() + INTENT_CLOCK_SKEW_MS))
+    .where((eb) => eb.or([eb('transaction_id', 'is', null), eb('transaction_id', '=', input.transactionId)]))
+    .limit(MAX_CANDIDATE_INTENTS + 1).execute();
+  if (candidates.length === 0 || candidates.length > MAX_CANDIDATE_INTENTS) return null;
+  if (candidates.length === 1) return markIntentFulfilled(trx, input, candidates[0]!.intent_id);
+  const regions = new Set(candidates.map((candidate) => candidate.region_slug));
+  return regions.size === 1 ? candidates[0]!.region_slug : null;
+}
+
+async function markIntentFulfilled(trx: PlatformDB, input: {
+  clerkUserId: string; productId: string; transactionId: string; now: Date;
+}, intentId: string): Promise<string | null> {
   const intent = await trx.executor.updateTable('app_store_purchase_intents')
-    .set({ status: 'fulfilled', transaction_id: input.transactionId, fulfilled_at: input.now })
+    .set({
+      status: 'fulfilled',
+      transaction_id: input.transactionId,
+      fulfilled_at: sql<Date>`coalesce(fulfilled_at, ${input.now})`,
+    })
     .where('intent_id', '=', intentId).where('clerk_user_id', '=', input.clerkUserId)
     .where('product_id', '=', input.productId)
-    .where('status', '=', 'open').where('expires_at', '>', input.now)
+    .where((eb) => eb.or([eb('transaction_id', 'is', null), eb('transaction_id', '=', input.transactionId)]))
     .returning('region_slug').executeTakeFirst();
   return intent?.region_slug ?? null;
 }
@@ -354,7 +378,8 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
   if (subscription.applied) {
     const { firstSeen } = await recordAppStoreSubscriptionTransaction(trx, { clerkUserId, transaction, freeOwner, now });
     const regionSlug = firstSeen ? await fulfillAppStoreIntent(trx, {
-      clerkUserId, productId: transaction.product.productId, transactionId: transaction.transactionId, now,
+      clerkUserId, productId: transaction.product.productId, transactionId: transaction.transactionId,
+      purchasedAt: transaction.purchasedAt, now,
     }) : null;
     if (regionSlug) subscription = { ...subscription, ...await chooseAppStoreRegion(trx, subscription, regionSlug) };
   }
