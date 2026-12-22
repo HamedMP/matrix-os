@@ -233,10 +233,12 @@ async function setup(revisionRace = false) {
   const collaboration = { ...sharedCollaboration, chatExecutionAdapter: execution,
     sharedAiCapability: { generation: 1, eligibility: { ...collaborationExecutionEligibility(), matrixBot: SHARED_MATRIX_BOT_ELIGIBILITY } } } as unknown as GatewayCollaborationRuntime;
   return { fixture, db, home, chats, authority, roots, bots: bots!, canonical, collaboration, specs, stream, privateMemory, createRuntime, renewRuntime, readinessChecks, releaseEmployee, runtimes, revocationBindings,
+    nextAnswer(text: string) { faux.setResponses([async () => fauxAssistantMessage(fauxText(text))]); },
     revokeEditorMembership() { editorIsMember = false; membershipEpoch += 1; } };
 }
 
-async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?: () => Promise<void>, privateGroup = false) {
+async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?: () => Promise<void>, privateGroup?: "owner" | "editor") {
+  const requester = actors[privateGroup ?? "editor"];
   const platformFixture = await createBotStateDatabase(); cleanup.push(platformFixture.destroy);
   const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32),
     tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.test" };
@@ -247,7 +249,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   const platform = await createSlackApp({ db: platformFixture.db as unknown as Kysely<SlackDatabase>, config, startCleanup: false,
     sharedPreview: privateGroup ? {
       ownerId: actors.owner, organizationId: ORG, teamId: "T123", channelIds: ["C123"], slackUserIds: ["U123"],
-      actorIdBySlackUserId: { U123: actors.editor },
+      actorIdBySlackUserId: { U123: requester },
       mentionTarget: { ownerId: actors.owner, scopeId: ids.scope, channelId: "C123", machineId: "company-runtime" },
     } : undefined,
     api: { exchangeCode: async () => { throw new Error("unused"); }, postMessage: posts, conversationInfo: async () => { await beforeMetadata?.(); return { isExternalShared: false, canAccess: true }; },
@@ -278,7 +280,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   await platform.repository.saveInstallation({ appId: "A123", teamId: "T123", organizationId: ORG, installedBy: actors.owner, botUserId: "UBOT",
     encryptedBotToken: encryptSlackToken("xoxb-fixture", config.tokenEncryptionKey, "A123:T123") });
   await platform.repository.createChallenge({ hash: "d".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
-  await platform.repository.completeLink({ hash: "d".repeat(64), actorId: actors.editor, organizationId: ORG });
+  await platform.repository.completeLink({ hash: "d".repeat(64), actorId: requester, organizationId: ORG });
   if (privateGroup) {
     expect((await platform.routes.request("/api/slack/workspaces/T123/channels/C123", {
       method: "PUT", headers: { origin: config.publicBaseUrl, "content-type": "application/json" },
@@ -321,9 +323,47 @@ async function completeCompanyRuns(s: Awaited<ReturnType<typeof setup>>, service
 }
 
 describe("Slack company Pi composition", () => {
+  it("keeps the linked installer's root and follow-up in one company Chat across a restart", async () => {
+    const s = await setup();
+    const { company, platform, posts, signed, payload, platformDb, restart } = await setupSlack(s, undefined, "owner");
+    const root = payload.event.ts;
+    delete payload.event.thread_ts;
+    const deliverTwice = async () => {
+      for (let i = 0; i < 2; i++) expect((await platform.routes.request("/webhooks/slack/events", signed())).status).toBe(200);
+    };
+    await deliverTwice();
+    await completeCompanyRuns(s, company.service!);
+    await company.service!.drain();
+    expect(posts).toHaveBeenCalledOnce();
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: root, text: ANSWER }));
+    await company.close();
+    const resumed = await restart(); cleanup.push(() => resumed.close());
+    vi.setSystemTime(new Date(Date.now() + 4_000));
+    s.nextAnswer("Monday.");
+    posts.mockResolvedValueOnce({ ts: "1790766005.000001" });
+    payload.event_id = "EvOwnerAgain";
+    payload.event.text = "<@UBOT> Which day did we agree on?";
+    payload.event.thread_ts = root;
+    payload.event.ts = "1790766004.000001";
+    await deliverTwice();
+    await vi.waitFor(async () => {
+      await resumed.service!.drain();
+      expect(posts).toHaveBeenCalledTimes(2);
+    }, { timeout: 10_000 });
+    expect(posts).toHaveBeenLastCalledWith(expect.objectContaining({ channelId: "C123", threadTs: root, text: "Monday." }));
+    const receipts = await platformDb.selectFrom("slack_event_receipts").select(["state", "actor_id", "thread_ts", "scope_id"]).execute();
+    expect(receipts).toHaveLength(2);
+    for (const row of receipts) expect(row).toEqual({ state: "completed", actor_id: actors.owner, thread_ts: root, scope_id: ids.scope });
+    expect(await platformDb.selectFrom("slack_reply_intents").select("state").execute()).toEqual([{ state: "sent" }, { state: "sent" }]);
+    const runs = await s.db.selectFrom("chat_runs").select(["status", "chat_id"]).execute();
+    expect(runs).toHaveLength(3); // One initializer and two solicited answers.
+    expect(new Set(runs.map(run => run.chat_id)).size).toBe(1);
+    expect(s.privateMemory).not.toHaveBeenCalled();
+  }, 30_000);
+
   it("answers a signed private-channel follow-up from the canonical company run only in the parent thread", async () => {
     const s = await setup();
-    const { company, platform, posts, signed, payload, platformDb } = await setupSlack(s, undefined, true);
+    const { company, platform, posts, signed, payload, platformDb } = await setupSlack(s, undefined, "editor");
     for (let i = 0; i < 2; i++) expect((await platform.routes.request("/webhooks/slack/events", signed())).status).toBe(200);
     await completeCompanyRuns(s, company.service!);
     await company.service!.drain();
