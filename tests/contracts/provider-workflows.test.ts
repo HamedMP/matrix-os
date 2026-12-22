@@ -11,6 +11,11 @@ describe('additive provider workflow contracts', () => {
     expect(ProviderWorkflowSchema.safeParse(operation).success).toBe(true);
     for (const authorizationUrl of ['https://auth.openai.com:444/codex/device', 'https://evil.example/codex/device', 'http://auth.openai.com/codex/device', 'https://user:password@auth.openai.com/codex/device']) expect(ProviderWorkflowSchema.safeParse({ ...operation, authorizationUrl }).success).toBe(false);
   });
+  it('accepts the Claude sign-in links that supported Claude Code builds print', () => {
+    const short = `https://claude.ai/oauth/authorize?z-${'A'.repeat(43)}`;
+    for (const authorizationUrl of ['https://claude.com/cai/oauth/authorize?state=fixture', short]) expect(ProviderWorkflowSchema.safeParse({ ...operation, authorizationUrl }).success).toBe(true);
+    for (const authorizationUrl of [`${short}A`, `${short}&next=x`, 'https://claude.ai/oauth/authorize?state=fixture', short.replace('claude.ai', 'claude.ai.evil.example')]) expect(ProviderWorkflowSchema.safeParse({ ...operation, authorizationUrl }).success).toBe(false);
+  });
 });
 
 describe('provider-qualified V2 workflow contracts', () => {

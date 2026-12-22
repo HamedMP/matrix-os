@@ -2,6 +2,10 @@ import { expect, it, vi } from "vitest";
 import { createClaudeSettingsLogin, extractClaudeAuthorizationUrl } from "../../packages/gateway/src/ai-providers/provider-workflow-browser.js";
 it("accepts only exact official browser authorization origins and paths", () => {
   expect(extractClaudeAuthorizationUrl("Visit https://claude.com/cai/oauth/authorize?state=fixture&code_challenge=test")).toBe("https://claude.com/cai/oauth/authorize?state=fixture&code_challenge=test");
+  // Claude Code 2.1.353+ prints an opaque short link on claude.ai instead of the full PKCE URL.
+  const short = `https://claude.ai/oauth/authorize?z-${"Ab_-9".repeat(8)}xyz`;
+  expect(extractClaudeAuthorizationUrl(`If the browser didn't open, visit:\n${short}\nPaste code here if prompted > `)).toBe(short);
+  for (const url of [short.slice(0, -1), `${short}x`, `${short}&next=https://evil.example`, short.replace("claude.ai", "claude.ai.evil.test"), short.replace("claude.ai", "claude.com"), short.replace("/authorize", "/other"), "https://claude.ai/oauth/authorize", "https://claude.ai/oauth/authorize?state=fixture"]) expect(extractClaudeAuthorizationUrl(url)).toBeNull();
   for (const url of ["https://evil.example/cai/oauth/authorize", "https://claude.com.evil.test/cai/oauth/authorize", "https://claude.com/profile?secret=x", "https://user:password@claude.com/cai/oauth/authorize", "https://claude.com:123/cai/oauth/authorize", "https://claude.com/cai/oauth/authorize#token"]) expect(extractClaudeAuthorizationUrl(url)).toBeNull();
 });
 it("holds a scoped browser login in Settings, submits code once, and enables only after native success", async () => {

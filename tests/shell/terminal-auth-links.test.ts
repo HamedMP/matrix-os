@@ -48,6 +48,16 @@ describe("terminal auth links", () => {
     });
   });
 
+  it("extracts the short login link printed by Claude Code 2.1.353 and later", () => {
+    const url = `https://claude.ai/oauth/authorize?z-${"A".repeat(43)}`;
+    const raw = `visit:\r\n\u001b]8;;${url}\u0007\u001b[94m${url}\u001b[39m\u001b]8;;\u0007\r\nPaste code here if prompted > `;
+
+    expect(extractTrustedTerminalAuthLink(raw)).toEqual({ provider: "claude", providerLabel: "Claude Code", url });
+    for (const invalid of [url.slice(0, -1), `${url}A`, `${url}&redirect_uri=https%3A%2F%2Fevil.example`, url.replace("claude.ai", "claude.com")]) {
+      expect(extractTrustedTerminalAuthLink(invalid)).toBeNull();
+    }
+  });
+
   it("rejects a current Claude Code URL with an untrusted callback", () => {
     const raw = [
       "https://claude.com/cai/oauth/authorize?code=true",
