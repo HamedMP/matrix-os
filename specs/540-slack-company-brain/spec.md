@@ -80,6 +80,41 @@ Shared Gmail attachments use only the exact Chat-scoped integration read grant. 
 
 The host owner retains Brain export/erasure after canonical shared Chat deletion through the exact retained scope and Brain binding. This owner-data path requires current organization evidence and accepted owner membership, rechecks tombstone identity/runtime/epochs under the existing ordered locks, and never reopens deleted scopes to participant reads or execution. A successful bounded Brain export commits an actor/scope/revision audit in the existing owner Postgres collaboration audit table before returning data; failed authorization, capacity checks or audit persistence return no dataset or completed export audit.
 
+## Solicited replies in an isolated shared Preview (ENG-85)
+
+An administrator can opt one private internal test channel into the same company Project
+reply flow as a native `app_mention`. This is an extra restriction on the existing
+admin-approved output binding. It grants no access by itself. The existing four-scope
+test installation delivers `message.groups`, so use only that representation and require
+an active mention of the installed bot by a linked, eligible human. Do not dispatch
+the same message to personal subscriptions. Ignore quoted/code mentions, app messages,
+edits, external channels and unlisted senders. Ordinary messages keep their existing path.
+
+| Existing route | Authority for the opt-in path | Public |
+| --- | --- | --- |
+| `PUT /api/slack/workspaces/:teamId/channels/:channelId` | Pinned administrator, live organization and Project management authority, exact private channel and approved output | No |
+| `POST /webhooks/slack/events` | Slack signature, installation, approved sender and current membership, exact channel and Project | Signed only |
+| `POST /internal/slack/replies` | Pinned collaboration runtime, committed reply digest, current installation, employee, channel and Project authority | No |
+
+Use the existing company inbox, canonical shared Chat and publication receipt. Never
+enable collaboration on a private employee computer. The original thread root is
+`thread_ts` or the triggering message's `ts`. Never accept a caller-selected thread,
+broadcast to the channel, react, or forward personal answers. Without an eligible
+Project, leave publication disabled.
+
+The existing installation keeps its tagged callback and employee endpoints.
+The operator pins a separate registered `pr-N` collaboration home in
+`SLACK_PREVIEW_SHARED_WORKSPACE.mentionTarget` with its `handle`, `machineId`,
+`publicIPv4`, `tlsSpkiSha256`, `channelId` and Project `scopeId`. Both tags must
+serve the same isolated Platform revision. Only the internal reply endpoint
+accepts the Project tag. The machine must match the live Project directory
+and the administrator's ownership. Removing the target disables publication.
+
+Acceptance requires a signed root mention and an in-thread follow-up, each yielding
+one answer under that root. Delivery retries must not duplicate work or replies.
+Check that a changed binding, membership or runtime blocks publication. Confirm the
+default Preview profile still sends only private linking challenges.
+
 ## Acceptance
 
 - Two employees in one Slack thread route to the configured company agent, with recorded requester and host payer, without exposing either employee's private Brain or bot session.

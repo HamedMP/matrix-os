@@ -125,6 +125,152 @@ describe("shared Preview HTTP routes", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  const project = {
+    channelId: "C123", scopeId: "14f8835d-6408-4bff-82ec-50f99fe93104",
+    ownerId: sharedPreview.ownerId, machineId: "d112a53a-691e-4d61-860f-f8408ec02205",
+  };
+  const binding = { scopeId: project.scopeId, approvedOutput: true };
+  const channelPath = "/api/slack/workspaces/T123/channels/C123";
+  const mention = { ...message, user: "U123", text: "<@UBOT> check the sum", ts: "1797242400.001" };
+  const runtime = { ownerId: project.ownerId, runtimeId: project.machineId };
+  const publish = vi.fn();
+  const replies: URLSearchParams[] = [];
+  let present: boolean;
+  async function prepareProject(onMemberLookup?: () => Promise<void>) {
+    await app.close();
+    dispatch.mockResolvedValue({ ownerId: runtime.ownerId });
+    publish.mockResolvedValue(true);
+    replies.length = 0;
+    present = true;
+    app = await createSlackApp({ ...auth, db, config, sharedPreview: { ...sharedPreview, mentionTarget: project },
+      authenticateRuntime: async c => c.req.path === "/internal/slack/replies" ? runtime : auth.authenticateRuntime(),
+      resolveDestination: async () => runtime, authorizeReply: publish,
+      fetchImpl, now: () => clock, startCleanup: false });
+    expect((await install()).status).toBe(200);
+    expect((await post("/api/slack/link/complete", await challenge("EvConnect", "U123"))).status).toBe(200);
+    fetchImpl.mockClear();
+    fetchImpl.mockImplementation(async (url, init) => {
+      const form = init?.body as URLSearchParams;
+      expect(form.get("channel")).toBe("C123");
+      switch (new URL(String(url)).pathname) {
+        case "/api/conversations.info":
+          return Response.json({ ok: true, channel: { id: "C123", name: "private-test", is_channel: true,
+            is_member: true, is_private: true, is_archived: false, is_ext_shared: false } });
+        case "/api/conversations.members":
+          await onMemberLookup?.();
+          return Response.json({ ok: true, members: present ? ["U123", "UBOT"] : ["UBOT"] });
+        case "/api/chat.postMessage":
+          replies.push(form);
+          return Response.json({ ok: true, ts: "1797242401.00" + replies.length });
+        default: throw new Error("Unexpected Slack request");
+      }
+    });
+  }
+
+  it("routes a private group mention and follow-up once each to the approved Project and the same Slack root", async () => {
+    await prepareProject();
+    expect((await post(channelPath, binding, "PUT")).status).toBe(200);
+    const { channels, ...identity } = (await source()).source;
+    expect(channels).toEqual([]);
+    expect(await (await post("/internal/slack/workspace-subscription", {
+      source: identity, sourceId: "a".repeat(64),
+    })).json()).toEqual({ available: true });
+    const followup = { ...mention, thread_ts: mention.ts, ts: "1797242400.215", blocks: [
+      { type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "UBOT" }] }] },
+    ] };
+    for (const [eventId, event] of [["EvRoot", mention], ["EvFollowup", followup]] as const) {
+      expect((await send(eventId, event)).status).toBe(200);
+      expect((await send(eventId, event)).status).toBe(200);
+      expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+        event: expect.objectContaining({ kind: "mention", eventId, ts: event.ts }),
+        destination: expect.objectContaining({ ...runtime, scopeId: project.scopeId, channelId: "C123", threadTs: mention.ts }),
+      }));
+      const reply = { teamId, eventId, text: "Result <@U456> & <!here>" };
+      expect((await post("/internal/slack/replies", { ...reply, threadTs: "111.001" })).status).toBe(422);
+      expect((await post("/internal/slack/replies", reply)).status).toBe(200);
+      expect((await post("/internal/slack/replies", reply)).status).toBe(200);
+    }
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(dispatchWorkspace).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ publication: { textDigest: expect.stringMatching(/^[a-f0-9]{64}$/) } }));
+    expect(replies).toHaveLength(2);
+    for (const form of replies) {
+      expect(form.get("thread_ts")).toBe(mention.ts);
+      expect(form.get("channel")).toBe("C123");
+      expect(form.get("text")).not.toContain("<@");
+      expect(form.get("reply_broadcast")).toBeNull();
+    }
+    expect((await post("/internal/slack/reactions")).status).toBe(404);
+    expect((await send("EvStatus", { ...mention, text: "An ordinary update." })).status).toBe(200);
+    expect(dispatchWorkspace).toHaveBeenCalledOnce();
+    expect(dispatchWorkspace.mock.calls[0]?.[0]).toMatchObject({ eventId: "EvStatus", ownerId: sharedPreview.ownerId });
+    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(replies).toHaveLength(2);
+  });
+
+  it("keeps ordinary traffic, quoted mentions, Slack Connect, unlinked users and bot echoes out of the Project", async () => {
+    await prepareProject();
+    expect((await send("EvNoGrant", mention)).status).toBe(200);
+    expect((await post(channelPath, { ...binding, scopeId: crypto.randomUUID() }, "PUT")).status).toBe(403);
+    expect((await post(channelPath.replace("C123", "G456"), binding, "PUT")).status).toBe(403);
+    actor = "user_employee";
+    expect((await post(channelPath, binding, "PUT")).status).toBe(403);
+    actor = sharedPreview.ownerId;
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await post(channelPath, binding, "PUT")).status).toBe(200);
+    const ignored = [
+      { text: "hello" }, { text: "> <@UBOT>" }, { text: "`<@UBOT>`" }, { text: "<@U456>" },
+      { blocks: [{ type: "rich_text", elements: [{ type: "rich_text_quote", elements: [{ type: "user", user_id: "UBOT" }] }] }] },
+      { blocks: null }, { type: "app_mention" }, { user: "U456" }, { user: "UBOT" }, { bot_id: "B123" },
+      { bot_profile: {} }, { app_id: "A123" }, { hidden: true }, { channel: "G456" }, { channel_type: "channel" },
+      { is_ext_shared: true }, { user_team: "T222" }, { subtype: "message_changed" },
+    ];
+    for (const [i, change] of ignored.entries()) {
+      expect((await send("EvIgnored" + i, { ...mention, ...change })).status).toBe(200);
+    }
+    expect((await send("EvUnsigned", mention, teamId, false)).status).toBe(401);
+    present = false;
+    expect((await send("EvLeftChannel", mention)).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(replies).toHaveLength(0);
+    for (const target of [{ channelId: "C123" }, { channelId: "C123", threadTs: "" },
+      { channelId: "G456", threadTs: mention.ts }, { channelId: "D123", threadTs: mention.ts }]) {
+      await expect(app.api.postMessage({ token: "test", text: "not authorized", ...target })).rejects.toThrow();
+    }
+  });
+
+  it("rejects a binding replaced by another admin while Slack membership is being checked", async () => {
+    await prepareProject(() => app.repository.saveChannelBinding({
+      appId: config.appId, teamId, organizationId, scopeId: project.scopeId,
+      channelId: project.channelId, approvedOutput: true, configuredBy: "user_employee",
+    }));
+    expect((await post(channelPath, binding, "PUT")).status).toBe(200);
+    expect((await send("EvRebound", mention)).status).toBe(200);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("rechecks channel membership, employee link and canonical authority before emitting a pending answer", async () => {
+    await prepareProject();
+    expect((await post(channelPath, binding, "PUT")).status).toBe(200);
+    const eventId = "EvRevoke";
+    expect((await send(eventId, mention)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    const reply = () => post("/internal/slack/replies", { teamId, eventId, text: "Answer" });
+    present = false;
+    expect((await reply()).status).toBe(403);
+    present = true;
+    publish.mockResolvedValueOnce(false);
+    expect((await reply()).status).toBe(403);
+    publish.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      expect((await post("/api/slack/workspaces/T123/link", {}, "DELETE")).status).toBe(204);
+      return true;
+    });
+    expect((await reply()).status).toBe(403);
+    expect((await send("EvRevoked", mention)).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(replies).toHaveLength(0);
+  });
+
   it("shares one installation while unlinking A leaves B subscribed and does not route by sender", async () => {
     expect((await install()).status).toBe(200);
     for (const [owner, user, key] of [["user_admin", "U123", "a"], ["user_employee", "U456", "b"]]) {

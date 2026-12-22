@@ -236,7 +236,7 @@ async function setup(revisionRace = false) {
     revokeEditorMembership() { editorIsMember = false; membershipEpoch += 1; } };
 }
 
-async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?: () => Promise<void>) {
+async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?: () => Promise<void>, privateGroup = false) {
   const platformFixture = await createBotStateDatabase(); cleanup.push(platformFixture.destroy);
   const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32),
     tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.test" };
@@ -245,7 +245,13 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   const homeRpc = createSlackHomeTransport({ fetchImpl: (async (url, init) => bridge.request(new Request(String(url), init))) as typeof fetch });
   const posts = vi.fn(async () => ({ ts: "1790766001.000001" }));
   const platform = await createSlackApp({ db: platformFixture.db as unknown as Kysely<SlackDatabase>, config, startCleanup: false,
+    sharedPreview: privateGroup ? {
+      ownerId: actors.owner, organizationId: ORG, teamId: "T123", channelIds: ["C123"], slackUserIds: ["U123"],
+      actorIdBySlackUserId: { U123: actors.editor },
+      mentionTarget: { ownerId: actors.owner, scopeId: ids.scope, channelId: "C123", machineId: "company-runtime" },
+    } : undefined,
     api: { exchangeCode: async () => { throw new Error("unused"); }, postMessage: posts, conversationInfo: async () => { await beforeMetadata?.(); return { isExternalShared: false, canAccess: true }; },
+    hasChannelMember: async input => input.channelId === "C123" && input.userId === "U123",
     replies: async () => ({ messages: [{ user: "U123", ts: "1790766000.000001", text: "Launch is Monday" }], hasMore: false }),
     history: async () => ({ messages: [], hasMore: false }), addReaction: async () => undefined },
     resolveActor: async () => actors.owner, requireOrgAdmin: async () => true, isCurrentMember: async () => true,
@@ -273,9 +279,17 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
     encryptedBotToken: encryptSlackToken("xoxb-fixture", config.tokenEncryptionKey, "A123:T123") });
   await platform.repository.createChallenge({ hash: "d".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
   await platform.repository.completeLink({ hash: "d".repeat(64), actorId: actors.editor, organizationId: ORG });
-  await platform.repository.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: ORG, channelId: "C123", scopeId: ids.scope, approvedOutput: true, configuredBy: actors.owner });
+  if (privateGroup) {
+    expect((await platform.routes.request("/api/slack/workspaces/T123/channels/C123", {
+      method: "PUT", headers: { origin: config.publicBaseUrl, "content-type": "application/json" },
+      body: JSON.stringify({ scopeId: ids.scope, approvedOutput: true }),
+    })).status).toBe(200);
+  } else {
+    await platform.repository.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: ORG, channelId: "C123", scopeId: ids.scope, approvedOutput: true, configuredBy: actors.owner });
+  }
   const payload = { type: "event_callback", api_app_id: "A123", team_id: "T123", event_id: "EvPI123",
-    event: { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> When is the company launch?", ts: "1790766000.000001" } };
+    event: { ...(privateGroup ? { type: "message", channel_type: "group", thread_ts: "1790765999.000001" } : { type: "app_mention" }),
+      user: "U123", channel: "C123", text: "<@UBOT> When is the company launch?", ts: "1790766000.000001" } };
   const signed = () => {
     const body = JSON.stringify(payload); const timestamp = String(Math.floor(Date.now() / 1000));
     return { method: "POST", body, headers: { "content-type": "application/json", "x-slack-request-timestamp": timestamp,
@@ -307,6 +321,18 @@ async function completeCompanyRuns(s: Awaited<ReturnType<typeof setup>>, service
 }
 
 describe("Slack company Pi composition", () => {
+  it("answers a signed private-channel follow-up from the canonical company run only in the parent thread", async () => {
+    const s = await setup();
+    const { company, platform, posts, signed, payload, platformDb } = await setupSlack(s, undefined, true);
+    for (let i = 0; i < 2; i++) expect((await platform.routes.request("/webhooks/slack/events", signed())).status).toBe(200);
+    await completeCompanyRuns(s, company.service!);
+    await company.service!.drain();
+    expect(posts).toHaveBeenCalledOnce();
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: payload.event.thread_ts, text: ANSWER }));
+    expect(await platformDb.selectFrom("slack_event_receipts").select(["state", "actor_id", "thread_ts", "scope_id"]).execute())
+      .toEqual([{ state: "completed", actor_id: actors.editor, thread_ts: payload.event.thread_ts, scope_id: ids.scope }]);
+    expect(await platformDb.selectFrom("slack_reply_intents").select("state").execute()).toEqual([{ state: "sent" }]);
+  }, 20_000);
   it.each([false, true])("initializes an unbound company Chat as its owner, runs an employee through Pi, and publishes the exact committed output (revision race: %s)", async revisionRace => {
     const s = await setup(revisionRace);
     const { company, platform, posts, payload, signed, restart, platformDb } = await setupSlack(s);
