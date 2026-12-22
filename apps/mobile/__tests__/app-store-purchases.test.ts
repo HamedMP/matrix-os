@@ -293,7 +293,7 @@ describe("Restore", () => {
 
     const outcome = await app.restore.restoreAppStorePurchases({ getToken: world.getToken, sleep });
 
-    expect(outcome).toEqual({ kind: "restored", restored: 2, linkedElsewhere: 0, nothingFound: 0, pending: 1 });
+    expect(outcome).toEqual({ kind: "restored", restored: 2, linkedElsewhere: 0, nothingFound: 0, pending: 1, notApplied: 0, unclaimed: 0 });
     expect(world.storeKit.syncs).toBe(1);
     expect(world.platform.restores).toHaveLength(1);
     expect(world.platform.restores[0]!.transactionIds.sort()).toEqual([plan.transactionId, outsideApp.transactionId, stuck.transactionId].sort());
@@ -330,7 +330,7 @@ describe("Restore", () => {
 
     const outcome = await app.restore.restoreAppStorePurchases({ getToken: world.getToken, sleep });
 
-    expect(outcome).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 });
+    expect(outcome).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
     expect(world.platform.restores[0]!.transactionIds).toEqual([plan.transactionId]);
   });
 

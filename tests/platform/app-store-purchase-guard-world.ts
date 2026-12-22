@@ -8,7 +8,8 @@ import { createAppStoreVerifier } from '../../packages/platform/src/app-store/ve
 import { getRuntimeAccessDecision } from '../../packages/platform/src/billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { createBillingRoutes, type StripeBillingClient } from '../../packages/platform/src/billing-routes.js';
-import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { upsertBillingEntitlement, type PlatformDB } from '../../packages/platform/src/db.js';
+import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { createFreeRuntimeProvisioner } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { addFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import {
@@ -42,7 +43,7 @@ const unusedStripe = new Proxy({ apiTimeoutMs: 10_000 }, {
 export type PurchaseGuardWorld = Awaited<ReturnType<typeof createPurchaseGuardWorld>>;
 
 export async function createPurchaseGuardWorld(db: PlatformDB) {
-  const world = { clock: NOW, env: {} as NodeJS.ProcessEnv };
+  const world = { clock: NOW, env: { STRIPE_PRICE_MATRIX_STARTER_MONTHLY: 'price_starter' } as NodeJS.ProcessEnv };
   const apple = {
     /** Apple's current state per original transaction, answered by the Server API. */
     subscriptions: new Map<string, Record<string, unknown>>(),
@@ -175,6 +176,10 @@ export async function createPurchaseGuardWorld(db: PlatformDB) {
     appleAnnounces,
     freeAdmission,
     inviteToFree: (owner = OWNER) => addFreeTierInvite(db, { clerkUserId: owner, invitedBy: 'ops' }),
+    /** The owner runs a free computer (spec 2691); free-to-paid upgrade does not exist yet. */
+    joinFreePlan: (owner = OWNER) => upsertBillingEntitlement(db, buildFreeEntitlement(owner, NOW)),
+    /** The free computer is gone and its entitlement with it. */
+    leaveFreePlan: (owner = OWNER) => db.executor.deleteFrom('billing_entitlements').where('clerk_user_id', '=', owner).execute(),
     /** An App Store plan purchase signed by Apple, for the owner's token unless one is given. */
     purchase: async (overrides: Record<string, unknown> = {}) => signAppStoreJws(transactionPayload({
       appAccountToken: await tokenOf(), ...overrides,
@@ -186,6 +191,8 @@ export async function createPurchaseGuardWorld(db: PlatformDB) {
       .select(['intent_id', 'status', 'region_slug', 'transaction_id']).orderBy('created_at').execute(),
     transactions: () => db.executor.selectFrom('app_store_transactions')
       .select(['transaction_id', 'outcome']).orderBy('transaction_id').execute(),
+    subscriptions: () => db.executor.selectFrom('app_store_subscriptions')
+      .select(['original_transaction_id', 'clerk_user_id', 'region_slug']).orderBy('original_transaction_id').execute(),
     subscriptionRegion: async (originalTransactionId = '2000000900000001') => (await db.executor
       .selectFrom('app_store_subscriptions').select('region_slug')
       .where('original_transaction_id', '=', originalTransactionId).executeTakeFirst())?.region_slug,

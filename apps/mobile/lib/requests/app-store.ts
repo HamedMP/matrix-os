@@ -72,8 +72,8 @@ export async function restoreAppStoreTransactions(
 ): Promise<AppStoreAnswer<MatrixAppStoreRestoreResult>> {
   const answer = await postAppStore(token, "restore", request, MatrixAppStoreRestoreAnswerSchema);
   if (!answer.ok) return answer;
-  const { restored, linkedElsewhere, nothingFound, pending } = answer.value;
-  return { ok: true, value: { restored, linkedElsewhere, nothingFound, pending } };
+  const { restored, linkedElsewhere, nothingFound, pending, notApplied, unclaimed } = answer.value;
+  return { ok: true, value: { restored, linkedElsewhere, nothingFound, pending, notApplied, unclaimed } };
 }
 
 /**

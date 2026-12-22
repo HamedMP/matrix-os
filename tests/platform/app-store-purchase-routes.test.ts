@@ -465,8 +465,9 @@ describe('App Store purchase routes', () => {
       expect((await rows()).subscriptions.map((row) => row.original_transaction_id)).toEqual(['2000000900000001']);
       expect(await getBillingEntitlement(db, OWNER)).toMatchObject({ appStoreOriginalTransactionId: '2000000900000001' });
       expect(await access()).toBe(true);
-      // Recorded once: StoreKit's redelivery is answered so the app can finish it.
-      expect((await post('/app-store/transactions', { signedTransaction: second })).body.status).toBe('already_processed');
+      // Apple charged and nothing was applied: a redelivery gets the same answer, so the app keeps it for support.
+      expect(await post('/app-store/transactions', { signedTransaction: second }))
+        .toMatchObject({ status: 409, body: { code: 'billed_elsewhere' } });
     });
 
     it('takes at most twenty transactions an hour from one owner', async () => {
@@ -479,10 +480,10 @@ describe('App Store purchase routes', () => {
   });
 
   describe('restore', () => {
-    it('lets the first owner who restores a purchase without a token claim it, then puts their token on it at Apple', async () => {
+    it('lets the first owner who agrees to claim a purchase without a token keep it, then puts their token on it at Apple', async () => {
       const signedTransaction = await signAppStoreJws(transactionPayload());
-      expect(await post('/app-store/restore', { signedTransactions: [signedTransaction] }))
-        .toEqual({ status: 200, body: { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 } });
+      expect(await post('/app-store/restore', { signedTransactions: [signedTransaction], claim: true }))
+        .toEqual({ status: 200, body: { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 } });
       expect(await access()).toBe(true);
       expect(appleCalls).toEqual([{
         url: 'https://api.storekit.apple.com/inApps/v1/transactions/2000000900000001/appAccountToken',
@@ -491,8 +492,8 @@ describe('App Store purchase routes', () => {
       expect((await rows()).subscriptions).toMatchObject([{ clerk_user_id: OWNER, claimed_by: 'restore' }]);
       expect((await rows()).subscriptions[0]?.app_account_token_synced_at).not.toBeNull();
 
-      expect((await post('/app-store/restore', { signedTransactions: [signedTransaction] }, OTHER)).body)
-        .toEqual({ restored: 0, linkedElsewhere: 1, nothingFound: 0, pending: 0 });
+      expect((await post('/app-store/restore', { signedTransactions: [signedTransaction], claim: true }, OTHER)).body)
+        .toEqual({ restored: 0, linkedElsewhere: 1, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
       expect(await access(OTHER)).toBe(false);
       expect((await post('/app-store/restore', { signedTransactions: [signedTransaction] })).body.restored).toBe(1);
       expect(appleCalls).toHaveLength(1);
@@ -501,7 +502,7 @@ describe('App Store purchase routes', () => {
     it('keeps the claim when Apple does not take the token', async () => {
       appleStatus = 503;
       const signedTransaction = await signAppStoreJws(transactionPayload());
-      expect((await post('/app-store/restore', { signedTransactions: [signedTransaction] })).body.restored).toBe(1);
+      expect((await post('/app-store/restore', { signedTransactions: [signedTransaction], claim: true })).body.restored).toBe(1);
       expect(appleCalls).toHaveLength(1);
       expect((await rows()).subscriptions).toMatchObject([{ clerk_user_id: OWNER, app_account_token_synced_at: null }]);
       expect(await access()).toBe(true);
@@ -511,8 +512,8 @@ describe('App Store purchase routes', () => {
       // A credit pack bought before the computer existed has nowhere to go yet.
       const creditPack = await signAppStoreJws(creditPayload({ appAccountToken: await tokenOf(OWNER) }));
       const subscriptionWithoutToken = await signAppStoreJws(transactionPayload());
-      expect(await post('/app-store/restore', { signedTransactions: [subscriptionWithoutToken, creditPack] }))
-        .toEqual({ status: 200, body: { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 1 } });
+      expect(await post('/app-store/restore', { signedTransactions: [subscriptionWithoutToken, creditPack], claim: true }))
+        .toEqual({ status: 200, body: { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 1, notApplied: 0, unclaimed: 0 } });
       expect(await access()).toBe(true);
       expect(appleCalls.map((call) => call.url)).toEqual(['https://api.storekit.apple.com/inApps/v1/transactions/2000000900000001/appAccountToken']);
       expect((await rows()).transactions.map((row) => row.kind)).toEqual(['subscription']);
@@ -528,7 +529,7 @@ describe('App Store purchase routes', () => {
     it('counts what it cannot verify as nothing found', async () => {
       const forged = await signAppStoreJws(transactionPayload(), forgedSigningKey());
       expect((await post('/app-store/restore', { signedTransactions: ['not-a-jws', forged] })).body)
-        .toEqual({ restored: 0, linkedElsewhere: 0, nothingFound: 2, pending: 0 });
+        .toEqual({ restored: 0, linkedElsewhere: 0, nothingFound: 2, pending: 0, notApplied: 0, unclaimed: 0 });
       expect((await post('/app-store/restore', { signedTransactions: Array(21).fill('x') })).status).toBe(400);
     });
   });

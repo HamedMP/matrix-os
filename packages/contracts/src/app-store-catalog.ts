@@ -156,17 +156,29 @@ export const MatrixAppStoreTransactionResultSchema = z.strictObject({
   status: z.enum(MATRIX_APP_STORE_TRANSACTION_STATUSES),
 });
 
-/** `POST /billing/app-store/restore`: current entitlements plus unfinished transactions. */
+/**
+ * `POST /billing/app-store/restore`: current entitlements plus unfinished
+ * transactions. `claim` is the owner's answer to the app's question naming
+ * this account: only then is a purchase with no account yet linked to it.
+ */
 export const MatrixAppStoreRestoreRequestSchema = z.strictObject({
   signedTransactions: z.array(SignedTransactionSchema).max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS),
+  claim: z.boolean().optional(),
 });
 
-/** Counts only, never which account holds a purchase. `pending` items finish later. */
+/**
+ * Counts only, never which account holds a purchase. `pending` items finish
+ * later. `notApplied`: Apple charged and this account could not take it
+ * (support settles it). `unclaimed`: no account holds it yet; the app asks
+ * before it sends Restore again with `claim`.
+ */
 export const MatrixAppStoreRestoreResultSchema = z.strictObject({
   restored: PurchaseCountSchema,
   linkedElsewhere: PurchaseCountSchema,
   nothingFound: PurchaseCountSchema,
   pending: PurchaseCountSchema,
+  notApplied: PurchaseCountSchema.default(0),
+  unclaimed: PurchaseCountSchema.default(0),
 });
 
 /** The body of a refusal: a generic message and one of the codes above. */

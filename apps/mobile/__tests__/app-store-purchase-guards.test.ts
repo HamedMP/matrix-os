@@ -340,7 +340,7 @@ describe("Restore spends one request per item it sent", () => {
 
     const outcome = await restore.restoreAppStorePurchases(session());
 
-    expect(outcome).toEqual({ kind: "restored", restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 1 });
+    expect(outcome).toEqual({ kind: "restored", restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 1, notApplied: 0, unclaimed: 0 });
     expect(world.platform.transactions).toEqual([{ transactionId: stuck.transactionId }]);
     expect(waits).toEqual([]);
     expect([...world.storeKit.unfinished.keys()]).toEqual([stuck.transactionId]);
@@ -378,7 +378,7 @@ describe("Restore spends one request per item it sent", () => {
 
     const outcome = await restore.restoreAppStorePurchases(session());
 
-    expect(outcome).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 });
+    expect(outcome).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
     expect(world.platform.restores[0]!.transactionIds).toEqual([plan.transactionId]);
   });
 });
@@ -407,6 +407,6 @@ describe("a newer server and a shipped build", () => {
     world.platform.restoreAnswer = { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, claimedPlans: 1 };
 
     expect(await purchase.purchaseFromAppStore({ kind: "credit", pack: "usd_10" }, session())).toEqual({ kind: "completed", status: "credited" });
-    expect(await restore.restoreAppStorePurchases(session())).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 });
+    expect(await restore.restoreAppStorePurchases(session())).toEqual({ kind: "restored", restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
   });
 });

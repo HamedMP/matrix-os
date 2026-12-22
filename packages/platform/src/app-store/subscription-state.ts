@@ -276,14 +276,17 @@ export async function applyAppStoreEntitlement(trx: PlatformDB, input: {
   freeOwner: boolean;
   /** Support pages for the caller to log after commit (`transactionWithPages`). */
   pages: SupportPages;
+  /** False for a charge already refused: support was paged when it was, not on every redelivery. */
+  pageSupport?: boolean;
   now: Date;
 }): Promise<AppStoreEntitlementResult> {
   const { clerkUserId, subscription, now } = input;
+  const pageSupport = input.pageSupport ?? true;
   const entitlement = deriveAppStoreEntitlement(clerkUserId, subscription, input.runtimeCatalog, now);
   const grantsAccess = getRuntimeAccessDecision(entitlement, now).runtimeProxyAllowed;
   if (input.freeOwner) {
     if (!grantsAccess) return 'already_processed';
-    logEvent('ERROR', 'app_store.free_owner_subscribed', { clerkUserId, alert: 'support' });
+    if (pageSupport) logEvent('ERROR', 'app_store.free_owner_subscribed', { clerkUserId, alert: 'support' });
     return 'pending';
   }
   // The App Store plan before this write: a replayed state finds it already moved, so a change pages once.
@@ -310,9 +313,11 @@ export async function applyAppStoreEntitlement(trx: PlatformDB, input: {
     if (written.source === 'stripe' && await takeOverStripeComputer(trx, {
       clerkUserId, entitlement, stored: written, runtimeCatalog: input.runtimeCatalog, now,
     })) return 'active';
-    logEvent('ERROR', 'app_store.paid_source_conflict', {
-      clerkUserId, source: written.source, originalTransactionId: subscription.original_transaction_id, alert: 'support',
-    });
+    if (pageSupport) {
+      logEvent('ERROR', 'app_store.paid_source_conflict', {
+        clerkUserId, source: written.source, originalTransactionId: subscription.original_transaction_id, alert: 'support',
+      });
+    }
     return 'billed_elsewhere';
   }
   throw new AppStorePurchaseError('unavailable', 'app_store_entitlement_not_written');
@@ -334,7 +339,11 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
   now: Date;
 }): Promise<'applied' | 'stale' | 'refused'> {
   const { clerkUserId, state, now } = input;
+  const { transaction } = state;
   const freeOwner = await ownerOnFreePlan(trx, clerkUserId);
+  // A charge refused before was paged then: Apple announces the same state again and again.
+  const before = await trx.executor.selectFrom('app_store_transactions').select('outcome')
+    .where('transaction_id', '=', transaction.transactionId).executeTakeFirst();
   let subscription = await storeAppStoreSubscription(trx, {
     clerkUserId, state, from: 'apple', regionSlug: null, claimedBy: 'purchase', now,
   });
@@ -343,18 +352,28 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
   // for the first time fulfills the owner's open intent: Apple signs its
   // answers afresh, so an old purchase must not take an intent opened since.
   if (subscription.applied) {
-    const { firstSeen } = await recordAppStoreSubscriptionTransaction(trx, { clerkUserId, transaction: state.transaction, freeOwner, now });
+    const { firstSeen } = await recordAppStoreSubscriptionTransaction(trx, { clerkUserId, transaction, freeOwner, now });
     const regionSlug = firstSeen ? await fulfillAppStoreIntent(trx, {
-      clerkUserId, productId: state.transaction.product.productId, transactionId: state.transaction.transactionId, now,
+      clerkUserId, productId: transaction.product.productId, transactionId: transaction.transactionId, now,
     }) : null;
     if (regionSlug) subscription = { ...subscription, ...await chooseAppStoreRegion(trx, subscription, regionSlug) };
   }
   const result = await applyAppStoreEntitlement(trx, {
-    clerkUserId, subscription, runtimeCatalog: input.runtimeCatalog, freeOwner, pages: input.pages, now,
+    clerkUserId, subscription, runtimeCatalog: input.runtimeCatalog, freeOwner, pages: input.pages,
+    pageSupport: before?.outcome !== 'refused', now,
   });
+  // A charge refused before (a free computer, another paid source) runs the computer now.
+  if (result === 'active') await markRefusedChargeApplied(trx, transaction.transactionId, now);
   if (result !== 'billed_elsewhere') return subscription.applied ? 'applied' : 'stale';
   // Apple charged for a plan that does not run the computer: on record as refused, for support.
   await trx.executor.updateTable('app_store_transactions').set({ outcome: 'refused', updated_at: now })
     .where('transaction_id', '=', state.transaction.transactionId).where('outcome', '=', 'fulfilled').execute();
   return 'refused';
+}
+
+/** Records a charge refused earlier as applied, once its plan runs the computer. A refund stays a refund. */
+export async function markRefusedChargeApplied(trx: PlatformDB, transactionId: string, now: Date): Promise<void> {
+  await trx.executor.updateTable('app_store_transactions').set({ outcome: 'fulfilled', updated_at: now })
+    .where('transaction_id', '=', transactionId).where('outcome', '=', 'refused')
+    .where('revocation_date', 'is', null).execute();
 }
