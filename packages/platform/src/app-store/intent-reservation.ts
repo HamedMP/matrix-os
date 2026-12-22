@@ -22,7 +22,9 @@ type PlanRequest = Extract<MatrixAppStoreIntentRequest, { kind: 'plan' }>;
  * partial unique index backs it. The device that holds the outstanding intent
  * may replace it by naming it (for the same Apple ID that is a change inside
  * one subscription group, not a second subscription); the replaced one stays
- * on record, because its purchase may still arrive.
+ * on record, because its purchase may still arrive, and giving the new one back
+ * reopens it (`releaseAppStorePlanIntent`). See `takeOverOutstanding` for what
+ * the device may name.
  */
 export async function reserveAppStorePlanIntent(db: PlatformDB, input: {
   clerkUserId: string;
@@ -44,11 +46,14 @@ export async function reserveAppStorePlanIntent(db: PlatformDB, input: {
       const outstanding = await locked.executor.selectFrom('app_store_purchase_intents').select('intent_id')
         .where('clerk_user_id', '=', owner).where('kind', '=', 'plan').where('status', '=', 'open')
         .executeTakeFirst();
-      if (outstanding) {
-        if (outstanding.intent_id !== request.replacesIntentId) return { refusal: 'purchase_in_progress' as const };
-        await locked.executor.updateTable('app_store_purchase_intents').set({ status: 'replaced' })
-          .where('intent_id', '=', outstanding.intent_id).execute();
+      if (outstanding && !await takeOverOutstanding(locked, owner, outstanding.intent_id, request)) {
+        return { refusal: 'purchase_in_progress' as const };
       }
+      const named = request.replacesIntentId
+        ? await locked.executor.selectFrom('app_store_purchase_intents').select('intent_id')
+          .where('intent_id', '=', request.replacesIntentId).where('clerk_user_id', '=', owner).where('kind', '=', 'plan')
+          .executeTakeFirst()
+        : undefined;
       const intentId = randomUUID();
       const inserted = await locked.executor.insertInto('app_store_purchase_intents').values({
         intent_id: intentId,
@@ -58,6 +63,7 @@ export async function reserveAppStorePlanIntent(db: PlatformDB, input: {
         plan_slug: request.planSlug,
         region_slug: request.regionSlug,
         credit_pack: null,
+        replaces_intent_id: named?.intent_id ?? null,
         created_at: now,
         expires_at: new Date(now.getTime() + APP_STORE_INTENT_LIFETIME_MS),
       }).onConflict((oc) => oc.column('clerk_user_id').where('kind', '=', 'plan').where('status', '=', 'open').doNothing())
@@ -65,6 +71,62 @@ export async function reserveAppStorePlanIntent(db: PlatformDB, input: {
       return inserted ? { intentId } : { refusal: 'purchase_in_progress' as const };
     });
   });
+}
+
+/** How far back a chain of replacements is followed; a device makes a handful a day at most. */
+const MAX_REPLACEMENT_CHAIN = 10;
+
+/** The intents `intentId` replaced, newest first: the hold walks back along them. */
+async function replacedChain(trx: PlatformDB, owner: string, intentId: string) {
+  const chain: Array<{ intent_id: string; status: string; expires_at: Date }> = [];
+  let next: string | null = intentId;
+  while (next && chain.length < MAX_REPLACEMENT_CHAIN) {
+    const row = await trx.executor.selectFrom('app_store_purchase_intents')
+      .select(['intent_id', 'status', 'expires_at', 'replaces_intent_id'])
+      .where('intent_id', '=', next).where('clerk_user_id', '=', owner).where('kind', '=', 'plan')
+      .executeTakeFirst();
+    if (!row) break;
+    chain.push(row);
+    next = row.replaces_intent_id;
+  }
+  return chain;
+}
+
+/**
+ * Whether the device that names `replacesIntentId` holds the outstanding
+ * intent, and if so ends it. It holds it when it names it, or when one answer
+ * on the way did not reach it:
+ *
+ * - The outstanding intent replaced the one named: the device never heard of
+ *   it, so StoreKit never saw it. It is given back.
+ * - The one named was given back and reopened the outstanding one: the device
+ *   missed that answer. The outstanding one is replaced, since its purchase
+ *   can still arrive.
+ *
+ * A device that names nothing, or an intent outside this chain, is another
+ * device. `replacedNotBought` gives the named intent back instead of replacing
+ * it: StoreKit proved nothing was bought with it.
+ */
+async function takeOverOutstanding(trx: PlatformDB, owner: string, outstanding: string, request: PlanRequest): Promise<boolean> {
+  const named = request.replacesIntentId;
+  if (!named) return false;
+  const setStatus = (intentId: string, status: 'replaced' | 'released', from: 'open' | 'replaced') =>
+    trx.executor.updateTable('app_store_purchase_intents').set({ status })
+      .where('intent_id', '=', intentId).where('status', '=', from).execute();
+  if (outstanding === named) {
+    await setStatus(outstanding, request.replacedNotBought ? 'released' : 'replaced', 'open');
+    return true;
+  }
+  if ((await replacedChain(trx, owner, outstanding)).some((intent) => intent.intent_id === named)) {
+    await setStatus(outstanding, 'released', 'open');
+    if (request.replacedNotBought) await setStatus(named, 'released', 'replaced');
+    return true;
+  }
+  if ((await replacedChain(trx, owner, named)).some((intent) => intent.intent_id === outstanding)) {
+    await setStatus(outstanding, 'replaced', 'open');
+    return true;
+  }
+  return false;
 }
 
 /** The checks web checkout makes, read under the owner locks so Free admission and checkout cannot slip between them. */
@@ -85,14 +147,31 @@ async function planRefusal(trx: PlatformDB, owner: string, request: PlanRequest,
   return null;
 }
 
-/** Gives the place back for an intent StoreKit proved was not bought; true when it was outstanding. */
-export async function releaseAppStorePlanIntent(db: PlatformDB, input: { clerkUserId: string; intentId: string }): Promise<boolean> {
+/**
+ * Gives back an intent StoreKit proved was not bought. If it replaced intents
+ * whose purchase can still arrive, the newest of them holds the place again:
+ * walking back, an intent given back before is passed over, and one that
+ * arrived (`fulfilled`, `refused`) or lapsed ends the walk. One that lapsed
+ * means the older ones have too, since each lasts 24 hours from its own start.
+ */
+export async function releaseAppStorePlanIntent(db: PlatformDB, input: {
+  clerkUserId: string;
+  intentId: string;
+  now: Date;
+}): Promise<{ released: boolean; reopenedIntentId: string | null }> {
+  const { clerkUserId: owner } = input;
   return db.transaction(async (trx) => {
-    await lockAppStoreOwner(trx, input.clerkUserId);
+    await lockAppStoreOwner(trx, owner);
     const released = await trx.executor.updateTable('app_store_purchase_intents').set({ status: 'released' })
-      .where('intent_id', '=', input.intentId).where('clerk_user_id', '=', input.clerkUserId)
+      .where('intent_id', '=', input.intentId).where('clerk_user_id', '=', owner)
       .where('kind', '=', 'plan').where('status', '=', 'open')
-      .returning('intent_id').executeTakeFirst();
-    return released !== undefined;
+      .returning('replaces_intent_id').executeTakeFirst();
+    if (!released) return { released: false, reopenedIntentId: null };
+    const chain = released.replaces_intent_id ? await replacedChain(trx, owner, released.replaces_intent_id) : [];
+    const holder = chain.find((intent) => intent.status !== 'released');
+    if (!holder || holder.status !== 'replaced' || holder.expires_at <= input.now) return { released: true, reopenedIntentId: null };
+    await trx.executor.updateTable('app_store_purchase_intents').set({ status: 'open' })
+      .where('intent_id', '=', holder.intent_id).where('status', '=', 'replaced').execute();
+    return { released: true, reopenedIntentId: holder.intent_id };
   });
 }

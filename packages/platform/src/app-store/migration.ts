@@ -271,12 +271,15 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
   // One plan purchase outstanding per owner (spec 2796 double-billing guards).
   // A device that starts another replaces its own intent; the app releases one
   // StoreKit proved was not bought. Both stay on record, because a purchase
-  // already on its way to Apple can still arrive for them.
+  // already on its way to Apple can still arrive for them: releasing an intent
+  // reopens the one it replaced. `refused` closes an intent whose purchase
+  // Apple charged and this account could not take.
   await sql`
     ALTER TABLE app_store_purchase_intents
       DROP CONSTRAINT IF EXISTS app_store_purchase_intents_status_check,
       ADD CONSTRAINT app_store_purchase_intents_status_check
-        CHECK (status IN ('open', 'fulfilled', 'expired', 'replaced', 'released'))
+        CHECK (status IN ('open', 'fulfilled', 'expired', 'replaced', 'released', 'refused')),
+      ADD COLUMN IF NOT EXISTS replaces_intent_id UUID
   `.execute(db);
   // Rows written before the index existed keep only the owner's newest open plan intent.
   await sql`

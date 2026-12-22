@@ -106,7 +106,9 @@ const PurchaseCountSchema = z.number().int().nonnegative().max(MATRIX_APP_STORE_
  * StoreKit holds on this device, which Apple changes in place; a first
  * purchase sends none. An owner has one plan purchase outstanding at a time:
  * the device that holds it names it in `replacesIntentId` to start another,
- * and any other device is refused `purchase_in_progress`.
+ * and any other device is refused `purchase_in_progress`. `replacedNotBought`
+ * says StoreKit proved nothing was bought with the named intent, though giving
+ * it back got no answer: it then holds nothing once replaced.
  */
 export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -115,6 +117,7 @@ export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
     regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
     originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
     replacesIntentId: z.uuid().optional(),
+    replacedNotBought: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal("credit"), pack: MatrixAppStoreCreditPackSchema }),
 ]);
@@ -132,7 +135,12 @@ export const MatrixAppStoreIntentSchema = z.strictObject({
  * schedules), so another device or the free plan may go ahead.
  */
 export const MatrixAppStoreReleaseRequestSchema = z.strictObject({ intentId: z.uuid() });
-export const MatrixAppStoreReleaseResultSchema = z.strictObject({ released: z.boolean() });
+/**
+ * `released` is false when the intent was no longer outstanding. Giving back an
+ * intent that replaced another reopens that one while its purchase can still
+ * arrive; `reopenedIntentId` names it, and the device holds it again.
+ */
+export const MatrixAppStoreReleaseResultSchema = z.strictObject({ released: z.boolean(), reopenedIntentId: z.uuid().nullable() });
 
 /** `POST /billing/app-store/transactions`: a purchase the app made, or one StoreKit redelivered. */
 export const MatrixAppStoreTransactionRequestSchema = z.strictObject({
@@ -193,7 +201,7 @@ export const MatrixAppStoreRefusalSchema = z.looseObject({ code: z.string().max(
 export const MatrixAppStoreIntentAnswerSchema = MatrixAppStoreIntentSchema.loose();
 export const MatrixAppStoreTransactionAnswerSchema = z.looseObject({ status: z.string().min(1).max(64) });
 export const MatrixAppStoreRestoreAnswerSchema = MatrixAppStoreRestoreResultSchema.loose();
-export const MatrixAppStoreReleaseAnswerSchema = MatrixAppStoreReleaseResultSchema.loose();
+export const MatrixAppStoreReleaseAnswerSchema = MatrixAppStoreReleaseResultSchema.extend({ reopenedIntentId: z.uuid().nullable().catch(null) }).loose();
 
 export type MatrixAppStoreIntentRequest = z.infer<typeof MatrixAppStoreIntentRequestSchema>;
 export type MatrixAppStoreIntent = z.infer<typeof MatrixAppStoreIntentSchema>;

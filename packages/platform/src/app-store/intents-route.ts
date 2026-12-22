@@ -97,6 +97,8 @@ export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext
    * purchase without a charge (cancelled, failed before payment, or a downgrade
    * Apple schedules), so the owner's place is free for another device or the
    * free plan. A purchase that is pending or unanswered is never released.
+   * When the intent replaced one whose purchase can still arrive, that one
+   * holds the place again and the answer names it.
    */
   app.post('/intents/release', bodyLimit({ maxSize: 1024 }), async (c) => {
     const request = await readAppStoreRequest(ctx, c, MatrixAppStoreReleaseRequestSchema);
@@ -106,8 +108,8 @@ export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext
       if (!await admitAppStoreRequest(ctx.db, {
         clerkUserId: owner, route: 'release', limitPerHour: APP_STORE_RELEASES_PER_HOUR, now: ctx.now(),
       })) return appStoreRefusal(c, 'rate_limited');
-      const released = await releaseAppStorePlanIntent(ctx.db, { clerkUserId: owner, intentId: body.intentId });
-      return c.json({ released }, 200);
+      const answer = await releaseAppStorePlanIntent(ctx.db, { clerkUserId: owner, intentId: body.intentId, now: ctx.now() });
+      return c.json(answer, 200);
     } catch (err: unknown) {
       return appStoreFailure(c, 'release', err);
     }

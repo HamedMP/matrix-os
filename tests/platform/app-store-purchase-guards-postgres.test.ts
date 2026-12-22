@@ -131,6 +131,94 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('App Store purchase guard
     });
   });
 
+  describe('a replaced purchase keeps its hold until it can no longer charge', () => {
+    beforeEach(async () => { await world.inviteToFree(); });
+
+    const release = (intentId: unknown) => world.post('/app-store/intents/release', { intentId });
+    const later = (ms: number) => { world.clock = new Date(world.clock.getTime() + ms); };
+
+    it('keeps Free and other devices out when the plan that replaced a pending one ends with nothing bought, until the first lapses', async () => {
+      const pending = await world.intent();
+      later(HOUR);
+      const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      later(HOUR);
+
+      expect(await release(replacement.body.intentId))
+        .toMatchObject({ status: 200, body: { released: true, reopenedIntentId: pending.body.intentId } });
+      const free = world.freeAdmission();
+      expect(await free.isEligible(OWNER)).toBe(false);
+      expect((await free.provision({ clerkUserId: OWNER, handle: 'appstorebuyer' })).kind).toBe('checkout_pending');
+      expect((await world.intent()).body.code).toBe('purchase_in_progress');
+      // The device still holds the first purchase, so it is not refused as another device.
+      expect((await world.intent({ replacesIntentId: pending.body.intentId })).status).toBe(201);
+    });
+
+    it('lets Free and other devices in once the purchase the replacement gave back has lapsed', async () => {
+      const pending = await world.intent();
+      later(HOUR);
+      const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      await release(replacement.body.intentId);
+
+      later(23 * HOUR + 1);
+      expect(await world.freeAdmission().isEligible(OWNER)).toBe(true);
+      expect((await world.intent()).status).toBe(201);
+    });
+
+    it('gives a chain of replacements back one step at a time', async () => {
+      const a = await world.intent();
+      const b = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: a.body.intentId });
+      const c = await world.intent({ planSlug: 'matrix_max', replacesIntentId: b.body.intentId });
+
+      expect((await release(c.body.intentId)).body).toEqual({ released: true, reopenedIntentId: b.body.intentId });
+      expect((await release(b.body.intentId)).body).toEqual({ released: true, reopenedIntentId: a.body.intentId });
+      expect((await release(a.body.intentId)).body).toEqual({ released: true, reopenedIntentId: null });
+      expect(await world.freeAdmission().isEligible(OWNER)).toBe(true);
+    });
+
+    it('holds nothing for a purchase the device proved was not bought, when its release got no answer', async () => {
+      const notBought = await world.intent();
+      const next = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: notBought.body.intentId, replacedNotBought: true });
+      expect(next.status).toBe(201);
+
+      expect((await release(next.body.intentId)).body).toEqual({ released: true, reopenedIntentId: null });
+      expect((await world.intents()).map((intent) => intent.status)).toEqual(['released', 'released']);
+      expect(await world.freeAdmission().isEligible(OWNER)).toBe(true);
+    });
+
+    it('lets the device go on when the answer to its release was lost', async () => {
+      const pending = await world.intent();
+      const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      await release(replacement.body.intentId); // reopened the first; the device never heard
+
+      const next = await world.intent({ planSlug: 'matrix_max', replacesIntentId: replacement.body.intentId, replacedNotBought: true });
+      expect(next.status).toBe(201);
+      expect((await release(next.body.intentId)).body).toEqual({ released: true, reopenedIntentId: pending.body.intentId });
+    });
+
+    it('lets the device go on when the answer to its purchase start was lost', async () => {
+      const pending = await world.intent();
+      const lost = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      expect(lost.status).toBe(201); // the device never heard, so StoreKit never saw it
+
+      const next = await world.intent({ planSlug: 'matrix_max', replacesIntentId: pending.body.intentId });
+      expect(next.status).toBe(201);
+      expect((await world.intents()).map((intent) => [intent.intent_id, intent.status])).toEqual([
+        [pending.body.intentId, 'replaced'], [lost.body.intentId, 'released'], [next.body.intentId, 'open'],
+      ]);
+      expect((await release(next.body.intentId)).body).toEqual({ released: true, reopenedIntentId: pending.body.intentId });
+    });
+
+    it('does not hold again for a replaced purchase that has since arrived', async () => {
+      const pending = await world.intent();
+      const replacement = await world.intent({ planSlug: 'matrix_starter', replacesIntentId: pending.body.intentId });
+      // Apple approves the first purchase while the replacement is still on screen.
+      expect((await world.post('/app-store/transactions', { signedTransaction: await world.purchase(), intentId: pending.body.intentId }))
+        .body.status).toBe('active');
+
+      expect((await release(replacement.body.intentId)).body).toEqual({ released: true, reopenedIntentId: null });
+    });
+  });
+
   describe('the free plan waits for an outstanding purchase', () => {
     beforeEach(async () => { await world.inviteToFree(); });
 

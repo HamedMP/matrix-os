@@ -1,5 +1,5 @@
 // SHA-256 of app-store/migration.ts; bump generation when its DDL changes.
 export const APP_STORE_SCHEMA_REVISION = {
   generation: 6,
-  fingerprint: '3b8b1280b473ef7e35a5522a9eb9505dab8302b24e0f41df1765a9eeb84ff3b9',
+  fingerprint: '832b79c78f6a91f5a0c8d18a7c5cd8d3656cdb87d4ddb53994a63aeeb0a20548',
 } as const;

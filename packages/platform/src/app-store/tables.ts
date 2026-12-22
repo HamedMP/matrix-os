@@ -8,7 +8,7 @@ type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefine
 export type AppStoreEnvironment = 'Production' | 'Sandbox' | 'Xcode' | 'LocalTesting';
 export type AppStoreSubscriptionStatus = 'active' | 'billing_retry' | 'grace_period' | 'expired' | 'revoked';
 /** `replaced` by the same device's next intent, or `released` once StoreKit proved nothing was bought. */
-export type AppStoreIntentStatus = 'open' | 'fulfilled' | 'expired' | 'replaced' | 'released';
+export type AppStoreIntentStatus = 'open' | 'fulfilled' | 'expired' | 'replaced' | 'released' | 'refused';
 
 export interface AppStoreAccountsTable {
   clerk_user_id: string;
@@ -27,6 +27,8 @@ export interface AppStorePurchaseIntentsTable {
   runtime_slot: ColumnType<string, string | undefined, never>;
   status: ColumnType<AppStoreIntentStatus, AppStoreIntentStatus | undefined, AppStoreIntentStatus>;
   transaction_id: string | null;
+  /** The intent this one replaced; giving this one back reopens it while its purchase can still arrive. */
+  replaces_intent_id: ColumnType<string | null, string | null | undefined, never>;
   created_at: ColumnType<Date, Date | string, never>;
   expires_at: Timestamp;
   fulfilled_at: NullableTimestamp;
