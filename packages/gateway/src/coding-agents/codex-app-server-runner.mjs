@@ -112,7 +112,7 @@ try {
 
 // These qualified releases can default eligible OpenAI sessions to auto review.
 // Matrix owns approval decisions for its managed turns.
-const approvalsReviewer = expectedVersion === "0.175.0" || expectedVersion === "0.177.4" ? "user" : undefined;
+const approvalsReviewer = ["0.175.0", "0.177.4", "0.179.0"].includes(expectedVersion) ? "user" : undefined;
 
 // Overlap `codex --version` with the rest of startup (the private launch
 // handshake, proof setup, Browser lease wait). startNativeSession awaits it,

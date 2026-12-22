@@ -23,6 +23,7 @@ const changed = {
 const historicalExecContract = { ...execContract, latestVerifiedVersion: "0.169.0" };
 const historicalAppServerContract = { ...appServerContract, latestVerifiedVersion: "0.169.0",
   requiredServerProtocolSchemaDigests: { ...appServerContract.requiredServerProtocolSchemaDigests,
+    "item/commandExecution/requestApproval": codex0172ServerDigests["item/commandExecution/requestApproval"],
     "item/tool/call": codex0172ServerDigests["item/tool/call"], ...changed,
     "mcpServer/elicitation/request": "d164b1519690cfb0b5f353c8e6eb37087f720e7dcd81df4c145bc964f9416d05" } };
 

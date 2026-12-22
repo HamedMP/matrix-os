@@ -1,6 +1,9 @@
+import { codex01774ServerDigests } from "../codex-01774/server-protocol-digests.js";
+
 // Historical payload fields superseded by later releases. Verification restores
 // these after spreading the latest production contract.
 export const codex0172ServerDigests = {
+  ...codex01774ServerDigests,
   "mcpServer/elicitation/request": "62f54dddd212962a5658c2ffe6009edcbead3a9c6890fd8f2b313a6b155ef2d8",
   "item/started": "1cf755b3b0248c131b3cce5356815d36693f883465cc466732e37545c7176f6d",
   "item/completed": "eb0ef6d56c7b04e2bc7965790427397d7968475fb05dcc5cbd623028f6ab845e",

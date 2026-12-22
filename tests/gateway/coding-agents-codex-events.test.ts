@@ -22,7 +22,7 @@ describe("Codex structured event normalization", () => {
   it("gates runtime parsing against exact verified CLI versions", () => {
     expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
     expect(CODEX_EXEC_CONTRACT).toMatchObject({
-      latestVerifiedVersion: "0.177.4",
+      latestVerifiedVersion: "0.179.0",
       verifiedVersions: {
         "0.144.3": {
           schemaSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
@@ -233,7 +233,7 @@ describe("Codex structured event normalization", () => {
     expect(codexExecContractStatus("codex-cli 0.167.99")).toEqual({
       status: "unverified_older", version: "0.167.99",
     });
-    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0", "0.177.4"]) {
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0", "0.177.4", "0.179.0"]) {
       expect(codexExecContractStatus(`codex-cli ${version}`)).toEqual({ status: "verified", version });
     }
     expect(codexExecContractStatus("codex-cli 0.170.1")).toEqual({
@@ -248,8 +248,11 @@ describe("Codex structured event normalization", () => {
     expect(codexExecContractStatus("codex-cli 0.177.0")).toEqual({
       status: "unverified_older", version: "0.177.0",
     });
-    expect(codexExecContractStatus("codex-cli 0.177.5")).toEqual({
-      status: "unverified_newer", version: "0.177.5",
+    expect(codexExecContractStatus("codex-cli 0.178.0")).toEqual({
+      status: "unverified_older", version: "0.178.0",
+    });
+    expect(codexExecContractStatus("codex-cli 0.179.1")).toEqual({
+      status: "unverified_newer", version: "0.179.1",
     });
     expect(codexExecContractStatus("codex-cli 0.143.9")).toEqual({
       status: "unverified_older",
@@ -293,6 +296,25 @@ describe("Codex structured event normalization", () => {
       expect.objectContaining({ type: "tool.completed", toolCallId: "search-item-1", outcome: "success" }),
     ]);
     expect(JSON.stringify([started.events, completed.events])).not.toContain("private-search-");
+  });
+
+  it("settles an interrupted 0.179.0 agent tool as cancelled", () => {
+    const item = {
+      id: "collab-item-1", type: "collab_tool_call", tool: "wait", sender_thread_id: "thread-1",
+      receiver_thread_ids: [], prompt: null, agents_states: {},
+    };
+    const started = parseCodexExecJsonLine(JSON.stringify({
+      type: "item.started", item: { ...item, status: "in_progress" },
+    }), context);
+    const completed = parseCodexExecJsonLine(JSON.stringify({
+      type: "item.completed", item: { ...item, status: "interrupted" },
+    }), context);
+    expect(started.events).toEqual([
+      expect.objectContaining({ type: "tool.started", toolCallId: "collab-item-1", kind: "agent" }),
+    ]);
+    expect(completed.events).toEqual([
+      expect.objectContaining({ type: "tool.completed", toolCallId: "collab-item-1", outcome: "cancelled" }),
+    ]);
   });
 
   it("projects Codex reasoning as a neutral lifecycle without hidden reasoning text", () => {

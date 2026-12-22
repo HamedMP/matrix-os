@@ -209,8 +209,8 @@ describe("Codex provider contract checker", () => {
     })).toThrow("Codex 0.160.2 is not verified");
   });
 
-  it("retains reviewed Codex schemas through 0.177.4", () => {
-    expect(contract.latestVerifiedVersion).toBe("0.177.4");
+  it("retains reviewed Codex schemas through 0.179.0", () => {
+    expect(contract.latestVerifiedVersion).toBe("0.179.0");
     expect(contract.verifiedVersions["0.162.1"]).toEqual(contract.verifiedVersions["0.162.0"]);
     expect(appServerContract.verifiedVersions["0.162.1"]).toEqual(appServerContract.verifiedVersions["0.162.0"]);
     expect(contract.verifiedVersions["0.156.0"]).toEqual({
@@ -240,7 +240,7 @@ describe("Codex provider contract checker", () => {
     expect(contract.verifiedVersions["0.160.1"]).toEqual(contract.verifiedVersions["0.160.0"]);
     expect(appServerContract.verifiedVersions["0.160.1"]).toEqual(appServerContract.verifiedVersions["0.160.0"]);
     expect(contract.verifiedVersions["0.166.0"]).toEqual(contract.verifiedVersions["0.165.0"]);
-    expect(appServerContract.latestVerifiedVersion).toBe("0.177.4");
+    expect(appServerContract.latestVerifiedVersion).toBe("0.179.0");
     expect(contract.verifiedVersions["0.167.1"]).toEqual(contract.verifiedVersions["0.167.0"]);
     expect(appServerContract.verifiedVersions["0.167.1"]).toEqual(appServerContract.verifiedVersions["0.167.0"]);
     expect(contract.verifiedVersions["0.167.2"]).toEqual(contract.verifiedVersions["0.167.1"]);
@@ -281,15 +281,15 @@ describe("Codex provider contract checker", () => {
       "item/commandExecution/requestApproval"
     ]).toEqual({
       schemaSha256ByTarget: {
-        "darwin-arm64": "4305e3c4d4828ca41a134cae982cf47f59d70e56390e1f07d33691f5d701c890",
-        "linux-x64": "4305e3c4d4828ca41a134cae982cf47f59d70e56390e1f07d33691f5d701c890",
+        "darwin-arm64": "5df4fabc17af756b1e250ae542dfae33884729379bf8a346daa02336f2ce1b8a",
+        "linux-x64": "5df4fabc17af756b1e250ae542dfae33884729379bf8a346daa02336f2ce1b8a",
       },
     });
     expect(appServerContract.requiredServerProtocolSchemaDigests).toMatchObject({
       "mcpServer/elicitation/request": "0282b0632d3ab36eb149735703a344d23739500200869987f7a9fe8617dc20b9",
       "item/started": "d011094a79c544c45cc292f7f255c49c04e64b30a187bf4790c7ca3f6abebb1a",
       "item/completed": "93333241f1bbf6988ca025886613f1ba23f2583af80ef06d807f2ac70e0801a8",
-      "turn/completed": "96b50442dde6608b8573da42d8e95ecf5f32c7ca31676b64be48f60441e850a2",
+      "turn/completed": "a22d3d05845ec0057fd0b07435817991485b0f17a10e525fe1f65910d0fb1a95",
     });
   });
 

@@ -6,9 +6,9 @@ import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.j
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 // Exercises the production app-server runner with the payload shapes that changed in
-// Codex 0.170.0 through 0.177.4. The fixture validates requests and notifications
+// Codex 0.170.0 through 0.179.0. The fixture validates requests and notifications
 // against each exact schema before asserting the projected Matrix events.
-describe("Codex 0.170-0.177 notification compatibility", () => {
+describe("Codex 0.170-0.179 notification compatibility", () => {
   it.each([
     { version: "0.171.0", qualification: "0171", status: "completed" },
     { version: "0.171.0", qualification: "0171", status: "failed" },
@@ -16,6 +16,8 @@ describe("Codex 0.170-0.177 notification compatibility", () => {
     { version: "0.174.0", qualification: "0174", status: "completed" },
     { version: "0.175.0", qualification: "0175", status: "completed" },
     { version: "0.177.4", qualification: "01774", status: "completed" },
+    { version: "0.179.0", qualification: "01790", status: "completed" },
+    { version: "0.179.0", qualification: "01790", status: "failed" },
   ])("preserves the $version $status outcome and keeps private metadata out of events", async ({ version, qualification, status }) => {
     const home = await mkdtemp("/tmp/codex-0171-runtime-");
     const events = codexProviderEventPath(home, "sess_codex_0171_1");
@@ -59,7 +61,7 @@ exec "${process.execPath}" "${provider}" "$@"
       expect(raw).toContain("Safe provider answer.");
       expect(raw).toContain("Use fixture.lookup");
       expect(raw).not.toMatch(/trustedAccess|private-registration-scope|environmentId|private bio policy detail|private spend limit detail/);
-      if (["0174", "0175", "01774"].includes(qualification)) {
+      if (["0174", "0175", "01774", "01790"].includes(qualification)) {
         expect(transcript).toContainEqual(expect.objectContaining({
           type: "matrix.codex.artifact.available", providerItemId: "native-image-0174", mimeType: "image/png",
         }));
@@ -98,6 +100,9 @@ it.each([
   { version: "0.177.4", method: "thread/start", reviewer: "user", exit: 0 },
   { version: "0.177.4", method: "thread/resume", reviewer: "user", exit: 0 },
   { version: "0.177.4", method: "thread/resume", reviewer: "auto_review", exit: 1 },
+  { version: "0.179.0", method: "thread/start", reviewer: "user", exit: 0 },
+  { version: "0.179.0", method: "thread/resume", reviewer: "user", exit: 0 },
+  { version: "0.179.0", method: "thread/resume", reviewer: "auto_review", exit: 1 },
 ])("keeps $version approvals in Matrix across $method when Codex reports $reviewer", async ({ version, method, reviewer, exit }) => {
   const home = await mkdtemp("/tmp/codex-0175-reviewer-");
   const executable = join(home, "codex");
