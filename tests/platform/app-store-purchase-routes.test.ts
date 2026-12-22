@@ -209,8 +209,14 @@ describe('App Store purchase routes', () => {
     it('returns the product and the owner\'s stable appAccountToken, at most ten an hour', async () => {
       const first = await builderIntent();
       expect(first).toMatchObject({ status: 201, body: { productId: 'com.matrixos.mobile.plan.builder.monthly' } });
+      // The device retrying its purchase names the intent it holds.
+      let held = first.body.intentId;
       for (let round = 2; round <= 10; round += 1) {
-        expect((await builderIntent()).body.appAccountToken).toBe(first.body.appAccountToken);
+        const retry = await post('/app-store/intents', {
+          kind: 'plan', planSlug: 'matrix_builder', regionSlug: 'region_hel1', replacesIntentId: held,
+        });
+        expect(retry.body.appAccountToken).toBe(first.body.appAccountToken);
+        held = retry.body.intentId;
       }
       expect(await builderIntent()).toMatchObject({ status: 429, body: { code: 'rate_limited' } });
       expect(first.body.appAccountToken).toBe(await tokenOf(OWNER));

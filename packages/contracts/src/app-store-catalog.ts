@@ -90,6 +90,7 @@ export const MATRIX_APP_STORE_ERROR_CODES = [
   "linked_to_another_account",
   "invalid_purchase",
   "rate_limited",
+  "purchase_in_progress",
 ] as const;
 export type MatrixAppStoreErrorCode = typeof MATRIX_APP_STORE_ERROR_CODES[number];
 
@@ -103,7 +104,9 @@ const PurchaseCountSchema = z.number().int().nonnegative().max(MATRIX_APP_STORE_
 /**
  * `POST /billing/app-store/intents`. A plan change sends the subscription
  * StoreKit holds on this device, which Apple changes in place; a first
- * purchase sends none.
+ * purchase sends none. An owner has one plan purchase outstanding at a time:
+ * the device that holds it names it in `replacesIntentId` to start another,
+ * and any other device is refused `purchase_in_progress`.
  */
 export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -111,6 +114,7 @@ export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
     planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
     regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
     originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
+    replacesIntentId: z.uuid().optional(),
   }),
   z.strictObject({ kind: z.literal("credit"), pack: MatrixAppStoreCreditPackSchema }),
 ]);
@@ -121,6 +125,14 @@ export const MatrixAppStoreIntentSchema = z.strictObject({
   productId: MatrixAppStoreProductIdSchema,
   appAccountToken: z.uuid(),
 });
+
+/**
+ * `POST /billing/app-store/intents/release`: StoreKit proved nothing was
+ * bought for this plan intent (cancelled, failed, or a downgrade Apple
+ * schedules), so another device or the free plan may go ahead.
+ */
+export const MatrixAppStoreReleaseRequestSchema = z.strictObject({ intentId: z.uuid() });
+export const MatrixAppStoreReleaseResultSchema = z.strictObject({ released: z.boolean() });
 
 /** `POST /billing/app-store/transactions`: a purchase the app made, or one StoreKit redelivered. */
 export const MatrixAppStoreTransactionRequestSchema = z.strictObject({
@@ -169,6 +181,7 @@ export const MatrixAppStoreRefusalSchema = z.looseObject({ code: z.string().max(
 export const MatrixAppStoreIntentAnswerSchema = MatrixAppStoreIntentSchema.loose();
 export const MatrixAppStoreTransactionAnswerSchema = z.looseObject({ status: z.string().min(1).max(64) });
 export const MatrixAppStoreRestoreAnswerSchema = MatrixAppStoreRestoreResultSchema.loose();
+export const MatrixAppStoreReleaseAnswerSchema = MatrixAppStoreReleaseResultSchema.loose();
 
 export type MatrixAppStoreIntentRequest = z.infer<typeof MatrixAppStoreIntentRequestSchema>;
 export type MatrixAppStoreIntent = z.infer<typeof MatrixAppStoreIntentSchema>;
@@ -177,6 +190,7 @@ export type MatrixAppStoreTransactionStatus = typeof MATRIX_APP_STORE_TRANSACTIO
 export type MatrixAppStoreTransactionResult = z.infer<typeof MatrixAppStoreTransactionResultSchema>;
 export type MatrixAppStoreRestoreRequest = z.infer<typeof MatrixAppStoreRestoreRequestSchema>;
 export type MatrixAppStoreRestoreResult = z.infer<typeof MatrixAppStoreRestoreResultSchema>;
+export type MatrixAppStoreReleaseRequest = z.infer<typeof MatrixAppStoreReleaseRequestSchema>;
 
 /** The App Store subscription behind an `app_store` entitlement (status v2 only). */
 export const MatrixAppStoreEntitlementSchema = z.strictObject({

@@ -267,4 +267,34 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
     ON billing_runtime_actions (app_store_original_transaction_id)
     WHERE app_store_original_transaction_id IS NOT NULL
   `.execute(db);
+
+  // One plan purchase outstanding per owner (spec 2796 double-billing guards).
+  // A device that starts another replaces its own intent; the app releases one
+  // StoreKit proved was not bought. Both stay on record, because a purchase
+  // already on its way to Apple can still arrive for them.
+  await sql`
+    ALTER TABLE app_store_purchase_intents
+      DROP CONSTRAINT IF EXISTS app_store_purchase_intents_status_check,
+      ADD CONSTRAINT app_store_purchase_intents_status_check
+        CHECK (status IN ('open', 'fulfilled', 'expired', 'replaced', 'released'))
+  `.execute(db);
+  // Rows written before the index existed keep only the owner's newest open plan intent.
+  await sql`
+    UPDATE app_store_purchase_intents SET status = 'expired'
+    WHERE kind = 'plan' AND status = 'open' AND intent_id NOT IN (
+      SELECT DISTINCT ON (clerk_user_id) intent_id FROM app_store_purchase_intents
+      WHERE kind = 'plan' AND status = 'open'
+      ORDER BY clerk_user_id, created_at DESC, intent_id
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_app_store_purchase_intents_outstanding_plan
+    ON app_store_purchase_intents (clerk_user_id) WHERE kind = 'plan' AND status = 'open'
+  `.execute(db);
+  await sql`
+    ALTER TABLE app_store_request_windows
+      DROP CONSTRAINT IF EXISTS app_store_request_windows_route_check,
+      ADD CONSTRAINT app_store_request_windows_route_check
+        CHECK (route IN ('intents', 'transactions', 'restore', 'release'))
+  `.execute(db);
 }

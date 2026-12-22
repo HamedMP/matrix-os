@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import { hasOutstandingAppStorePlanPurchase } from '../app-store/store.js';
 import {
   getActiveUserMachineByClerkId,
   type PlatformDB,
@@ -112,10 +113,11 @@ const REFUSAL_REASON: Record<RefusalKind, FreeAdmissionRefusalReason> = {
 
 /**
  * Check creating claims that can still yield a session, all open attempts,
- * paid attempts without a later subscription event, and prebilling intents.
- * Attempts count in every slot: a paid checkout for a second computer that
- * survived the owner joining free would charge a free owner (ENG-520 launch
- * guard). Prebilling intents exist only for the free slot.
+ * paid attempts without a later subscription event, prebilling intents, and an
+ * App Store plan purchase still on its way (spec 2796). Attempts count in
+ * every slot: a paid checkout for a second computer that survived the owner
+ * joining free would charge a free owner (ENG-520 launch guard). Prebilling
+ * intents exist only for the free slot.
  */
 async function paidCheckoutPending(db: PlatformDB, clerkUserId: string, at: Date): Promise<boolean> {
   const attempt = await db.executor.selectFrom('billing_checkout_attempts as a').select('a.id')
@@ -138,6 +140,7 @@ async function paidCheckoutPending(db: PlatformDB, clerkUserId: string, at: Date
     ]))
     .limit(1).executeTakeFirst();
   if (attempt) return true;
+  if (await hasOutstandingAppStorePlanPurchase(db, clerkUserId, at)) return true;
   return Boolean(await getActivePrebillingIntent(db, clerkUserId, FREE_RUNTIME_SLOT));
 }
 
