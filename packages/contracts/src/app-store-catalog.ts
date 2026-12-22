@@ -101,14 +101,20 @@ export const MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS = 20;
 const SignedTransactionSchema = z.string().min(1).max(MATRIX_APP_STORE_MAX_SIGNED_TRANSACTION_LENGTH);
 const PurchaseCountSchema = z.number().int().nonnegative().max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS);
 
+/** The intents a device keeps for an account: the newest and the ones it replaced. */
+export const MATRIX_APP_STORE_MAX_KEPT_INTENTS = 10;
+
 /**
  * `POST /billing/app-store/intents`. A plan change sends the subscription
  * StoreKit holds on this device, which Apple changes in place; a first
  * purchase sends none. An owner has one plan purchase outstanding at a time:
  * the device that holds it names it in `replacesIntentId` to start another,
- * and any other device is refused `purchase_in_progress`. `replacedNotBought`
- * says StoreKit proved nothing was bought with the named intent, though giving
- * it back got no answer: it then holds nothing once replaced.
+ * and any other device is refused `purchase_in_progress`. A plan purchase
+ * sends the `intentId` the device made and kept before asking, so it can give
+ * the intent back even when the answer is lost. `notBoughtIntentIds` are
+ * intents of the device that StoreKit never charged (an answer lost before
+ * Apple's sheet, or proved not bought with the give-back unanswered): they are
+ * given back first, whatever this request's answer.
  */
 export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -117,7 +123,8 @@ export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
     regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
     originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
     replacesIntentId: z.uuid().optional(),
-    replacedNotBought: z.literal(true).optional(),
+    intentId: z.uuid().optional(),
+    notBoughtIntentIds: z.array(z.uuid()).max(MATRIX_APP_STORE_MAX_KEPT_INTENTS).optional(),
   }),
   z.strictObject({ kind: z.literal("credit"), pack: MatrixAppStoreCreditPackSchema }),
 ]);
