@@ -10,7 +10,7 @@ import {
 
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 
-import { appStorePlanState, BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, type PaywallScreen } from "./paywall";
+import { appStorePlanState, BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, PURCHASE_IN_PROGRESS_MESSAGE, type PaywallScreen } from "./paywall";
 import { machineSpec, paywallPlans, type PaywallPlan } from "./plans";
 import type { AppStoreProducts } from "./products";
 import type { AppStorePurchaseOutcome } from "./purchase";
@@ -242,6 +242,8 @@ function billingRefusal(code: string): { title: string; message: string } {
       return { title: NOT_CHARGED.title, message: "The App Store purchase couldn’t start. You haven’t been charged. Try again later." };
     case "free_upgrade_unavailable":
       return { title: NOT_CHARGED.title, message: FREE_PLAN_COPY.morePlans };
+    case "purchase_in_progress":
+      return { title: NOT_CHARGED.title, message: PURCHASE_IN_PROGRESS_MESSAGE };
     default:
       return NOT_CHARGED;
   }

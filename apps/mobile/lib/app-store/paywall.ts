@@ -56,6 +56,8 @@ export type PaywallStep =
   | { kind: "show"; screen: PaywallScreen };
 
 export type RestoreStep =
+  /** Nothing changed (the owner said no to linking a purchase): the screen stays as it was. */
+  | { kind: "stay" }
   | CheckPlanStep
   | { kind: "show"; screen: PaywallScreen }
   | PaywallAlert;
@@ -88,7 +90,15 @@ export const BILLED_ON_WEB_COPY = {
   body: "Plans for this account can’t be bought or changed in this app.",
 } as const;
 
+/** Another device, or this one before a reinstall, holds the account's one plan purchase (intent-reservation.ts). */
+export const PURCHASE_IN_PROGRESS_MESSAGE =
+  "Another plan purchase for this account is still in progress, maybe on another device. You haven’t been charged. Try again once it finishes.";
+
+/** 6.1's Free card while this device's plan purchase is outstanding: the server refuses Free until it ends. */
+export const FREE_WHILE_PURCHASE_PENDING = "Not available while your plan purchase is pending";
+
 const REFUSAL_MESSAGES: Partial<Record<string, string>> = {
+  purchase_in_progress: PURCHASE_IN_PROGRESS_MESSAGE,
   capacity_unavailable: "That region is full right now. Pick another region, or try again later.",
   rate_limited: "You’ve tried a few times. Wait a few minutes, then try again.",
   free_upgrade_unavailable: FREE_PLAN_COPY.morePlans,
@@ -136,9 +146,13 @@ function afterRefusal(code: string, charged: boolean): PaywallStep {
 export function afterRestore(outcome: AppStoreRestoreOutcome): RestoreStep {
   switch (outcome.kind) {
     case "restored":
+      // Apple took a payment this account couldn't take: that comes before anything restored.
+      if (outcome.notApplied > 0) return show({ kind: "needs-support" });
       // The server counts credit packs and purchases it holds as restored too.
       if (outcome.restored > 0) return checkPlan(alert("No plan to restore", "This Apple Account has no active Matrix plan for this account."));
       if (outcome.linkedElsewhere > 0) return show({ kind: "linked-elsewhere" });
+      // The owner said no to linking a purchase that has no account: nothing changed.
+      if (outcome.unclaimed > 0) return { kind: "stay" };
       if (outcome.pending > 0) {
         return alert("Still confirming", "Some purchases are still being confirmed. They finish on their own the next time you open Matrix.");
       }

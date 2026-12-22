@@ -44,10 +44,10 @@ describe("buying a plan or a credit pack", () => {
     );
 
     expect(outcome).toEqual({ kind: "completed", status: "active" });
-    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_builder", regionSlug: "region_hel1" }]);
+    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_builder", regionSlug: "region_hel1", intentId: world.platform.intentId(1) }]);
     expect(world.storeKit.requests).toEqual([{ sku: PLAN, appAccountToken: world.ownerToken, type: "subs" }]);
     const [transaction] = world.platform.transactions;
-    expect(world.platform.transactions).toEqual([{ transactionId: transaction!.transactionId, intentId: "00000000-0000-4000-8000-000000000001" }]);
+    expect(world.platform.transactions).toEqual([{ transactionId: transaction!.transactionId, intentId: world.platform.intentId(1) }]);
     expect(world.storeKit.finished).toEqual([{ transactionId: transaction!.transactionId, consumable: false }]);
     expect(world.storeKit.unfinished.size).toBe(0);
   });
@@ -71,8 +71,8 @@ describe("buying a plan or a credit pack", () => {
     await app.purchase.purchaseFromAppStore({ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1" }, { getToken: world.getToken, sleep });
 
     expect(world.platform.intents).toEqual([
-      { kind: "plan", planSlug: "matrix_builder", regionSlug: "region_hel1" },
-      { kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1", originalTransactionId: original },
+      { kind: "plan", planSlug: "matrix_builder", regionSlug: "region_hel1", intentId: world.platform.intentId(1) },
+      { kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1", originalTransactionId: original, intentId: world.platform.intentId(2) },
     ]);
     expect(world.storeKit.requests.map((request) => request.sku)).toEqual([PLAN, MAX_PLAN]);
   });
@@ -114,7 +114,7 @@ describe("buying a plan or a credit pack", () => {
     expect(world.platform.transactions).toEqual([]);
   });
 
-  it("reports Ask to Buy as awaiting approval, and the launch listener confirms the purchase once approved", async () => {
+  it("reports Ask to Buy as awaiting approval, and the launch listener confirms the purchase with its intent once approved", async () => {
     world.storeKit.next = "ask_to_buy";
     const stop = app.listener.startAppStoreTransactionListener({ getToken: world.getToken, sleep });
     await settle();
@@ -126,12 +126,13 @@ describe("buying a plan or a credit pack", () => {
     const approved = world.storeKit.approve();
     await settle();
 
-    expect(world.platform.transactions).toEqual([{ transactionId: approved.transactionId }]);
+    // The intent names the region the owner chose; it is not dropped while Apple waits.
+    expect(world.platform.transactions).toEqual([{ transactionId: approved.transactionId, intentId: world.platform.intentId(1) }]);
     expect(world.storeKit.finished).toEqual([{ transactionId: approved.transactionId, consumable: false }]);
     stop();
   });
 
-  it("stops waiting when StoreKit returns no purchase and sends no event, and the listener confirms it later", async () => {
+  it("stops waiting when StoreKit returns no purchase and sends no event, and the listener confirms it later with its intent", async () => {
     world.storeKit.next = "no_result";
     const stop = app.listener.startAppStoreTransactionListener({ getToken: world.getToken, sleep });
     await settle();
@@ -143,7 +144,7 @@ describe("buying a plan or a credit pack", () => {
 
     const approved = world.storeKit.approve();
     await settle();
-    expect(world.platform.transactions).toEqual([{ transactionId: approved.transactionId }]);
+    expect(world.platform.transactions).toEqual([{ transactionId: approved.transactionId, intentId: world.platform.intentId(1) }]);
     stop();
   });
 
@@ -213,7 +214,7 @@ describe("buying a plan or a credit pack", () => {
     await settle();
 
     expect(outcome).toEqual({ kind: "completed", status: "active" });
-    expect(world.platform.transactions).toEqual([{ transactionId: expect.any(String), intentId: "00000000-0000-4000-8000-000000000001" }]);
+    expect(world.platform.transactions).toEqual([{ transactionId: expect.any(String), intentId: world.platform.intentId(1) }]);
     expect(world.storeKit.finished).toHaveLength(1);
     stop();
   });
@@ -337,7 +338,7 @@ describe("Restore", () => {
   it("reports nothing found without calling the server when StoreKit holds nothing", async () => {
     const outcome = await app.restore.restoreAppStorePurchases({ getToken: world.getToken, sleep });
 
-    expect(outcome).toEqual({ kind: "restored", restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 });
+    expect(outcome).toEqual({ kind: "restored", restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
     expect(world.platform.restores).toEqual([]);
   });
 

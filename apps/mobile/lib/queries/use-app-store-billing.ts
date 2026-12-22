@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/clerk-expo";
 import { useQuery } from "@tanstack/react-query";
 import { Platform } from "react-native";
 
 import { loadAppStoreProducts } from "@/lib/app-store/products";
-import { isAppStoreRuntime, type AppStoreSession } from "@/lib/app-store/storekit";
+import { useAppStoreSession } from "@/lib/app-store/session";
+import { isAppStoreRuntime } from "@/lib/app-store/storekit";
 import { fetchAppStoreBillingStatus } from "@/lib/requests/app-store";
 import { mobileQueryKeys } from "@/lib/requests/query-keys";
 import { purchaseMode } from "@/lib/store-policy";
@@ -21,11 +21,8 @@ const PRODUCTS_STALE_MS = 5 * 60_000;
  * may have bought on an iPhone. Android sells nothing (`purchaseMode`).
  */
 export function useAppStoreBilling({ prices = true, android = false }: { prices?: boolean; android?: boolean } = {}) {
-  const { getToken, isLoaded, isSignedIn, userId } = useAuth();
-  // Clerk wraps getToken anew on every render: read it through a ref.
-  const getTokenRef = useRef(getToken);
-  useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
-  const [session] = useState<AppStoreSession>(() => ({ getToken: () => getTokenRef.current() }));
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const session = useAppStoreSession();
   const owner = userId ?? "signed-out";
   const enabled = (isAppStoreRuntime() || (android && Platform.OS === "android")) && Boolean(isLoaded && isSignedIn && userId);
 

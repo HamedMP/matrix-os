@@ -162,7 +162,7 @@ describe("J1: paid plans from 3.1 Set up your free computer", () => {
     await openPlans();
     await press("Subscribe for $19.99/month");
 
-    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_starter", regionSlug: "region_hil" }]);
+    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_starter", regionSlug: "region_hil", intentId: world.platform.intentId(1) }]);
     expect(world.storeKit.finished).toHaveLength(1);
     expect(world.account.plan).toEqual({ planSlug: "matrix_starter", regionSlug: "region_hil" });
     expect(world.account.starts).toEqual(["paid"]);
@@ -201,7 +201,7 @@ describe("J1: paid plans from 3.1 Set up your free computer", () => {
     fireEvent.press(screen.getByLabelText(/^Max/));
     expect(screen.getByText("Runs in Falkenstein, Germany · Closest")).toBeTruthy();
     await press("Subscribe for $99.99/month");
-    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_fsn1" }]);
+    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_fsn1", intentId: world.platform.intentId(1) }]);
   });
 
   it("goes back to the set-up screen", async () => {

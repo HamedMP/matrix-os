@@ -5,10 +5,23 @@ import {
   requestPurchase,
   type Purchase,
 } from "expo-iap";
+import { randomUUID } from "expo-crypto";
 import type { MatrixAppStoreIntentRequest } from "@matrix-os/contracts";
 
 import { createAppStoreIntent, type AppStoreFailureCode } from "@/lib/requests/app-store";
 import { confirmAppStoreTransaction, expectAppStorePurchase, type AppStoreConfirmation } from "./confirm";
+import {
+  dropKeptPlanIntent,
+  endPlanIntentStart,
+  expectKeptPlanIntent,
+  forgetKeptPlanIntent,
+  giveBackUnbought,
+  keepPlanIntent,
+  keepStartingPlanIntent,
+  markKeptPlanIntent,
+  readKeptPlanIntents,
+  releaseKeptPlanIntent,
+} from "./kept-intent";
 import { connectToAppStore, defaultSleep, isApplePurchase, isAppStoreRuntime, logAppStore, matrixProductOf, sameAppAccountToken, type AppStoreSession } from "./storekit";
 
 /** What the owner asks to buy; a plan change's current subscription is read from StoreKit here. */
@@ -51,11 +64,35 @@ const CANCELLED_CODES = new Set(["user-cancelled"]);
  */
 export const PURCHASE_RESULT_WAIT_MS = 10_000;
 const AWAITING_APPROVAL_CODES = new Set(["deferred-payment", "pending"]);
+/**
+ * StoreKit errors raised before Apple charges anything: the plan intent can be
+ * given back. A network or unnamed error can't tell, so it keeps the intent.
+ */
+const NOTHING_BOUGHT_CODES: ReadonlySet<string> = new Set([
+  "user-cancelled",
+  "item-unavailable",
+  "sku-not-found",
+  "query-product",
+  "empty-sku-list",
+  "sku-offer-mismatch",
+  "already-owned",
+  "iap-not-available",
+  "billing-unavailable",
+  "feature-not-supported",
+  "not-prepared",
+  "init-connection",
+  "developer-error",
+]);
 /** StoreKit refused a second purchase while one is on screen: that one goes on. */
 const IN_PROGRESS_CODE = "purchase-in-progress";
 
 /** The purchase on screen; StoreKit runs one at a time. */
 let running: { key: string; outcome: Promise<AppStorePurchaseOutcome> } | null = null;
+
+/** Whether a purchase is on screen in this launch: the launch check then leaves its intent alone. */
+export function isAppStorePurchaseRunning(): boolean {
+  return running !== null;
+}
 
 /**
  * Buys a plan or a credit pack: the server's checks first (the intent), then
@@ -91,28 +128,120 @@ async function purchase(request: AppStorePurchaseRequest, session: AppStoreSessi
   }
 
   let intentRequest: MatrixAppStoreIntentRequest = request;
+  let gaveBack: string[] = [];
   if (request.kind === "plan") {
+    // The newest intent the platform may hold for this device is replaced, not
+    // refused as another device's; those StoreKit never charged are given back.
+    const kept = await readKeptPlanIntents(session);
+    const holding = kept.find((intent) => intent.state === "open" || intent.state === "held");
+    gaveBack = kept.filter((intent) => intent.state === "not_bought" || intent.state === "unseen").map((intent) => intent.intentId);
     const originalTransactionId = await currentPlanTransaction();
-    if (originalTransactionId) intentRequest = { ...request, originalTransactionId };
+    const intentId = randomUUID();
+    intentRequest = {
+      ...request,
+      intentId,
+      ...(originalTransactionId ? { originalTransactionId } : {}),
+      ...(holding ? { replacesIntentId: holding.intentId } : {}),
+      ...(gaveBack.length > 0 ? { notBoughtIntentIds: gaveBack } : {}),
+    };
+    if (!await keepStartingPlanIntent(session, intentId)) return { kind: "failed" };
   }
   const answer = await createAppStoreIntent(session.getToken, intentRequest);
-  if (!answer.ok) return { kind: "refused", code: answer.code, charged: false };
-  const intent = answer.value;
-  const forget = expectAppStorePurchase(intent.productId, intent);
-  try {
-    return await purchaseWithStoreKit(intent, request.kind, session);
-  } finally {
-    forget();
+  if (!answer.ok) {
+    if (intentRequest.kind === "plan" && intentRequest.intentId) await unstarted(session, intentRequest.intentId, answer.unanswered === true);
+    return { kind: "refused", code: answer.code, charged: false };
   }
+  const intent = answer.value;
+  const plan = request.kind === "plan";
+  if (plan) {
+    const kept = await keepPlanIntent(session, intent, gaveBack);
+    endPlanIntentStart(intent.intentId);
+    if (!kept) {
+      // Without a record of the sheet, the next launch could not tell what it holds.
+      await releaseKeptPlanIntent(session, intent.intentId);
+      return { kind: "failed" };
+    }
+  }
+  const forget = expectAppStorePurchase(intent.productId, {
+    ...intent,
+    onConfirmed: plan ? () => forgetKeptPlanIntent(session, intent.intentId) : undefined,
+  });
+  const { outcome, nothingBought } = await purchaseWithStoreKit(intent, request.kind, session);
+  const held = plan
+    ? await settlePlanIntent(session, intent.intentId, outcome, nothingBought)
+    : outcome.kind === "awaiting_approval" || outcome.kind === "confirming";
+  // A purchase still on its way keeps its intent, so its transaction is sent with it whenever it arrives.
+  if (!held) forget();
+  return outcome;
+}
+
+/**
+ * A plan start that got no intent. When the platform refused, it made none, so
+ * the device forgets it. When no answer came the platform may hold it, though
+ * StoreKit never saw it: it is given back now, and without an answer the next
+ * purchase, 6.1 and the next launch give it back. If the platform does not
+ * hold it yet, the start may still arrive, so it is kept as `unseen`.
+ */
+async function unstarted(session: AppStoreSession, intentId: string, unanswered: boolean): Promise<void> {
+  endPlanIntentStart(intentId);
+  if (!unanswered) {
+    await dropKeptPlanIntent(session, intentId);
+    return;
+  }
+  await giveBackUnbought(session);
+}
+
+/**
+ * What the plan intent becomes once StoreKit has answered, as the server sees
+ * it too. Returns whether its purchase may still arrive.
+ * - StoreKit proved nothing was bought (a cancel, a downgrade Apple applies at
+ *   renewal, an error raised before any charge): given back. The intent it
+ *   replaced, if the server holds that one again, is expected in its place.
+ * - Applied: forgotten, with those it replaced.
+ * - Charged and refused: the server closed it, and holds the one it replaced again.
+ * - Anything else (pending approval, no answer, an error that can't tell, a
+ *   charge not yet applied): held. The server holds it for a day, and Apple
+ *   may still deliver its purchase, so the next launch never gives it back.
+ */
+async function settlePlanIntent(
+  session: AppStoreSession,
+  intentId: string,
+  outcome: AppStorePurchaseOutcome,
+  nothingBought: boolean,
+): Promise<boolean> {
+  if (nothingBought) {
+    const { holder } = await releaseKeptPlanIntent(session, intentId);
+    if (holder && holder.intentId !== intentId) expectKeptPlanIntent(session, holder);
+    return false;
+  }
+  if (outcome.kind === "completed") {
+    await forgetKeptPlanIntent(session, intentId);
+    return false;
+  }
+  if (outcome.kind === "refused" && outcome.charged) {
+    const holder = await dropKeptPlanIntent(session, intentId);
+    if (holder) expectKeptPlanIntent(session, holder);
+    return false;
+  }
+  await markKeptPlanIntent(session, intentId, "held");
+  return true;
+}
+
+/** How StoreKit ended a purchase, and what that proves about the intent. */
+interface StoreKitResult {
+  outcome: AppStorePurchaseOutcome;
+  /** StoreKit proved nothing was bought. */
+  nothingBought: boolean;
 }
 
 function purchaseWithStoreKit(
   intent: { productId: string; appAccountToken: string },
   kind: AppStorePurchaseRequest["kind"],
   session: AppStoreSession,
-): Promise<AppStorePurchaseOutcome> {
+): Promise<StoreKitResult> {
   return new Promise((resolve) => {
     let settled = false;
+    let nothingBought = false;
     // This intent's purchase arrived: the flow ends with its confirmation, never with the wait.
     let arrived = false;
     const wait = new AbortController();
@@ -122,20 +251,22 @@ function purchaseWithStoreKit(
       settled = true;
       wait.abort();
       for (const subscription of subscriptions) subscription.remove();
-      resolve(outcome);
+      resolve({ outcome, nothingBought: nothingBought || outcome.kind === "cancelled" || outcome.kind === "scheduled" });
     };
+    const pending = () => finish({ kind: "awaiting_approval" });
     const purchased = (purchase: Purchase) => {
       if (settled || arrived || !isApplePurchase(purchase) || purchase.productId !== intent.productId) return;
       if (!sameAppAccountToken(intent.appAccountToken, purchase.appAccountToken)) return;
-      if (purchase.purchaseState === "pending") return finish({ kind: "awaiting_approval" });
+      if (purchase.purchaseState === "pending") return pending();
       if (purchase.purchaseState !== "purchased") return;
       arrived = true;
       void confirmAppStoreTransaction(purchase, session).then((confirmation) => finish(outcomeOf(confirmation)));
     };
     const failed = (code: string | undefined) => {
       if (code && CANCELLED_CODES.has(code)) return finish({ kind: "cancelled" });
-      if (code && AWAITING_APPROVAL_CODES.has(code)) return finish({ kind: "awaiting_approval" });
+      if (code && AWAITING_APPROVAL_CODES.has(code)) return pending();
       logAppStore(`purchase_failed:${code ?? "unknown"}`);
+      nothingBought = code !== undefined && NOTHING_BOUGHT_CODES.has(code);
       return finish({ kind: "failed" });
     };
 

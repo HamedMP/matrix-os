@@ -15,7 +15,6 @@ const PLAN = "com.matrixos.mobile.plan.builder.monthly";
 const PACK = "com.matrixos.mobile.credit.usd10";
 const OTHER_PACK = "com.matrixos.mobile.credit.usd5";
 const OTHER_OWNER = "0a0b0c0d-1111-4222-8333-444455556666";
-const FIRST_INTENT = "00000000-0000-4000-8000-000000000001";
 
 let world: AppStoreWorld;
 const waits: number[] = [];
@@ -247,7 +246,7 @@ describe("whose purchase it is", () => {
     };
 
     expect(await purchase.purchaseFromAppStore({ kind: "credit", pack: "usd_10" }, session())).toEqual({ kind: "completed", status: "credited" });
-    expect(world.platform.transactions).toEqual([{ transactionId: mine!.transactionId, intentId: FIRST_INTENT }]);
+    expect(world.platform.transactions).toEqual([{ transactionId: mine!.transactionId, intentId: world.platform.intentId(1) }]);
   });
 
   it("sends the intent only with the transaction that carries the owner's token", async () => {
@@ -269,7 +268,7 @@ describe("whose purchase it is", () => {
 
     expect(world.platform.transactions).toEqual(expect.arrayContaining([
       { transactionId: outside!.transactionId },
-      { transactionId: mine!.transactionId, intentId: FIRST_INTENT },
+      { transactionId: mine!.transactionId, intentId: world.platform.intentId(1) },
     ]));
     expect(world.platform.transactions).toHaveLength(2);
     stop();
@@ -281,7 +280,7 @@ describe("whose purchase it is", () => {
 
     await purchase.purchaseFromAppStore({ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1" }, session());
 
-    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1" }]);
+    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1", intentId: world.platform.intentId(1) }]);
   });
 
   it("asks as a first purchase when StoreKit cannot list what it holds, and the server decides", async () => {
@@ -291,7 +290,7 @@ describe("whose purchase it is", () => {
     const outcome = await purchase.purchaseFromAppStore({ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1" }, session());
 
     expect(outcome).toEqual({ kind: "refused", code: "billed_by_app_store", charged: false });
-    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1" }]);
+    expect(world.platform.intents).toEqual([{ kind: "plan", planSlug: "matrix_max", regionSlug: "region_hel1", intentId: expect.any(String) }]);
     expect(world.storeKit.requests).toEqual([]);
   });
 });

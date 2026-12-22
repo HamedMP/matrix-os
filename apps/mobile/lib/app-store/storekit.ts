@@ -13,6 +13,12 @@ export interface AppStoreSession {
    * returns at once.
    */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * The signed-in Matrix account: a plan purchase's intent is kept per
+   * account, and Restore names the email before it links a purchase that has
+   * no account. Without it nothing is kept and Restore names no address.
+   */
+  account?: () => { userId: string; email: string | null } | null;
 }
 
 /**

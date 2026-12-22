@@ -254,6 +254,7 @@ describe("7.2 Change plan (J8)", () => {
       planSlug: "matrix_builder",
       regionSlug: "region_fsn1",
       originalTransactionId: held.originalTransactionIdentifierIOS,
+      intentId: world.platform.intentId(1),
     }]);
     expect(screen.queryByTestId("change-plan-sheet")).toBeNull();
     expect(screen.getByText("Builder")).toBeTruthy();

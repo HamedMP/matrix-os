@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
-import { Alert, Linking, Platform } from "react-native";
+import { Alert, Linking, Platform, type AlertButton } from "react-native";
 import { matrixAppStorePlanProductId, type MatrixHostedBillingPlanSlug, type MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
 import { createPaywallWorld, type PaywallWorld } from "./app-store-paywall-world";
@@ -20,6 +20,7 @@ const mockShowGate = jest.fn();
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token" }),
+  getClerkInstance: () => ({ user: { id: "user_a", primaryEmailAddress: { emailAddress: "owner@example.com" } } }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
@@ -358,6 +359,42 @@ describe("Billing's other states", () => {
     expect(screen.getByText("Ended")).toBeTruthy();
     await press("See plans");
     expect(mockShowGate).toHaveBeenCalledWith(mockNavigation, { plans: "open" });
+  });
+});
+
+describe("Billing's Restore purchases (J7)", () => {
+  const counts = (some: Record<string, number>) => ({ restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0, ...some });
+
+  it("names this account before it links a purchase that has none, and links it only after a yes", async () => {
+    world.account.free = "eligible";
+    world.account.computer = true;
+    world.storeKit.boughtOutsideApp(matrixAppStorePlanProductId("matrix_builder")!);
+    world.platform.restoreAnswer = (claim) => counts(claim ? { restored: 1 } : { unclaimed: 1 });
+    await show(<BillingSettingsScreen />);
+    await press("Restore purchases");
+
+    const [title, message, buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(title).toBe("Restore to this account?");
+    expect(message).toMatch(/owner@example\.com/);
+    await act(async () => { (buttons as AlertButton[]).find((button) => button.text === "Restore")!.onPress?.(); });
+    await settle();
+
+    expect(world.platform.restores.map((sent) => sent.claim)).toEqual([undefined, true]);
+    expect(Alert.alert).toHaveBeenLastCalledWith("Purchases restored", "Your App Store purchases are on this account.");
+  });
+
+  it("says Apple took a payment it couldn't apply, and offers Contact support", async () => {
+    world.account.free = "eligible";
+    world.account.computer = true;
+    world.storeKit.boughtOutsideApp(matrixAppStorePlanProductId("matrix_builder")!);
+    world.platform.restoreAnswer = counts({ notApplied: 1 });
+    await show(<BillingSettingsScreen />);
+    await press("Restore purchases");
+
+    const [title, message, buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(title).toBe("We couldn’t finish your purchase");
+    expect(message).toMatch(/Apple took the payment/);
+    expect((buttons as AlertButton[]).map((button) => button.text)).toEqual(["Not now", "Contact support"]);
   });
 });
 

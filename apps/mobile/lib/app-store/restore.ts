@@ -10,26 +10,43 @@ import { restoreAppStoreTransactions, type AppStoreFailureCode } from "@/lib/req
 import { confirmAppStoreTransaction } from "./confirm";
 import { connectToAppStore, isApplePurchase, isAppStoreRuntime, logAppStore, matrixProductOf, signedTransactionOf, type AppStoreSession } from "./storekit";
 
-/** Counts only (6.6): `pending` purchases finish later, `linkedElsewhere` belong to another Matrix account. */
+/**
+ * Counts only (6.6): `pending` purchases finish later, `linkedElsewhere`
+ * belong to another Matrix account, `notApplied` are charges Apple took that
+ * this account could not take (support settles them), and `unclaimed` have no
+ * account yet and stayed so (the owner said no, or was not asked).
+ */
 export type AppStoreRestoreOutcome =
-  | { kind: "restored"; restored: number; linkedElsewhere: number; nothingFound: number; pending: number }
+  | { kind: "restored"; restored: number; linkedElsewhere: number; nothingFound: number; pending: number; notApplied: number; unclaimed: number }
   | { kind: "refused"; code: AppStoreFailureCode }
   | { kind: "failed" }
   | { kind: "unavailable" };
+
+export interface RestoreOptions {
+  /**
+   * Asks the owner, naming the signed-in account, whether purchases that
+   * have no account yet may be linked to it. Only a yes sends Restore again
+   * with consent; the link can't be undone in the app.
+   */
+  confirmClaim?: () => Promise<boolean>;
+}
+
+const NOTHING = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 } as const;
 
 /** How many of Restore's follow-up confirmations run at once. */
 export const RESTORE_CONFIRMATIONS_AT_ONCE = 3;
 
 /**
- * Restore purchases: tapping it is the owner's consent to claim a purchase
- * that has no token yet (bought outside the app). Sends the current
- * entitlements and the unfinished transactions (at most 20, unfinished
- * first), then asks the transactions route once about each unfinished one it
- * sent, a few at a time: the claimed ones are finished, and the rest (the
- * ones Restore counted as pending among them) stay for the next launch
+ * Restore purchases. Sends the current entitlements and the unfinished
+ * transactions (at most 20, unfinished first): the server applies those
+ * already tied to this account and counts the ones with no account as
+ * unclaimed, linking nothing. Only when the owner agrees (`confirmClaim`) is
+ * Restore sent again with consent, which links them. Then it asks the
+ * transactions route once about each unfinished one it sent, a few at a time:
+ * the applied ones are finished, and the rest stay for the next launch
  * without retries spending the hourly limit.
  */
-export async function restoreAppStorePurchases(session: AppStoreSession): Promise<AppStoreRestoreOutcome> {
+export async function restoreAppStorePurchases(session: AppStoreSession, options: RestoreOptions = {}): Promise<AppStoreRestoreOutcome> {
   if (!isAppStoreRuntime()) return { kind: "unavailable" };
   let unfinished: PurchaseIOS[];
   let entitlements: PurchaseIOS[];
@@ -66,10 +83,14 @@ export async function restoreAppStorePurchases(session: AppStoreSession): Promis
     signedTransactions.push(signed);
     if (unfinishedIds.has(purchase.transactionId) && purchase.purchaseState === "purchased") followUps.push(purchase);
   }
-  if (signedTransactions.length === 0) return { kind: "restored", restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+  if (signedTransactions.length === 0) return { kind: "restored", ...NOTHING };
 
-  const answer = await restoreAppStoreTransactions(session.getToken, { signedTransactions });
+  let answer = await restoreAppStoreTransactions(session.getToken, { signedTransactions });
   if (!answer.ok) return { kind: "refused", code: answer.code };
+  if (answer.value.unclaimed > 0 && options.confirmClaim && await options.confirmClaim()) {
+    answer = await restoreAppStoreTransactions(session.getToken, { signedTransactions, claim: true });
+    if (!answer.ok) return { kind: "refused", code: answer.code };
+  }
   await eachAtMost(RESTORE_CONFIRMATIONS_AT_ONCE, followUps, (purchase) => confirmAppStoreTransaction(purchase, session, { retry: false }));
   return { kind: "restored", ...answer.value };
 }
