@@ -16,7 +16,7 @@ describe('feature-off native Gmail user disconnect', () => {
   let app: Hono;
   let fetcher: ReturnType<typeof vi.fn>;
   let paid: ReturnType<typeof vi.fn>;
-  let broadcast: ReturnType<typeof vi.fn>;
+  let broadcast: ReturnType<typeof vi.fn<(event: unknown) => void>>;
   beforeEach(async () => {
     const instance = await KyselyPGlite.create();
     db = createPlatformDb({ dialect: instance.dialect });
@@ -59,7 +59,8 @@ describe('feature-off native Gmail user disconnect', () => {
     expect((await app.request(`/api/integrations/${connectionId}`,{method:'DELETE',headers:{'x-owner':owner}})).status).toBe(200);
     expect(await db.googleData!.purgeDelivery.poll('user_owner','machine-one')).toMatchObject([{googleAccountId:connectionId,consentId:consent.id}]);
   });
-  it('revokes and deletes only the owned grant after provider confirmation, notifying once', async () => {
+  it.each([null, '{}'])('deletes only the owned grant and notifies once when Google returns 200 with %j', async (body) => {
+    fetcher.mockResolvedValueOnce(new Response(body, { status: 200 }));
     const response = await disconnect(owner);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
