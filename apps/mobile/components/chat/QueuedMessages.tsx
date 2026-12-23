@@ -95,7 +95,7 @@ export function QueuedMessages({
             {/* What cannot be done with this message now is left out. */}
             <View style={styles.group}>
               {steerable && opened.steerable
-                ? <MenuRow icon={SteerIcon} label="Steer now" detail="Add it to what the agent is doing" onPress={choose(onSteer)} /> : null}
+                ? <MenuRow icon={SteerIcon} label="Steer now" detail="Add it to what the agent is doing" detailLines={2} onPress={choose(onSteer)} /> : null}
               {opened.editable ? <MenuRow icon={EditIcon} label="Edit" onPress={choose(onEdit)} /> : null}
               {index > 0 ? <MenuRow icon={MoveUpIcon} label="Move up" onPress={choose((id) => onMove(id, "up"))} /> : null}
               {index >= 0 && index < messages.length - 1

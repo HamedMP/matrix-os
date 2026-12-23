@@ -383,6 +383,17 @@ describe("Composer", () => {
       expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     });
 
+    // Android leaves the keyboard open without a field behind it, and what is typed is lost.
+    it.each([true, false])("gives the cursor back to the draft when the keyboard is open (%s)", (keyboardOpen) => {
+      const props = renderComposer({ keyboardOpen });
+      expect(screen.getByLabelText("Message Matrix").props.autoFocus).toBe(false);
+
+      screen.rerender(<Composer {...props} editing={editing} />);
+      screen.rerender(<Composer {...props} />);
+
+      expect(screen.getByLabelText("Message Matrix").props.autoFocus).toBe(keyboardOpen);
+    });
+
     it("says that attachments stay, and holds both buttons while saving", () => {
       renderComposer({ draft: "Find a hostel", editing: { ...editing, hasAttachments: true, canSave: false, saving: true } });
 

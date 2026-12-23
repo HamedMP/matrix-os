@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { Platform, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
@@ -106,6 +106,8 @@ export function Composer({
   const speechStatus = speech?.phase === "recording" || speech?.phase === "transcribing" ? speech : null;
   // Grows to fit text the app puts in (dictation, a suggestion) as it does for typing.
   const { handleChangeText, minHeightNudge } = useInputRelayout(draft, onChangeDraft);
+  const [hasEdited, setHasEdited] = useState(false);
+  if (editing && !hasEdited) setHasEdited(true);
 
   return (
     <View testID="composer" style={[styles.wrap, keyboardOpen && styles.wrapOnKeyboard]}>
@@ -140,7 +142,8 @@ export function Composer({
         ) : null}
         {/* Return starts a new line; only the button sends. */}
         <TextInput
-          // A queued message gets an input of its own, which takes the cursor.
+          // A queued message gets an input of its own, which takes the cursor. The draft takes it back from there:
+          // Android would leave the keyboard open with nothing to type into.
           key={editing ? editing.id : "draft"}
           ref={inputRef}
           accessibilityLabel={editing ? "Queued message" : "Message Matrix"}
@@ -155,7 +158,7 @@ export function Composer({
           selectionColor={Platform.OS === "ios" ? colors.success : undefined}
           cursorColor={colors.success}
           editable={editable}
-          autoFocus={autoFocus || Boolean(editing)}
+          autoFocus={autoFocus || Boolean(editing) || (hasEdited && keyboardOpen)}
           style={styles.input(minHeightNudge)}
         />
         {running && duringRun && !editing && (canSend || sending) ? (
