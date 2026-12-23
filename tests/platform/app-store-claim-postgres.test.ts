@@ -96,8 +96,8 @@ describe.skipIf(!databaseUrl)('App Store Restore claims on actual PostgreSQL', (
     release();
 
     expect(await blocker).toMatchObject({ message: 'roll back the blocker' });
-    expect(await first).toEqual({ result: 'active', claimed: true });
-    expect(await second).toEqual({ result: 'linked_to_another_account', claimed: false });
+    expect(await first).toEqual({ result: 'active', claimed: true, notApplied: false });
+    expect(await second).toEqual({ result: 'linked_to_another_account', claimed: false, notApplied: false });
 
     const subscriptions = await dbs.first!.executor.selectFrom('app_store_subscriptions')
       .select(['original_transaction_id', 'clerk_user_id']).execute();

@@ -385,9 +385,9 @@ describe('App Store notifications', () => {
     }));
     const response = await restoreApp.request('/billing/app-store/restore', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ signedTransactions: [await signAppStoreJws(tokenless)] }),
+      body: JSON.stringify({ signedTransactions: [await signAppStoreJws(tokenless)], claim: true }),
     });
-    expect(await response.json()).toEqual({ restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 });
+    expect(await response.json()).toEqual({ restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 });
     expect(await outcomes()).toEqual(['SUBSCRIBED:applied']);
     expect(apple.calls).toContain(`GET /inApps/v1/subscriptions/${OTID}`);
     expect(await access()).toBe(true);
@@ -578,7 +578,7 @@ describe('App Store notifications', () => {
       }));
       const restored = await restoreApp.request('/billing/app-store/restore', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ signedTransactions: [await signAppStoreJws(tokenless)] }),
+        body: JSON.stringify({ signedTransactions: [await signAppStoreJws(tokenless)], claim: true }),
       });
       expect(await restored.json()).toMatchObject({ restored: 1 });
       expect(await balance(machineId)).toMatchObject({ credit_balance_microusd: 10_000_000 });

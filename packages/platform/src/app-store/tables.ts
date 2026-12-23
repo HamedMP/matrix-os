@@ -7,6 +7,8 @@ type NullableTimestamp = ColumnType<Date | null, Date | string | null | undefine
 
 export type AppStoreEnvironment = 'Production' | 'Sandbox' | 'Xcode' | 'LocalTesting';
 export type AppStoreSubscriptionStatus = 'active' | 'billing_retry' | 'grace_period' | 'expired' | 'revoked';
+/** `replaced` by the same device's next intent, or `released` once StoreKit proved nothing was bought. */
+export type AppStoreIntentStatus = 'open' | 'fulfilled' | 'expired' | 'replaced' | 'released' | 'refused';
 
 export interface AppStoreAccountsTable {
   clerk_user_id: string;
@@ -23,8 +25,10 @@ export interface AppStorePurchaseIntentsTable {
   region_slug: string | null;
   credit_pack: string | null;
   runtime_slot: ColumnType<string, string | undefined, never>;
-  status: ColumnType<'open' | 'fulfilled' | 'expired', 'open' | 'fulfilled' | 'expired' | undefined, 'open' | 'fulfilled' | 'expired'>;
+  status: ColumnType<AppStoreIntentStatus, AppStoreIntentStatus | undefined, AppStoreIntentStatus>;
   transaction_id: string | null;
+  /** The intent this one replaced; giving this one back reopens it while its purchase can still arrive. */
+  replaces_intent_id: ColumnType<string | null, string | null | undefined, never>;
   created_at: ColumnType<Date, Date | string, never>;
   expires_at: Timestamp;
   fulfilled_at: NullableTimestamp;
@@ -98,7 +102,7 @@ export interface AppStoreJobRunsTable {
 
 export interface AppStoreRequestWindowsTable {
   clerk_user_id: string;
-  route: 'intents' | 'transactions' | 'restore';
+  route: 'intents' | 'transactions' | 'restore' | 'release';
   window_start: Timestamp;
   request_count: number;
 }

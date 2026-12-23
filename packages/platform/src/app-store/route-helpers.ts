@@ -37,6 +37,7 @@ const STATUS_BY_CODE: Record<MatrixAppStoreErrorCode, 400 | 409 | 429 | 503> = {
   linked_to_another_account: 409,
   invalid_purchase: 400,
   rate_limited: 429,
+  purchase_in_progress: 409,
 };
 
 /** Generic codes only: Apple, JWS, Postgres and Zod details stay in server logs. */

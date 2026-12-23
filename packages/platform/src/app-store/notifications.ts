@@ -233,7 +233,8 @@ export async function applyCreditState(
     await reverseAppStoreCredit(trx, { transactionId: transaction.transactionId, revokedAt: transaction.revokedAt, now });
   } else if (!await hasAppStoreCreditGrant(trx, transaction.transactionId)) {
     await fulfillAppStoreIntent(trx, {
-      clerkUserId: owner, productId: transaction.product.productId, transactionId: transaction.transactionId, now,
+      clerkUserId: owner, productId: transaction.product.productId, transactionId: transaction.transactionId,
+      purchasedAt: transaction.purchasedAt, now,
     });
     await grantAppStoreCredit(trx, { clerkUserId: owner, transaction, ...(ctx.credit ? { credit: ctx.credit } : {}), now });
     await trx.executor.updateTable('app_store_transactions').set({ outcome: 'credited', revocation_date: null, updated_at: now })

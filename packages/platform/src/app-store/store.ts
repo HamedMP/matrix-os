@@ -83,3 +83,16 @@ export async function sweepAppStoreRows(db: PlatformDB, now: Date): Promise<{ in
     .where('window_start', '<', new Date(now.getTime() - 2 * HOUR_MS)).executeTakeFirst();
   return { intentsExpired: Number(expired.numUpdatedRows), windowsDeleted: Number(deleted.numDeletedRows) };
 }
+
+/**
+ * An App Store plan purchase the owner started that has not ended: Apple may
+ * still charge for it (an Ask to Buy approval can take a day), so the free plan
+ * waits for it as it waits for an open web checkout.
+ */
+export async function hasOutstandingAppStorePlanPurchase(db: PlatformDB, clerkUserId: string, at: Date): Promise<boolean> {
+  const intent = await db.executor.selectFrom('app_store_purchase_intents').select('intent_id')
+    .where('clerk_user_id', '=', clerkUserId).where('kind', '=', 'plan')
+    .where('status', '=', 'open').where('expires_at', '>', at)
+    .limit(1).executeTakeFirst();
+  return intent !== undefined;
+}

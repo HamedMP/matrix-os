@@ -19,8 +19,11 @@ type RestoreCount = keyof MatrixAppStoreRestoreResult;
 
 /**
  * `POST /billing/app-store/restore`: the owner's current entitlements and
- * unfinished transactions. Tapping Restore is consent to claim a purchase
- * that has no token yet; the first owner to claim it keeps it. Answers counts
+ * unfinished transactions. Purchases already tied to this account apply. One
+ * with no account yet counts as `unclaimed` and nothing about it is stored:
+ * the app names the signed-in account and asks, and only a yes sends Restore
+ * again with `claim`; the first owner to claim it keeps it. A charge this
+ * account could not take counts as `notApplied`, for support. Answers counts
  * only, never which account holds a purchase. Each item stands alone: one that
  * cannot be applied now (Apple unreachable, a credit pack with no computer yet)
  * counts as `pending` and the rest still restore.
@@ -38,12 +41,14 @@ export function registerAppStoreRestoreRoute(app: Hono, ctx: AppStoreRouteContex
     } catch (err: unknown) {
       return appStoreFailure(c, 'restore', err);
     }
-    const counts: MatrixAppStoreRestoreResult = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+    const counts: MatrixAppStoreRestoreResult = {
+      restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0,
+    };
     const claimedSubscriptions: VerifiedAppStoreTransaction[] = [];
     const seen = new Set<string>();
     try {
       for (const signed of body.signedTransactions) {
-        const item = await restoreOne(ctx, owner, signed, seen, now);
+        const item = await restoreOne(ctx, owner, signed, seen, now, body.claim === true);
         if (item.count) counts[item.count] += 1;
         if (item.claimedSubscription) claimedSubscriptions.push(item.claimedSubscription);
       }
@@ -62,6 +67,7 @@ async function restoreOne(
   signed: string,
   seen: Set<string>,
   now: Date,
+  claim: boolean,
 ): Promise<{ count: RestoreCount | null; claimedSubscription?: VerifiedAppStoreTransaction }> {
   let transaction: VerifiedAppStoreTransaction;
   try {
@@ -77,17 +83,19 @@ async function restoreOne(
     return { count: 'nothingFound' };
   }
   try {
-    const { result, claimed } = await fulfillAppStoreTransaction(ctx.db, {
+    const { result, claimed, notApplied } = await fulfillAppStoreTransaction(ctx.db, {
       clerkUserId: owner,
       transaction,
-      claim: true,
+      claim,
       now,
       runtimeCatalog: loadRuntimeCatalog(ctx.env),
       ...(ctx.credit ? { credit: ctx.credit } : {}),
     });
     const count: RestoreCount = result === 'linked_to_another_account' ? 'linkedElsewhere'
-      : result === 'invalid_purchase' || result === 'unclaimed' || result === 'billed_elsewhere' ? 'nothingFound'
-        : 'restored';
+      : result === 'invalid_purchase' ? 'nothingFound'
+        : result === 'unclaimed' ? 'unclaimed'
+          : notApplied ? 'notApplied'
+            : 'restored';
     return claimed && transaction.product.kind === 'plan' ? { count, claimedSubscription: transaction } : { count };
   } catch (err: unknown) {
     logRestoreItemFailure(owner, transaction.originalTransactionId, err);

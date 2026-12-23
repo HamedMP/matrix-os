@@ -90,6 +90,7 @@ export const MATRIX_APP_STORE_ERROR_CODES = [
   "linked_to_another_account",
   "invalid_purchase",
   "rate_limited",
+  "purchase_in_progress",
 ] as const;
 export type MatrixAppStoreErrorCode = typeof MATRIX_APP_STORE_ERROR_CODES[number];
 
@@ -100,10 +101,20 @@ export const MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS = 20;
 const SignedTransactionSchema = z.string().min(1).max(MATRIX_APP_STORE_MAX_SIGNED_TRANSACTION_LENGTH);
 const PurchaseCountSchema = z.number().int().nonnegative().max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS);
 
+/** The intents a device keeps for an account: the newest and the ones it replaced. */
+export const MATRIX_APP_STORE_MAX_KEPT_INTENTS = 10;
+
 /**
  * `POST /billing/app-store/intents`. A plan change sends the subscription
  * StoreKit holds on this device, which Apple changes in place; a first
- * purchase sends none.
+ * purchase sends none. An owner has one plan purchase outstanding at a time:
+ * the device that holds it names it in `replacesIntentId` to start another,
+ * and any other device is refused `purchase_in_progress`. A plan purchase
+ * sends the `intentId` the device made and kept before asking, so it can give
+ * the intent back even when the answer is lost. `notBoughtIntentIds` are
+ * intents of the device that StoreKit never charged (an answer lost before
+ * Apple's sheet, or proved not bought with the give-back unanswered): they are
+ * given back first, whatever this request's answer.
  */
 export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -111,6 +122,9 @@ export const MatrixAppStoreIntentRequestSchema = z.discriminatedUnion("kind", [
     planSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
     regionSlug: z.enum(MATRIX_HOSTED_BILLING_REGION_SLUGS),
     originalTransactionId: z.string().regex(/^[0-9]{1,32}$/).optional(),
+    replacesIntentId: z.uuid().optional(),
+    intentId: z.uuid().optional(),
+    notBoughtIntentIds: z.array(z.uuid()).max(MATRIX_APP_STORE_MAX_KEPT_INTENTS).optional(),
   }),
   z.strictObject({ kind: z.literal("credit"), pack: MatrixAppStoreCreditPackSchema }),
 ]);
@@ -121,6 +135,19 @@ export const MatrixAppStoreIntentSchema = z.strictObject({
   productId: MatrixAppStoreProductIdSchema,
   appAccountToken: z.uuid(),
 });
+
+/**
+ * `POST /billing/app-store/intents/release`: StoreKit proved nothing was
+ * bought for this plan intent (cancelled, failed, or a downgrade Apple
+ * schedules), so another device or the free plan may go ahead.
+ */
+export const MatrixAppStoreReleaseRequestSchema = z.strictObject({ intentId: z.uuid() });
+/**
+ * `released` is false when the intent was no longer outstanding. Giving back an
+ * intent that replaced another reopens that one while its purchase can still
+ * arrive; `reopenedIntentId` names it, and the device holds it again.
+ */
+export const MatrixAppStoreReleaseResultSchema = z.strictObject({ released: z.boolean(), reopenedIntentId: z.uuid().nullable() });
 
 /** `POST /billing/app-store/transactions`: a purchase the app made, or one StoreKit redelivered. */
 export const MatrixAppStoreTransactionRequestSchema = z.strictObject({
@@ -144,17 +171,29 @@ export const MatrixAppStoreTransactionResultSchema = z.strictObject({
   status: z.enum(MATRIX_APP_STORE_TRANSACTION_STATUSES),
 });
 
-/** `POST /billing/app-store/restore`: current entitlements plus unfinished transactions. */
+/**
+ * `POST /billing/app-store/restore`: current entitlements plus unfinished
+ * transactions. `claim` is the owner's answer to the app's question naming
+ * this account: only then is a purchase with no account yet linked to it.
+ */
 export const MatrixAppStoreRestoreRequestSchema = z.strictObject({
   signedTransactions: z.array(SignedTransactionSchema).max(MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS),
+  claim: z.boolean().optional(),
 });
 
-/** Counts only, never which account holds a purchase. `pending` items finish later. */
+/**
+ * Counts only, never which account holds a purchase. `pending` items finish
+ * later. `notApplied`: Apple charged and this account could not take it
+ * (support settles it). `unclaimed`: no account holds it yet; the app asks
+ * before it sends Restore again with `claim`.
+ */
 export const MatrixAppStoreRestoreResultSchema = z.strictObject({
   restored: PurchaseCountSchema,
   linkedElsewhere: PurchaseCountSchema,
   nothingFound: PurchaseCountSchema,
   pending: PurchaseCountSchema,
+  notApplied: PurchaseCountSchema.default(0),
+  unclaimed: PurchaseCountSchema.default(0),
 });
 
 /** The body of a refusal: a generic message and one of the codes above. */
@@ -169,6 +208,7 @@ export const MatrixAppStoreRefusalSchema = z.looseObject({ code: z.string().max(
 export const MatrixAppStoreIntentAnswerSchema = MatrixAppStoreIntentSchema.loose();
 export const MatrixAppStoreTransactionAnswerSchema = z.looseObject({ status: z.string().min(1).max(64) });
 export const MatrixAppStoreRestoreAnswerSchema = MatrixAppStoreRestoreResultSchema.loose();
+export const MatrixAppStoreReleaseAnswerSchema = MatrixAppStoreReleaseResultSchema.extend({ reopenedIntentId: z.uuid().nullable().catch(null) }).loose();
 
 export type MatrixAppStoreIntentRequest = z.infer<typeof MatrixAppStoreIntentRequestSchema>;
 export type MatrixAppStoreIntent = z.infer<typeof MatrixAppStoreIntentSchema>;
@@ -177,6 +217,7 @@ export type MatrixAppStoreTransactionStatus = typeof MATRIX_APP_STORE_TRANSACTIO
 export type MatrixAppStoreTransactionResult = z.infer<typeof MatrixAppStoreTransactionResultSchema>;
 export type MatrixAppStoreRestoreRequest = z.infer<typeof MatrixAppStoreRestoreRequestSchema>;
 export type MatrixAppStoreRestoreResult = z.infer<typeof MatrixAppStoreRestoreResultSchema>;
+export type MatrixAppStoreReleaseRequest = z.infer<typeof MatrixAppStoreReleaseRequestSchema>;
 
 /** The App Store subscription behind an `app_store` entitlement (status v2 only). */
 export const MatrixAppStoreEntitlementSchema = z.strictObject({
