@@ -96,6 +96,8 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         )`.execute(tx);
         await sql`ALTER TABLE matrix_linear_exchange_leases ADD COLUMN IF NOT EXISTS issued TEXT`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS linear_refs TEXT[]`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials
+          ADD COLUMN IF NOT EXISTS linear_rotation_pending BOOLEAN NOT NULL DEFAULT FALSE`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS matrix_linear_grant_refs ON matrix_google_workspace_credentials
           USING gin (linear_refs) WHERE service='linear'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
@@ -165,7 +167,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           if (!lease.rows.length) throw new Error("Integration exchange expired");
         }
         const current = await sql<{ id: string; revoking: boolean; refreshing: boolean }>`SELECT connection_id AS id, revoking,
-          COALESCE(refresh_lease_until > clock_timestamp(), FALSE) AS refreshing
+          (linear_rotation_pending OR COALESCE(refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
           FROM matrix_google_workspace_credentials WHERE user_id = ${input.owner} AND service = ${input.service}
             AND subject = ${input.subject} FOR UPDATE`.execute(tx);
         const prior = current.rows[0];
@@ -202,7 +204,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     },
     async getGrant(owner: string, service: WorkspaceOAuthService, id: string) {
       const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status, w.identity_pending AS "identityPending",
-        COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE) AS refreshing
+        (w.linear_rotation_pending OR COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
         FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
           AND c.service=w.service AND c.user_id=w.user_id
         WHERE w.user_id=${owner} AND w.service=${service} AND c.id=${id}
@@ -212,14 +214,16 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     async beginRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       const claimRevision = randomUUID();
       const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
-        SET revision=${claimRevision}, refresh_lease_until=clock_timestamp() + interval '30 seconds'
+        SET revision=${claimRevision}, refresh_lease_until=clock_timestamp() + interval '30 seconds',
+          linear_rotation_pending=(service='linear')
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking
+          AND NOT linear_rotation_pending
           AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
       const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
       return result?.rows.length === 1 ? claimRevision : null;
     },
     async releaseRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
-      await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL
+      await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL, linear_rotation_pending=FALSE
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}`.execute(db);
     },
     async savePendingRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string) {
@@ -244,9 +248,12 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         const result = await sql`UPDATE matrix_google_workspace_credentials
           SET encrypted=${encrypted}, revision=${randomUUID()}, refresh_lease_until=NULL, identity_pending=FALSE
           WHERE connection_id=${id} AND user_id=${owner} AND service=${service}
-            AND revision=${revision} AND NOT revoking RETURNING connection_id`.execute(tx);
+            AND revision=${revision} AND NOT revoking AND NOT linear_rotation_pending
+            AND (service<>'linear' OR refresh_lease_until > clock_timestamp()) RETURNING connection_id`.execute(tx);
         if (!result.rows.length) return false;
-        const connection = await tx.updateTable("connected_services").set({ scopes: [...scopes], status: "active" })
+        const connection = await tx.updateTable("connected_services")
+          .set({ scopes: [...scopes], status: "active" })
+          .$if(service === "linear", q => q.where("status", "=", "expired"))
           .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
           .where("status", "!=", "revoked")
           .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
@@ -272,6 +279,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
           AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+          AND NOT linear_rotation_pending
           AND (service <> 'linear' OR cardinality(linear_pending_revocations) = 0)
           AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
       // Only a successful claim fences this owner's account. Keep it visible for disconnect retries.
