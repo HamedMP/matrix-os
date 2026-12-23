@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { fileStat } from "../../../packages/gateway/src/file-ops";
+import { fileSearch } from "../../../packages/gateway/src/file-search";
 import { listDirectory } from "../../../packages/gateway/src/files-tree";
 
 export const GATEWAY = "https://app.matrix-os.com/vm/alice";
@@ -34,6 +35,12 @@ export function fileComputer() {
     requests: [] as string[],
     /** Answers with this status instead; 0 gives no answer. */
     refuse: null as number | null,
+    /** Holds back the answer to these searches until the promise resolves. */
+    slowSearches: {} as Record<string, Promise<void>>,
+    /** Requests that were called off. */
+    aborted: [] as string[],
+    /** Ends every search early, as the gateway does when it takes too long. */
+    searchTimesOut: false,
     write(path: string, content: string) {
       const target = join(home, path);
       mkdirSync(dirname(target), { recursive: true });
@@ -46,7 +53,7 @@ export function fileComputer() {
 
   async function respond(url: URL): Promise<Response> {
     const path = url.searchParams.get("path") ?? "";
-    switch (url.pathname.replace("/vm/alice", "")) {
+    switch (url.pathname.replace(/^\/vm\/\w+/, "")) {
       case "/api/workspace/projects":
         return answer({ projects: computer.projects });
       case "/api/files/list": {
@@ -56,6 +63,14 @@ export function fileComputer() {
       case "/api/files/stat": {
         const stat = await fileStat(home, path);
         return stat ? answer(stat) : answer({ error: "Not found" }, 404);
+      }
+      case "/api/files/search": {
+        const q = url.searchParams.get("q") ?? "";
+        const limit = Number(url.searchParams.get("limit"));
+        if (!q || q.length > 500 || !(limit >= 1 && limit <= 500)) return answer({ error: "Invalid search" }, 400);
+        const found = await fileSearch(home, { q, limit });
+        await computer.slowSearches[q];
+        return answer(computer.searchTimesOut ? { ...found, truncated: true } : found);
       }
       case "/api/files/blob":
         return computer.exists(path) ? answer(readFileSync(join(home, path), "utf8")) : answer({ error: "Not found" }, 404);
@@ -77,7 +92,9 @@ export function fileComputer() {
 
   jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
-    computer.requests.push(`${init?.method ?? "GET"} ${url.pathname.replace("/vm/alice", "")}${url.search}`);
+    const request = `${init?.method ?? "GET"} ${url.pathname.replace(/^\/vm\/\w+/, "")}${url.search}`;
+    computer.requests.push(request);
+    init?.signal?.addEventListener("abort", () => computer.aborted.push(request));
     if (computer.refuse === 0) throw new TypeError("Network request failed");
     if (computer.refuse) return answer({ error: "unavailable" }, computer.refuse);
     return respond(url);
