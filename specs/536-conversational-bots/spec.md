@@ -192,6 +192,10 @@ Feasibility precedes release: the staged spike program in [spike-plan.md](spike-
 - At the user's request the specification is published first. Undocumented SDK assumptions remain hypotheses until the subsequent spike; its results must update the design before implementation decisions are finalized.
 - Deliverables: this spec PR; subsequent isolated spike PR and evidence report; implementation PRs after the decision gate; a separate documentation PR in `FinnaAI/matrix-os-site` under `content/docs/` once behavior is verified.
 
+### Edit bot from Chat details (ENG-371)
+
+In Web Canvas, Web Desktop, Web Mobile and Electron Desktop, Edit bot saves supplemental recipe changes against the revision opened in the dialog. Remove recipe clears only those supplemental fields on Save. Reopen shows the saved output or the absence of the removed recipe. Preserve template identity, account bindings and unchanged model or recipe fields. A failed or stale save keeps the draft visible. When a saved recipe pins skills, validate edits using the current computer's authenticated recipe catalog. If discovery fails, keep the draft for retry and allow description-only changes or recipe removal. Changing the client or Bot dismisses the old draft and discards late discovery results. Exercise the shared dialog and the Gateway PATCH readback separately, then verify each running surface.
+
 ## Companion Documents
 
 - [Technical design and security boundaries](technical-design.md)

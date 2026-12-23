@@ -13,6 +13,7 @@ import {
   type BillingEntitlement,
 } from './billing.js';
 import { entitlementForSlot } from './free-tier/free-entitlement.js';
+import { appStoreEntitlementForSlot } from './app-store/entitlement-source.js';
 
 export async function resolveEffectiveBillingEntitlementForSlot(
   db: PlatformDB,
@@ -44,6 +45,7 @@ export async function resolveEffectiveBillingEntitlementForSlot(
         now,
       })
       : null, now);
+    stripeEntitlement = appStoreEntitlementForSlot(parseBillingEntitlementRecord(state.entitlement), runtimeSlot, stripeEntitlement, now);
   }
   return computeEffectiveEntitlement({
     stripeEntitlement,

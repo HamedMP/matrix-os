@@ -213,13 +213,15 @@ function SwipeableConnectionRow({
       <ListRow
         title={service.name}
         detail={connection.accountEmail?.trim() || connection.accountLabel}
-        detailLeading={connection.service === "gmail" ? (
+        detailLeading={connection.status === "reconnect_required" ? (
+          <Text style={styles.statusText}>Reconnect through Connect Apps</Text>
+        ) : connection.service === "gmail" ? (
           <Text accessibilityLabel={`Connection method: ${integrationConnectionMethodLabel(connection.service, connection.connectionMethod)}`} style={styles.statusText}>
             {integrationConnectionMethodLabel(connection.service, connection.connectionMethod)}
           </Text>
         ) : undefined}
         leading={<IntegrationLogo service={service} />}
-        actionIcon={CheckmarkCircle02Icon}
+        actionIcon={connection.status === "reconnect_required" ? undefined : CheckmarkCircle02Icon}
       />
     </Swipeable>
   );
@@ -267,7 +269,7 @@ function DeleteConnectionDialog({
 function fallbackService(id: string): IntegrationService {
   return {
     id,
-    name: id.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    name: id === "posthog" ? "PostHog" : id.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
     category: "developer",
     icon: "puzzle",
   };

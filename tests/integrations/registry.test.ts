@@ -11,9 +11,9 @@ import {
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
 
 describe("Service Registry", () => {
-  it("has the 38-service managed catalog", () => {
-    expect(listServices()).toHaveLength(38);
-    expect(Object.keys(SERVICE_REGISTRY)).toHaveLength(38);
+  it("has the 37-service managed catalog", () => {
+    expect(listServices()).toHaveLength(37);
+    expect(Object.keys(SERVICE_REGISTRY)).toHaveLength(37);
   });
 
   it("returns service by id", () => {
@@ -106,7 +106,7 @@ describe("Service Registry", () => {
         read: ["get_file", "get_nodes", "list_comments"],
         write: ["post_comment"],
       },
-      posthog: {
+      posthog_oauth: {
         read: ["list_projects", "list_insights", "get_insight", "query"],
         write: [],
       },
@@ -161,8 +161,8 @@ describe("Service Registry", () => {
 
   it("requires write approval for Stripe customer profiles and PostHog insights", () => {
     expect(getService("stripe")!.actions.create_customer.risk).toBe("write");
-    expect(getService("posthog")!.actions.create_insight.risk).toBe("write");
-    expect(getService("posthog")!.actions.update_insight.risk).toBe("write");
+    expect(getService("posthog_oauth")!.actions.create_insight.risk).toBe("write");
+    expect(getService("posthog_oauth")!.actions.update_insight_metadata.risk).toBe("write");
   });
 
   it("exposes bounded X read and write actions through the Twitter connector", () => {

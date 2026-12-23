@@ -238,6 +238,46 @@ describe('platform/journey deriveJourneyPhase', () => {
     expect(s.readiness).toBeUndefined();
   });
 
+  describe('a computer asked about by its slot', () => {
+    const SLOT = 'owned-0a1b2c3d';
+    const firstRun = { clerkUserId: 'user_123', completedAt: '2026-06-11T11:00:00.000Z', goal: null, steps: {}, source: 'gateway_ws' as const };
+
+    // The authenticated runtime route lets these in without a plan (runtime-entitlement.ts).
+    it.each(['owned', 'preview', 'private-preview'] as const)('a running %s computer needs no plan → ready', (provisioningClass) => {
+      const s = derive({
+        requestedRuntimeSlot: SLOT,
+        liveMachine: machine('running', { runtimeSlot: SLOT, provisioningClass }),
+        firstRun,
+      });
+      expect(s.phase).toBe('ready');
+      expect(s.nextAction.kind).toBe('open_shell');
+    });
+
+    it('a connected server that is still enrolling → wait while it connects, never a build', () => {
+      const s = derive({
+        requestedRuntimeSlot: SLOT,
+        liveMachine: machine('enrolling', { runtimeSlot: SLOT, provisioningClass: 'owned', substrate: 'owned' }),
+        firstRun,
+      });
+      expect(s.phase).toBe('provisioning');
+      expect(s.nextAction.kind).toBe('wait');
+    });
+
+    it('a customer computer still needs a plan', () => {
+      const s = derive({
+        requestedRuntimeSlot: 'studio',
+        liveMachine: machine('running', { runtimeSlot: 'studio' }),
+        firstRun,
+      });
+      expect(s.phase).toBe('plan_required');
+    });
+
+    it('leaves the account answer alone when no slot is named', () => {
+      const s = derive({ liveMachine: machine('running', { runtimeSlot: SLOT, provisioningClass: 'owned' }), firstRun });
+      expect(s.phase).toBe('plan_required');
+    });
+  });
+
   it('ready carries a supplied readiness annotation', () => {
     const s = derive({
       entitlement: entitlement('active'),

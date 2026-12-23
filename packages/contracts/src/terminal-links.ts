@@ -4,6 +4,8 @@ const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
 const LEGACY_CLAUDE_CODE_CLIENT_ID = "claude-cli";
 const CLAUDE_CODE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const CLAUDE_CODE_CALLBACK_URL = "https://platform.claude.com/oauth/code/callback";
+/** Opaque single-use login token that Claude Code 2.1.353 and later prints instead of the PKCE query. */
+const CLAUDE_CODE_SHORT_LOGIN_QUERY = /^\?z-[A-Za-z0-9_-]{43}$/;
 const TERMINAL_URL_PATTERN = /https?:\/\/[^\s\\<>"')\]}]+/g;
 
 export type TerminalAuthProvider = "claude" | "codex";
@@ -48,7 +50,19 @@ function hasValidOAuthParams(url: URL): boolean {
   );
 }
 
+/** The exact short login link: claude.ai only, one token of the known length and nothing after it. */
+export function isClaudeCodeShortLoginUrl(url: URL): boolean {
+  return (
+    hasSafeUrlEnvelope(url)
+    && url.origin === "https://claude.ai"
+    && url.pathname === "/oauth/authorize"
+    && url.hash === ""
+    && CLAUDE_CODE_SHORT_LOGIN_QUERY.test(url.search)
+  );
+}
+
 function isTrustedClaudeAuthUrl(url: URL): boolean {
+  if (isClaudeCodeShortLoginUrl(url)) return true;
   const hasTrustedEnvelope =
     hasSafeUrlEnvelope(url)
     && url.protocol === "https:"

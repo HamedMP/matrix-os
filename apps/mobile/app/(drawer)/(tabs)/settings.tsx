@@ -9,6 +9,7 @@ import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 
+import { AppStoreSettingsBanner } from "@/components/purchase/AppStoreBilling";
 import { Page } from "@/components/shell/Page";
 import { TabScreen } from "@/components/shell/TabScreen";
 import { SettingsCardStack, SettingsRow } from "@/components/settings/SettingsSurface";
@@ -51,6 +52,7 @@ function SettingsScreen() {
 
   return (
     <Page title="Settings" subtitle="Manage Matrix OS and your account">
+      <AppStoreSettingsBanner />
       <SettingsCardStack>
         <SettingsRow
           card

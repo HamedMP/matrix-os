@@ -1,3 +1,4 @@
+import { isClaudeCodeShortLoginUrl } from '#terminal-links';
 import { z } from 'zod/v4';
 const ref = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
 export const ProviderWorkflowMethodSchema = z.enum(['device_code', 'terminal', 'existing_codex', 'browser']);
@@ -6,6 +7,7 @@ export const ProviderWorkflowKeySchema = z.object({ harnessInstanceId: ref, prov
 const authorizationUrl = z.string().url().max(2048).refine(value => {
   const url = new URL(value);
   const trusted = url.hostname === 'auth.openai.com' && ['/codex/device', '/oauth/authorize'].includes(url.pathname)
+    || isClaudeCodeShortLoginUrl(url)
     || url.hostname === 'claude.com' && url.pathname === '/cai/oauth/authorize'
     || url.hostname === 'platform.claude.com' && url.pathname === '/oauth/authorize';
   return url.protocol === 'https:' && (!url.port || url.port === '443') && trusted

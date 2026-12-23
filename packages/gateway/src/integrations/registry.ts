@@ -749,7 +749,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
 });
 
 export function getService(id: string): ServiceDefinition | undefined {
-  return SERVICE_REGISTRY[id];
+  return Object.hasOwn(SERVICE_REGISTRY, id) ? SERVICE_REGISTRY[id] : undefined;
 }
 
 /** Resolve only the provider's exact connector slug, preserving Matrix's canonical service ID. */

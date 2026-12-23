@@ -3,7 +3,8 @@
 // enforced by the parsers). All user-facing error strings go through the
 // shared display boundary — upstream provider/platform text never renders.
 import { create } from "zustand";
-import { GmailConnectionMethodSchema, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
+import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
+import { directIntegrationSyncService, GmailConnectionMethodSchema, PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE, type GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { AppError, categoryMessage } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { toUserMessage } from "../../lib/errors";
@@ -25,7 +26,7 @@ const AVAILABLE_PATH = `${BASE_PATH}/available`;
 const SYNC_PATH = `${BASE_PATH}/sync`;
 const CONNECT_PATH = `${BASE_PATH}/connect`;
 
-export type IntegrationsStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
+export type IntegrationsStatus = "idle" | "loading" | "ready" | "unavailable" | "previewUnavailable" | "error";
 
 interface IntegrationsState {
   available: AvailableIntegration[];
@@ -47,7 +48,7 @@ interface IntegrationsState {
   // Pulls the authoritative account list (POST /sync). "superseded" means the
   // account/computer changed mid-flight -- not a failure, and callers must not
   // show an error for it. Failures leave errorMessage alone; callers decide.
-  syncNow: (apiOverride?: ApiClient | null) => Promise<"ok" | "failed" | "superseded">;
+  syncNow: (apiOverride?: ApiClient | null, serviceId?: string) => Promise<"ok" | "failed" | "superseded">;
   // Starts the OAuth flow: returns the HTTPS consent URL to open externally,
   // or null after setting a generic errorMessage.
   startConnect: (serviceId: string, apiOverride?: ApiClient | null, connectionMethod?: GmailConnectionMethod, onResponse?: (response: IntegrationConnectResponse) => void) => Promise<string | null>;
@@ -69,6 +70,10 @@ function logWarn(scope: string, err: unknown): void {
       ? err.name
       : "Unknown error";
   console.warn(`[integrations] ${scope}:`, category);
+}
+
+function isPreviewUnavailable(error: unknown): boolean {
+  return error instanceof AppError && error.httpStatus === 403 && error.detail === PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE;
 }
 
 // Ordering guard for the catalog load only. Identity ("is this still the same
@@ -111,19 +116,21 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
       api.get<unknown>(AVAILABLE_PATH),
       api.get<unknown>(BASE_PATH),
     ]);
+    if (superseded()) return;
+    if ([availableRes, connectionsRes].some(result => result.status === "rejected" && isPreviewUnavailable(result.reason))) {
+      set({ status: "previewUnavailable", available: [], connections: [], connectionsSource: null, errorMessage: null });
+      return;
+    }
     if (availableRes.status === "rejected" || connectionsRes.status === "rejected") {
       const err = availableRes.status === "rejected" ? availableRes.reason : (connectionsRes as PromiseRejectedResult).reason;
       if (err instanceof AppError && err.category === "notFound") {
-        if (superseded()) return;
         set({ status: "unavailable", available: [], connections: [], connectionsSource: null, errorMessage: null });
         return;
       }
       logWarn("refresh failed", err);
-      if (superseded()) return;
       set({ status: "error", errorMessage: toUserMessage(err) });
       return;
     }
-    if (superseded()) return;
     set({
       status: "ready",
       available: parseAvailableIntegrations(availableRes.value),
@@ -133,7 +140,7 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     });
   },
 
-  syncNow: async (apiOverride) => {
+  syncNow: async (apiOverride, serviceId) => {
     const api = resolveApi(apiOverride);
     if (!api) return "failed";
     // The connect poll holds one ApiClient for ~108s, so identity and ordering
@@ -144,7 +151,8 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     const superseded = (): boolean =>
       !isCurrentRuntimeGeneration(runtimeGeneration) || refreshSequence !== sequence;
     try {
-      const raw = await api.post<unknown>(SYNC_PATH, {});
+      const directService = directIntegrationSyncService(serviceId);
+      const raw = await api.post<unknown>(directService ? `${SYNC_PATH}?service=${directService}` : SYNC_PATH, {});
       if (superseded()) return "superseded";
       // Owns the terminal status when it supersedes an in-flight catalog load:
       // that load returns without writing one, so leaving status untouched
@@ -191,8 +199,17 @@ export const useIntegrations = create<IntegrationsState>()((set) => ({
     } catch (err: unknown) {
       logWarn("connect failed", err);
       if (!isCurrentRuntimeGeneration(runtimeGeneration)) return null;
+      if (isPreviewUnavailable(err)) {
+        set({ status: "previewUnavailable", available: [], connections: [], connectionsSource: null, errorMessage: null });
+        return null;
+      }
       if (err instanceof AppError && err.category === "notFound") {
         set({ status: "unavailable", available: [], connections: [], connectionsSource: null, errorMessage: null });
+        return null;
+      }
+      if (serviceId === FIGMA_SERVICE_ID && err instanceof AppError && err.httpStatus === 409
+        && err.detail === FIGMA_DISCONNECT_REQUIRED) {
+        set({ errorMessage: FIGMA_DISCONNECT_MESSAGE });
         return null;
       }
       set({ errorMessage: toUserMessage(err) });

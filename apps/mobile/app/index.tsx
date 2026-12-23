@@ -1,17 +1,25 @@
 import "@/lib/hermes-polyfills";
-import { Linking } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigationContainerRef, useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useRef, useState } from "react";
-import { HOSTED_GATEWAY_URL, getMobileJourneyGatewayUrl, getSelectedGatewayConnection, isHostedGatewayUrl } from "@/lib/storage";
-import { JourneyGate } from "@/components/JourneyGate";
+import {
+  HOSTED_GATEWAY_URL,
+  getMobileJourneyGatewayUrl,
+  getMobileJourneyRuntimeSlot,
+  getSelectedGatewayConnection,
+  isHostedGatewayUrl,
+} from "@/lib/storage";
+import { JourneyWithPlans } from "@/components/purchase/JourneyWithPlans";
+import { useAppStoreSession } from "@/lib/app-store/session";
 import { StartupLoading } from "@/components/StartupScreen";
 import { SignInScreen } from "@/components/auth/SignInScreen";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart, type JourneyFetchResult } from "@/lib/journey";
 import { forgetJourneyConnectable, rememberJourneyConnectable, wasJourneyConnectable } from "@/lib/journey-cache";
+import { showGateFromRoot } from "@/lib/root-navigation";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
+import { openLink } from "@/lib/open-link";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
 // user isn't stranded on a static spinner waiting for a phase transition.
@@ -22,6 +30,11 @@ const JOURNEY_POLL_INTERVAL_MS = 5_000;
 // onboarding phase (plan / settling / building / retry) instead of a broken shell.
 function SignedInJourneyGate() {
   const router = useRouter();
+  // An answer that sends the user back here can arrive after the shell has
+  // replaced this screen, so the way back goes through the root stack.
+  const navigation = useNavigationContainerRef();
+  // Billing's See plans (7.3b) asks for 6.1 itself rather than the gate's screen.
+  const { plans } = useLocalSearchParams<{ plans?: string }>();
   const { getToken, signOut, userId } = useAuth();
   const [result, setResult] = useState<JourneyFetchResult | null>(null);
   const [working, setWorking] = useState(false);
@@ -32,6 +45,8 @@ function SignedInJourneyGate() {
   // answer, asking the platform several times a second.
   const getTokenRef = useRef(getToken);
   useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
+  // One session for the whole gate: billing status, purchases and Restore.
+  const appStoreSession = useAppStoreSession();
   // A build start's outcome waits here for the journey's next answer, so the
   // screen and its busy button stay put until both change together.
   const pendingStartRef = useRef<{ setupError: string | null } | null>(null);
@@ -66,7 +81,13 @@ function SignedInJourneyGate() {
           router.replace("/(drawer)" as any);
         }
         const token = await getTokenRef.current();
-        const next = await fetchMobileJourney(getMobileJourneyGatewayUrl(gateway.url), token);
+        // Asked about the selected computer: an account's other computers can
+        // be down while this one runs.
+        const next = await fetchMobileJourney(
+          getMobileJourneyGatewayUrl(gateway.url),
+          token,
+          getMobileJourneyRuntimeSlot(gateway.url),
+        );
         // With a remembered answer the shell has been open while this was in
         // flight, so by now another account may be signed in.
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
@@ -88,7 +109,7 @@ function SignedInJourneyGate() {
           // session on screen is not sent to the gate by an answer about a
           // different account or computer.
           if (selected.url !== gateway.url || !stillSignedIn()) return;
-          router.replace("/" as any);
+          showGateFromRoot(navigation);
           return;
         }
         if (!active) return;
@@ -109,7 +130,7 @@ function SignedInJourneyGate() {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [router, nonce, userId]);
+  }, [router, navigation, nonce, userId]);
 
   function reload() {
     setResult(null);
@@ -133,7 +154,9 @@ function SignedInJourneyGate() {
     let refusal: string | null;
     try {
       // A refused start says why; the journey's next answer shows the real state.
-      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken());
+      // The start is for the computer whose state the gate shows.
+      const gateway = await getSelectedGatewayConnection();
+      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken(), getMobileJourneyRuntimeSlot(gateway.url));
     } catch (err: unknown) {
       // getToken() (Clerk token refresh) can reject.
       console.warn("[mobile] retry-provision failed", err instanceof Error ? err.name : typeof err);
@@ -150,7 +173,8 @@ function SignedInJourneyGate() {
   // account (App Store Guideline 5.1.1(v)): the gate's ··· menu offers it once
   // the account is known. The account API needs no computer.
   return (
-    <JourneyGate
+    <JourneyWithPlans
+      session={appStoreSession}
       result={result}
       working={working}
       setupError={setupError}
@@ -158,7 +182,8 @@ function SignedInJourneyGate() {
       onRefresh={reload}
       onSignOut={handleSignOut}
       onDeleteAccount={() => router.push("/settings-detail/delete-account" as any)}
-      onOpenUrl={(url) => { void Linking.openURL(url); }}
+      onOpenUrl={(url) => void openLink(url)}
+      openPlansOnArrival={plans === "open"}
     />
   );
 }

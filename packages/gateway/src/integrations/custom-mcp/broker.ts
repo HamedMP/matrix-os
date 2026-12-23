@@ -1,11 +1,17 @@
+import { POSTHOG_REST_PRESETS, POSTHOG_REST_REGION, postHogRestAction, postHogRestRegionForPreset,
+  type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
+import { FIGMA_ACTIONS, FIGMA_REST_PRESET } from "@matrix-os/contracts/figma-integration";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
+import { postHogCoreAction, postHogCoreTools, type PostHogCorePlanner } from "./posthog-core.js";
 import { MANAGED_INTEGRATIONS, managedToolWriteRequirements } from "@matrix-os/contracts/managed-integrations";
 import { randomUUID } from "node:crypto";
-import type { PlatformDb } from "../../platform-db.js";
+import { isDeepStrictEqual } from "node:util";
+import type { CustomMcpServerBrokerRow, PlatformDb, UpdateCustomMcpServerInput } from "../../platform-db.js";
 import {
   decryptCustomMcpCredential,
   encryptCustomMcpCredential,
 } from "./crypto.js";
-import { MAX_CUSTOM_MCP_TOOLS, RemoteMcpClient } from "./client.js";
+import { MANAGED_POSTHOG_TRENDS, MAX_CUSTOM_MCP_TOOLS, RemoteMcpClient } from "./client.js";
 import { customMcpArgumentsDigest } from "./approval-digest.js";
 import type { McpProgressListener } from "./tool-progress.js";
 import { validateCustomMcpUrl } from "./security.js";
@@ -22,10 +28,22 @@ import type {
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 const REFRESH_LEASE_MS = 30_000;
 
+/** Only the managed callback supplies this sealed candidate. Never expose it on the wire. */
+export interface PostHogReconnect {
+  serverId: string;
+  expectedEncryptedCredentials: string;
+  encryptedCredentials: string;
+}
+
 export interface CustomMcpCredential {
+  /** Fingerprint only. Never persist a second access token while switching grants. */
+  pendingPostHogProjection?: { revision: number; digest: string; observedDigest?: string; startedAt: number };
+  pendingPostHog?: { revision: number; oauth: NonNullable<CustomMcpCredential["oauth"]> };
   authorization?: string;
   oauth?: {
     accessToken?: string;
+    /** Connect Apps selection for a replacement hosted PostHog grant. Token refresh preserves it. */
+    postHogConnectionId?: string;
     refreshToken?: string;
     expiresAt?: string;
     state?: string;
@@ -56,10 +74,28 @@ export interface CustomMcpCredential {
   };
 }
 
+interface ReconnectProjection {
+  upsert(server: CustomMcpServerProjection): Promise<void>;
+  read(serverId: string): Promise<unknown>;
+  committed?(server: CustomMcpServerProjection): void;
+}
+
 export interface CustomMcpProjectionBroker {
+  prepareReconnect?(userId: string): Promise<ReconnectProjection>;
   upsert(userId: string, server: CustomMcpServerProjection): Promise<void>;
   remove(userId: string, serverId: string): Promise<void>;
   read?(userId: string, serverId: string): Promise<CustomMcpServerProjection | null>;
+}
+
+async function stageReconnectProjection(target: ReconnectProjection, candidate: CustomMcpServer): Promise<void> {
+  const expected = toProjection(candidate);
+  try {
+    await target.upsert(expected);
+  } catch (writeError) {
+    // A lost response is not evidence of failure or success. Only the exact
+    // primary policy, including every tool and revision, confirms this write.
+    if (!isDeepStrictEqual(await target.read(expected.id), expected)) throw writeError;
+  }
 }
 
 export interface CreateCustomMcpInput {
@@ -82,7 +118,8 @@ export interface PatchCustomMcpInput {
 
 export class CustomMcpBrokerError extends Error {
   constructor(
-    readonly code: "not_found" | "conflict" | "invalid" | "forbidden" | "upstream" | "action_required" | "oauth_client_setup_required",
+    readonly code: "not_found" | "conflict" | "invalid" | "forbidden" | "upstream" | "action_required"
+      | "oauth_client_setup_required" | "oauth_client_approval_required",
     message = "Custom MCP operation failed",
   ) {
     super(message);
@@ -133,6 +170,9 @@ function authorizationFor(
     : { authorization: `X-API-Key ${credential}` };
 }
 
+type ManagedRestCall = (input: { userId: string; connectionId: string; actionId: string;
+  params?: Record<string, unknown>; signal?: AbortSignal }, revision: number) => Promise<unknown>;
+
 export class CustomMcpBroker {
   private readonly client: RemoteMcpClient;
 
@@ -144,8 +184,11 @@ export class CustomMcpBroker {
     now?: () => Date;
     validateUrl?: typeof validateCustomMcpUrl;
     revokeOAuth?: (credential: CustomMcpCredential) => Promise<void>;
+    postHogCore?: PostHogCorePlanner;
     /** Provider-specific REST presets must revoke their own grant before deletion. */
     removeManagedPreset?: (userId: string, row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>, runtimeDestroyed: boolean) => Promise<boolean>;
+    figmaRest?: { configured: boolean; call: ManagedRestCall };
+    postHogRest?: { configured(region: PostHogRestRegion): boolean; call: ManagedRestCall };
     resolveOAuthAuthorization?: (
       userId: string,
       row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
@@ -162,12 +205,41 @@ export class CustomMcpBroker {
     return this.options.db.listCustomMcpServers(userId);
   }
 
+  async listCoreServers(userId: string): Promise<CustomMcpServer[]> {
+    const [servers, figma, postHog, regionalPostHog] = await Promise.all([
+      this.list(userId),
+      this.options.figmaRest?.configured ? this.getPreset(userId, FIGMA_REST_PRESET.id) : null,
+      this.options.postHogCore ? this.getPreset(userId, POSTHOG_OAUTH_SERVICE_ID) : null,
+      Promise.all(POSTHOG_REST_REGION.options.map(async region => {
+        if (!this.options.postHogRest?.configured(region)) return null;
+        const preset = POSTHOG_REST_PRESETS[region];
+        const row = await this.getPreset(userId, preset.id);
+        return row?.user_id === userId && row.preset_id === preset.id && row.enabled && row.status === "ready" && row.url === preset.origin
+          ? this.publicServer(row) : null;
+      })),
+    ]);
+    const managed: CustomMcpServer[] = [];
+    if (figma?.enabled && figma.status === "ready" && figma.url === FIGMA_REST_PRESET.url) managed.push(this.publicServer(figma));
+    if (postHog?.enabled && postHog.status === "ready") managed.push(this.publicServer(postHog));
+    return [...servers, ...managed, ...regionalPostHog.filter(row => row !== null)];
+  }
+
   async sweepPending(): Promise<number> {
     return this.options.db.sweepPendingCustomMcpServers(this.options.now?.() ?? new Date());
   }
 
   async getPreset(userId: string, presetId: string) {
-    return this.options.db.getCustomMcpPresetForBroker(presetId, userId);
+    let row = await this.options.db.getCustomMcpPresetForBroker(presetId, userId);
+    if (presetId !== POSTHOG_OAUTH_SERVICE_ID || !row) return row;
+    if (row.user_id !== userId || row.preset_id !== presetId || row.auth_mode !== "oauth") return null;
+    try {
+      row = await this.reconcilePostHog(userId, row);
+      const postHogConnectionId = this.readCredential(userId, row).oauth?.postHogConnectionId;
+      return { ...row, postHogConnectionId };
+    } catch (error: unknown) {
+      console.warn("[custom-mcp] hosted PostHog grant unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
   }
 
   async getPresetWriteAuthorization(userId: string, presetId: string): Promise<{ enabled: boolean; scopes: string[] }> {
@@ -191,6 +263,13 @@ export class CustomMcpBroker {
     }
   }
 
+  async refreshManagedOAuthPreset(userId: string, serverId: string, expectedRevision?: number): Promise<void> {
+    const row = await this.requirePrivate(userId, serverId, expectedRevision);
+    if (!row.preset_id || !Object.hasOwn(MANAGED_INTEGRATIONS, row.preset_id) || row.auth_mode !== "oauth"
+      || !row.enabled || row.status !== "ready" || !this.options.resolveOAuthAuthorization
+      || !await this.readAuthorization(userId, row)) throw new CustomMcpBrokerError("action_required");
+  }
+
   async ensurePreset(input: {
     userId: string;
     presetId: string;
@@ -203,6 +282,15 @@ export class CustomMcpBroker {
       if (!preset || input.url !== preset.url || existing.url === preset.url) return existing;
       if (hasManagedSettingsClaim(existing, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
       await this.validateRemoteUrl(preset.url);
+      // A hosted upgrade can add tools to the URL. Discovery needs only the
+      // existing origin and path. Do not disable the working policy to start it.
+      if (preset.id === POSTHOG_OAUTH_SERVICE_ID && existing.status === "ready" && existing.enabled) {
+        const current = new URL(existing.url);
+        if (existing.user_id !== input.userId || existing.preset_id !== preset.id || existing.auth_mode !== "oauth"
+          || current.origin !== "https://mcp.posthog.com" || current.pathname !== "/mcp"
+          || current.username || current.password || current.hash) throw new CustomMcpBrokerError("forbidden");
+        return existing;
+      }
       const updated = await this.options.db.updateCustomMcpServer(existing.id, input.userId, existing.revision, {
         url: preset.url, enabled: false, status: "auth_required",
       });
@@ -240,43 +328,166 @@ export class CustomMcpBroker {
     allowedTools: readonly string[];
     requiredTools?: readonly string[];
     expectedRevision?: number;
+    postHogReconnect?: PostHogReconnect;
   }): Promise<NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>> {
-    let row = await this.options.db.getCustomMcpPresetForBroker(input.presetId, input.userId);
+    const row = await this.options.db.getCustomMcpPresetForBroker(input.presetId, input.userId);
     if (!row) throw new CustomMcpBrokerError("not_found");
     if (input.expectedRevision !== undefined && row.revision !== input.expectedRevision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
-    if (row.status === "ready" && row.enabled) return row;
+    const replacement = input.postHogReconnect;
+    if (replacement && (input.presetId !== POSTHOG_OAUTH_SERVICE_ID || row.preset_id !== input.presetId
+      || row.user_id !== input.userId || row.id !== replacement.serverId || row.auth_mode !== "oauth"
+      || !row.enabled || row.status !== "ready" || row.revision !== input.expectedRevision
+      || row.encrypted_credentials !== replacement.expectedEncryptedCredentials)) throw new CustomMcpBrokerError("conflict");
+    if (!replacement && row.status === "ready" && row.enabled) return row;
     if (row.status === "auth_required") return row;
-    const discovered = await this.client.discover({
-      serverId: row.id,
-      url: row.url,
-      authorization: await this.readAuthorization(input.userId, row),
-    });
     const allowed = new Set(input.allowedTools);
+    let authorization: string | undefined;
+    if (replacement) {
+      const token = this.readCredential(input.userId, { ...row, encrypted_credentials: replacement.encryptedCredentials }).oauth?.accessToken;
+      if (!token) throw new CustomMcpBrokerError("invalid");
+      authorization = `Bearer ${token}`;
+    } else {
+      authorization = await this.readAuthorization(input.userId, row);
+    }
+    const preset = MANAGED_INTEGRATIONS[POSTHOG_OAUTH_SERVICE_ID];
+    const hosted = preset && input.presetId === preset.id && row.preset_id === preset.id
+      && row.user_id === input.userId && row.revision === input.expectedRevision
+      && row.auth_mode === "oauth" && authorization?.startsWith("Bearer ");
+    const url = hosted ? preset.url : row.url;
+    const allowLargeTrendsSchema = hosted
+      && allowed.has("query-trends") && preset.actions.query?.tools.includes("query-trends");
+    const discovered = await this.client.discover(
+      { serverId: row.id, url, authorization },
+      allowLargeTrendsSchema ? MANAGED_POSTHOG_TRENDS : undefined,
+    );
     const tools = discovered.map((tool) => ({
       ...tool,
       enabled: allowed.has(tool.name),
       approval: "allow" as const,
     }));
-    if (!(input.requiredTools ?? input.allowedTools).every((name) =>
+    if ((replacement && !tools.some(tool => tool.enabled)) || !(input.requiredTools ?? input.allowedTools).every((name) =>
       tools.some((tool) => tool.name === name))) {
       throw new CustomMcpBrokerError("upstream", "Curated MCP tool contract is unavailable");
     }
-    const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, {
-      tools,
-      enabled: true,
-      status: "ready",
-      discoveredAt: this.options.now?.() ?? new Date(),
-    });
+    const now = this.options.now?.() ?? new Date();
+    // OAuth reauthorization keeps the row ID, so the catalog activation time
+    // also lets Settings distinguish a completed reconnect from its snapshot.
+    const previousDiscovery = row.discovered_at?.getTime() ?? 0;
+    const discoveredAt = new Date(Math.max(now.getTime(), previousDiscovery + 1));
+    const update = { url, tools, enabled: true, status: "ready" as const, discoveredAt };
+    if (replacement) {
+      // This independently committed reservation survives a lost POST and GET
+      // (or a crash before COMMIT). The old grant and policy remain authoritative.
+      const candidate = toProjection({ ...this.publicServer(row), ...update, revision: row.revision + 1 });
+      const active = this.readCredential(input.userId, row);
+      const previous = active.pendingPostHogProjection;
+      let observedDigest: string | undefined;
+      if (previous?.revision === row.revision) {
+        // A second callback can fail before it reaches the owner. Keep the
+        // exact prior write we actually saw, never an unbounded attempt list.
+        const local = await this.options.projection.read?.(input.userId, row.id);
+        if (!local) throw new CustomMcpBrokerError("upstream");
+        if (local.revision !== row.revision) {
+          if (!this.ownsStagedPolicy(row, previous, local)) throw new CustomMcpBrokerError("conflict");
+          observedDigest = customMcpArgumentsDigest({ ...local });
+        }
+      }
+      const reserved = await this.saveProjectionWitness(row, {
+        ...active, pendingPostHogProjection: { revision: row.revision, digest: customMcpArgumentsDigest({ ...candidate }),
+          observedDigest, startedAt: now.getTime() },
+      });
+      return this.commitProjected(reserved, { ...update, encryptedCredentials: replacement.encryptedCredentials });
+    }
+    const updated = await this.options.db.updateCustomMcpServer(row.id, input.userId, row.revision, update);
     if (!updated) throw new CustomMcpBrokerError("conflict");
     await this.options.projection.upsert(input.userId, toProjection(updated));
-    row = await this.requirePrivate(input.userId, row.id);
-    return row;
+    return this.requirePrivate(input.userId, row.id);
+  }
+
+  private async saveProjectionWitness(row: CustomMcpServerBrokerRow, credential: CustomMcpCredential) {
+    const encrypted = encryptCustomMcpCredential(credential, this.options.encryptionKey, { userId: row.user_id, serverId: row.id });
+    if (!await this.options.db.updateCustomMcpCredentialsIfCurrent(row.id, row.user_id, row.revision,
+      row.encrypted_credentials, encrypted, "ready")) throw new CustomMcpBrokerError("conflict");
+    return { ...row, encrypted_credentials: encrypted };
+  }
+
+  private async commitProjected(row: CustomMcpServerBrokerRow, update: UpdateCustomMcpServerInput) {
+    const { projection } = this.options;
+    const userId = row.user_id;
+    const primary: ReconnectProjection = await projection.prepareReconnect?.(userId) ?? {
+      upsert: server => projection.upsert(userId, server),
+      read: async id => projection.read?.(userId, id),
+    };
+    let snapshot: CustomMcpServerBrokerRow | undefined;
+    const updated = await this.options.db.updateCustomMcpServer(row.id, userId, row.revision,
+      { ...update, expectedEncryptedCredentials: row.encrypted_credentials }, async (candidate, saved) => {
+        await stageReconnectProjection(primary, candidate);
+        snapshot = saved;
+      });
+    if (!updated || !snapshot) throw new CustomMcpBrokerError("conflict");
+    primary.committed?.(toProjection(updated));
+    return snapshot;
+  }
+
+  private ownsStagedPolicy(row: CustomMcpServerBrokerRow,
+    attempt: NonNullable<CustomMcpCredential["pendingPostHogProjection"]>, local: CustomMcpServerProjection): boolean {
+    if (local.revision !== row.revision + 1 || row.revision !== attempt.revision) return false;
+    // Recovery itself can reach the owner and lose both responses. In that
+    // case the old, authoritative policy is already there at the next revision.
+    // Use persisted MCP tool names. Core may expose them as virtual actions.
+    const restored = toProjection({ ...this.publicServer(row), tools: row.tools, revision: row.revision + 1 });
+    if (isDeepStrictEqual(local, restored)) return true;
+    const digest = customMcpArgumentsDigest({ ...local });
+    return digest === attempt.digest || digest === attempt.observedDigest;
+  }
+
+  private async reconcilePostHog(userId: string, row: CustomMcpServerBrokerRow): Promise<CustomMcpServerBrokerRow> {
+    if (row.user_id !== userId || row.preset_id !== POSTHOG_OAUTH_SERVICE_ID || row.auth_mode !== "oauth"
+      || !row.enabled || row.status !== "ready" || !row.encrypted_credentials) return row;
+    const credential = this.readCredential(userId, row);
+    const attempt = credential.pendingPostHogProjection;
+    if (!attempt || attempt.revision !== row.revision
+      || credential.oauth?.removing || credential.oauth?.refreshing) return row;
+    let local: CustomMcpServerProjection | null | undefined;
+    try {
+      local = await this.options.projection.read?.(userId, row.id);
+    } catch (error: unknown) {
+      // Keep Settings available while offline. Dispatch still checks the live projection.
+      console.warn("[custom-mcp] reconnect recovery deferred", error instanceof Error ? error.name : "UnknownError");
+      return row;
+    }
+    if (!local) return row;
+    const clean = { ...credential, pendingPostHogProjection: undefined };
+    if (local.revision === row.revision) {
+      // Let an in-flight push and its confirmation settle before retiring the witness.
+      if ((this.options.now?.() ?? new Date()).getTime() - attempt.startedAt < 30_000) return row;
+      return this.saveProjectionWitness(row, clean);
+    }
+    // Never trust a newer local policy as authorization. Only repair our own
+    // uncommitted write, at its monotonic revision, with the still-active DB policy.
+    if (!this.ownsStagedPolicy(row, attempt, local)) return row;
+    // The grant is unchanged. Preserve a newer consent for that grant across
+    // this policy-only bump, without extending its deadline or restoring used state.
+    const pending = clean.pendingPostHog;
+    const expires = Date.parse(pending?.oauth.stateExpiresAt ?? "");
+    const pendingPostHog = pending?.revision === row.revision && expires > (this.options.now?.() ?? new Date()).getTime()
+      ? { ...pending, revision: row.revision + 1 } : undefined;
+    return this.commitProjected(row, { encryptedCredentials: encryptCustomMcpCredential(
+      { ...clean, pendingPostHog }, this.options.encryptionKey, { userId, serverId: row.id },
+    ) });
   }
 
   async describe(userId: string, serverId: string): Promise<CustomMcpServer> {
     const server = await this.options.db.getCustomMcpServerForBroker(serverId, userId);
     if (!server) throw new CustomMcpBrokerError("not_found");
+    return this.publicServer(server);
+  }
+
+  private publicServer(server: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>): CustomMcpServer {
+    const actionIds = server.preset_id === POSTHOG_OAUTH_SERVICE_ID
+      ? this.options.postHogCore?.availableManagedActions(POSTHOG_OAUTH_SERVICE_ID, server.tools,
+        this.presetWriteAuthorization(server.user_id, server, POSTHOG_OAUTH_SERVICE_ID)) : undefined;
     return {
       id: server.id,
       name: server.name,
@@ -285,7 +496,7 @@ export class CustomMcpBroker {
       status: server.status,
       enabled: server.enabled,
       revision: server.revision,
-      tools: server.tools,
+      tools: actionIds ? postHogCoreTools(actionIds) : server.tools,
     };
   }
 
@@ -326,6 +537,7 @@ export class CustomMcpBroker {
 
   async discover(userId: string, serverId: string): Promise<CustomMcpServer> {
     const row = await this.requirePrivate(userId, serverId);
+    if (row.preset_id === FIGMA_REST_PRESET.id || postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("forbidden");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
     if (row.tools.length > MAX_CUSTOM_MCP_TOOLS) throw new CustomMcpBrokerError("invalid");
     const discovered = await this.client.discover({
@@ -360,6 +572,7 @@ export class CustomMcpBroker {
     const row = await this.requirePrivate(userId, serverId);
     if (row.revision !== input.revision) throw new CustomMcpBrokerError("conflict");
     if (hasManagedSettingsClaim(row, this.options.encryptionKey)) throw new CustomMcpBrokerError("action_required");
+    if (row.preset_id === FIGMA_REST_PRESET.id || postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id === "bokio") {
       // Bokio is a fixed REST integration, not an MCP server. Its OAuth state
       // owns readiness; the false MCP-enabled flag deliberately exposes no tools.
@@ -430,40 +643,86 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    return this.executeTool(input);
+    return this.executeTool(input, async () => input.localProjection);
+  }
+
+  private planPostHogCore(row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
+    toolName: string, args?: Record<string, unknown>) {
+    const action = postHogCoreAction(toolName);
+    if (!action || !this.options.postHogCore || !row.enabled || row.status !== "ready") throw new CustomMcpBrokerError("forbidden");
+    if (!action.schema.safeParse(args ?? {}).success) throw new CustomMcpBrokerError("invalid");
+    try {
+      const plan = this.options.postHogCore.planManagedOAuthAction(POSTHOG_OAUTH_SERVICE_ID, toolName, args,
+        row.tools, this.presetWriteAuthorization(row.user_id, row, POSTHOG_OAUTH_SERVICE_ID));
+      return { ...plan, requiresApproval: action.risk === "write" };
+    } catch (error: unknown) {
+      console.warn("[custom-mcp] PostHog action unavailable", error instanceof Error ? error.name : "UnknownError");
+      throw new CustomMcpBrokerError("forbidden");
+    }
+  }
+
+  private planManagedRest(row: NonNullable<Awaited<ReturnType<PlatformDb["getCustomMcpServerForBroker"]>>>,
+    toolName: string, args: Record<string, unknown> | undefined): ManagedRestCall | undefined {
+    const region = postHogRestRegionForPreset(row.preset_id);
+    if (region) {
+      const adapter = this.options.postHogRest;
+      if (!adapter?.configured(region) || row.url !== POSTHOG_REST_PRESETS[region].origin) throw new CustomMcpBrokerError("forbidden");
+      if (args?.region !== region || !postHogRestAction(toolName)?.schema.safeParse(args).success) throw new CustomMcpBrokerError("invalid");
+      return adapter.call;
+    }
+    if (row.preset_id === FIGMA_REST_PRESET.id) {
+      const adapter = this.options.figmaRest;
+      if (!adapter?.configured || row.url !== FIGMA_REST_PRESET.url) throw new CustomMcpBrokerError("forbidden");
+      const action = Object.hasOwn(FIGMA_ACTIONS, toolName) ? FIGMA_ACTIONS[toolName as keyof typeof FIGMA_ACTIONS] : undefined;
+      if (!action?.schema.safeParse(args ?? {}).success) throw new CustomMcpBrokerError("invalid");
+      return adapter.call;
+    }
+    return undefined;
   }
 
   private async executeTool(input: {
     onProgress?: McpProgressListener; signal?: AbortSignal;
     userId: string; serverId: string; toolName: string;
-    arguments?: Record<string, unknown>; localProjection: CustomMcpServerProjection | null;
+    expectedRevision?: number;
+    arguments?: Record<string, unknown>;
     approvalGranted?: boolean; approvalReceipt?: string; externalApprovalId?: string; actorId?: string; runId?: string;
-  }, managedPresetId?: string): Promise<unknown> {
+  }, readProjection: () => Promise<CustomMcpServerProjection | null | undefined>,
+  managedPresetId?: string, projectId?: number): Promise<unknown> {
     if (input.approvalGranted === true) throw new CustomMcpBrokerError("forbidden");
-    const row = await this.requirePrivate(input.userId, input.serverId);
-    // Managed meta-tools may reach write APIs. Only the reviewed action planner
-    // can invoke these rows; raw Custom MCP endpoints cannot bypass that planner.
-    if (row.preset_id ? row.preset_id !== managedPresetId : managedPresetId !== undefined) {
+    const row = await this.requirePrivate(input.userId, input.serverId, input.expectedRevision);
+    const rest = this.planManagedRest(row, input.toolName, input.arguments);
+    if (rest && managedPresetId !== undefined) throw new CustomMcpBrokerError("forbidden");
+    // Core reaches managed PostHog through the same bounded action planner as Connect Apps.
+    const planned = managedPresetId === undefined && row.preset_id === POSTHOG_OAUTH_SERVICE_ID && this.options.postHogCore
+      ? this.planPostHogCore(row, input.toolName, input.arguments) : undefined;
+    const presetId = planned ? POSTHOG_OAUTH_SERVICE_ID : managedPresetId;
+    const toolName = planned?.toolName ?? input.toolName;
+    const args = planned?.arguments ?? input.arguments;
+    const pinnedProject = planned?.projectId ?? projectId;
+    // Managed meta-tools may reach write APIs. Raw provider calls cannot bypass the planner.
+    if (!rest && (row.preset_id ? row.preset_id !== presetId : presetId !== undefined)) {
       throw new CustomMcpBrokerError("forbidden");
     }
     if (!row.enabled || row.status !== "ready") throw new CustomMcpBrokerError("forbidden");
-    const requirements = managedPresetId ? managedToolWriteRequirements(managedPresetId, input.toolName, input.arguments) : { write: false, requiredScopes: [] };
-    const enforceWriteGrant = (snapshot: typeof row) => {
-      if (!requirements.write || !managedPresetId) return;
-      const grant = this.presetWriteAuthorization(input.userId, snapshot, managedPresetId);
-      if (!grant.enabled || !requirements.requiredScopes.every(scope => grant.scopes.includes(scope))) {
+    const requirements = presetId ? managedToolWriteRequirements(presetId, toolName, args) : { write: false, requiredScopes: [] };
+    const enforceGrant = (snapshot: typeof row) => {
+      if (!presetId || (!requirements.write && requirements.requiredScopes.length === 0)) return;
+      const grant = this.presetWriteAuthorization(input.userId, snapshot, presetId);
+      if ((requirements.write && !grant.enabled) || !requirements.requiredScopes.every(scope => grant.scopes.includes(scope))) {
         throw new CustomMcpBrokerError("forbidden");
       }
     };
-    enforceWriteGrant(row);
-    const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
-    const localTool = input.localProjection?.tools.find((candidate) => candidate.name === input.toolName);
+    enforceGrant(row);
+    const tool = row.enforcement_projection.find((candidate) => candidate.name === toolName);
+    // Only MCP servers have a VPS projection. REST policy comes from the validated owner row.
+    const projection = rest ? toProjection(this.publicServer(row)) : await readProjection();
+    const localTool = projection?.tools.find((candidate) => candidate.name === toolName);
     if (!tool?.enabled
       || !localTool?.enabled
-      || input.localProjection?.revision !== row.revision) {
+      || projection?.revision !== row.revision) {
       throw new CustomMcpBrokerError("forbidden");
     }
-    if (tool.approval === "always_ask" || localTool.approval === "always_ask") {
+    if (planned?.requiresApproval || tool.approval === "always_ask" || localTool.approval === "always_ask") {
       if (!input.actorId || !input.runId || (!input.approvalReceipt && !input.externalApprovalId)
         || (input.approvalReceipt && input.externalApprovalId)) {
         throw new CustomMcpBrokerError("forbidden", "Tool approval is required");
@@ -481,6 +740,10 @@ export class CustomMcpBroker {
         : await this.options.db.consumeCustomMcpToolApproval({ ...binding, receipt: input.approvalReceipt! });
       if (!consumed) throw new CustomMcpBrokerError("forbidden", "Tool approval is required");
     }
+    if (rest) {
+      input.signal?.throwIfAborted();
+      return rest({ userId: input.userId, connectionId: row.id, actionId: input.toolName, params: input.arguments, signal: input.signal }, row.revision);
+    }
     const authorization = await this.readAuthorization(input.userId, row);
     // Authorization may rotate a token and await remote I/O. Owner policy is
     // authoritative again at dispatch, independently of credential settlement.
@@ -488,14 +751,26 @@ export class CustomMcpBroker {
     if (current.revision !== row.revision || !current.enabled || current.status !== "ready") {
       throw new CustomMcpBrokerError("forbidden");
     }
-    enforceWriteGrant(current);
+    enforceGrant(current);
     input.signal?.throwIfAborted();
+    if (pinnedProject !== undefined && (presetId !== POSTHOG_OAUTH_SERVICE_ID || !Number.isSafeInteger(pinnedProject) || pinnedProject < 1)) {
+      throw new CustomMcpBrokerError("forbidden");
+    }
+    let targetUrl = row.url;
+    if (presetId === POSTHOG_OAUTH_SERVICE_ID) {
+      const url = new URL(targetUrl);
+      if (url.origin !== "https://mcp.posthog.com" || url.pathname !== "/mcp") throw new CustomMcpBrokerError("forbidden");
+      // Previously authorized accounts can still carry an endpoint from before the mode pin.
+      url.searchParams.set("mode", "tools");
+      if (pinnedProject !== undefined) url.searchParams.set("project_id", String(pinnedProject));
+      targetUrl = url.href;
+    }
     return this.client.callTool({
       serverId: row.id,
-      url: row.url,
+      url: targetUrl,
       authorization,
-      toolName: input.toolName,
-      arguments: input.arguments,
+      toolName,
+      arguments: args,
       ...(input.onProgress ? { onProgress: input.onProgress } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
@@ -514,19 +789,18 @@ export class CustomMcpBroker {
     actorId?: string;
     runId?: string;
   }): Promise<unknown> {
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId)
-      : null;
-    return this.callTool({ ...input, localProjection });
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId));
   }
 
   async callManagedPresetTool(input: {
-    userId: string; serverId: string; presetId: string; toolName: string;
+    userId: string; serverId: string; presetId: string; toolName: string; projectId?: number;
+    expectedRevision?: number;
     arguments?: Record<string, unknown>;
   }): Promise<unknown> {
-    const localProjection = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId) : null;
-    return this.executeTool({ ...input, localProjection }, input.presetId);
+    if (input.presetId === POSTHOG_OAUTH_SERVICE_ID && input.projectId === undefined
+      && ["query-trends", "insight-create", "insight-update"].includes(input.toolName)) throw new CustomMcpBrokerError("forbidden");
+    return this.executeTool(input, async () => this.options.projection.read?.(input.userId, input.serverId),
+      input.presetId, input.projectId);
   }
 
   async prepareToolApproval(input: {
@@ -540,10 +814,15 @@ export class CustomMcpBroker {
     arguments?: Record<string, unknown>;
   }): Promise<{ kind: "allow" } | { kind: "pending"; approvalId: string; expiresAt: string }> {
     const row = await this.requirePrivate(input.userId, input.serverId);
-    const local = this.options.projection.read
-      ? await this.options.projection.read(input.userId, input.serverId) : null;
-    const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
-    const localTool = local?.tools.find((candidate) => candidate.name === input.toolName);
+    const postHogRest = postHogRestRegionForPreset(row.preset_id);
+    const usesRest = postHogRest ? this.planManagedRest(row, input.toolName, input.arguments) : row.preset_id === FIGMA_REST_PRESET.id;
+    if (usesRest && !postHogRest && (!this.options.figmaRest?.configured || row.url !== FIGMA_REST_PRESET.url)) throw new CustomMcpBrokerError("forbidden");
+    const local = usesRest ? toProjection(this.publicServer(row)) : await this.options.projection.read?.(input.userId, input.serverId);
+    const planned = row.preset_id === POSTHOG_OAUTH_SERVICE_ID && this.options.postHogCore
+      ? this.planPostHogCore(row, input.toolName, input.arguments) : undefined;
+    const toolName = planned?.toolName ?? input.toolName;
+    const tool = row.enforcement_projection.find((candidate) => candidate.name === toolName);
+    const localTool = local?.tools.find((candidate) => candidate.name === toolName);
     if (!row.enabled || row.status !== "ready" || !tool?.enabled || !localTool?.enabled
       || local?.revision !== row.revision) throw new CustomMcpBrokerError("forbidden");
     let argsDigest: string;
@@ -552,7 +831,7 @@ export class CustomMcpBroker {
       console.warn("[custom-mcp] invalid approval arguments:", error instanceof Error ? "error" : "non-error");
       throw new CustomMcpBrokerError("invalid");
     }
-    if (tool.approval === "allow" && localTool.approval === "allow") return { kind: "allow" };
+    if (!planned?.requiresApproval && tool.approval === "allow" && localTool.approval === "allow") return { kind: "allow" };
     const expiresAt = new Date(Date.now() + 10 * 60_000);
     const reserved = await this.options.db.reserveCustomMcpToolApproval({
       userId: input.userId, actorId: input.actorId, runId: input.runId,
@@ -565,8 +844,8 @@ export class CustomMcpBroker {
       expiresAt: reserved.expiresAt.toISOString() };
   }
 
-  async remove(userId: string, serverId: string): Promise<void> {
-    return this.removeConnection(userId,serverId,false);
+  async remove(userId: string, serverId: string, expectedRevision?: number): Promise<void> {
+    return this.removeConnection(userId, serverId, false, expectedRevision);
   }
 
   /** Platform deletion calls this only after all owner runtimes have been destroyed. */
@@ -574,10 +853,11 @@ export class CustomMcpBroker {
     return this.removeConnection(userId,serverId,true);
   }
 
-  private async removeConnection(userId: string, serverId: string, runtimeDestroyed: boolean): Promise<void> {
-    const row = await this.requirePrivate(userId, serverId);
+  private async removeConnection(userId: string, serverId: string, runtimeDestroyed: boolean, expectedRevision?: number): Promise<void> {
+    const row = await this.requirePrivate(userId, serverId, expectedRevision);
     if (row.user_id !== userId) throw new CustomMcpBrokerError("forbidden");
     if (row.preset_id && await this.options.removeManagedPreset?.(userId, row, runtimeDestroyed)) return;
+    if (postHogRestRegionForPreset(row.preset_id)) throw new CustomMcpBrokerError("action_required");
     const credential = this.readCredential(userId, row);
     if (row.auth_mode === "oauth" && !credential.oauth?.removing
       && isCustomMcpRefreshClaimActive(credential.oauth, this.options.now?.() ?? new Date())) throw new CustomMcpRefreshPendingError();
@@ -613,9 +893,10 @@ export class CustomMcpBroker {
     }
   }
 
-  private async requirePrivate(userId: string, serverId: string) {
+  private async requirePrivate(userId: string, serverId: string, expectedRevision?: number) {
     const row = await this.options.db.getCustomMcpServerForBroker(serverId, userId);
     if (!row) throw new CustomMcpBrokerError("not_found");
+    if (expectedRevision !== undefined && row.revision !== expectedRevision) throw new CustomMcpBrokerError("conflict");
     return row;
   }
 

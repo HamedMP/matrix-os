@@ -162,6 +162,39 @@ describe("integration requests", () => {
     await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", "gmail")).rejects.toThrow("Could not start connection");
   });
 
+  it.each([
+    ["posthog_oauth", "https://oauth.posthog.com/oauth/authorize/?state=example", true],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message", true],
+    ["posthog_oauth", "https://app.matrix-os.com.evil.example/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message", false],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=s2.iv.tag.message&target=https://evil.example", false],
+    ["posthog_oauth", "https://app.matrix-os.com/api/integrations/posthog/oauth/authorize?state=bad", false],
+    ["posthog_oauth", "https://oauth.posthog.com.example.net/oauth/authorize/", false],
+    ["posthog_oauth", "https://oauth.posthog.com/another-path", false],
+    ["github", "https://oauth.posthog.com/oauth/authorize/", false],
+    ["figma", "https://www.figma.com/oauth?state=example", true],
+    ["figma", "https://www.figma.com.example.net/oauth", false],
+    ["figma", "https://www.figma.com/another-path", false],
+  ])("checks the managed consent target for %s at %s", async (service, url, accepted) => {
+    jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({ url, service }),
+    } as unknown as Response);
+    const request = createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", service);
+    if (accepted) await expect(request).resolves.toBe(url);
+    else await expect(request).rejects.toThrow("Could not start connection. Try again.");
+  });
+
+  it("refreshes the PostHog sign-in through the selected computer's direct inventory", async () => {
+    const request = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true, json: jest.fn().mockResolvedValue({ synced: 0, services: [] }),
+    } as unknown as Response);
+    await syncIntegrationConnections("clerk-token", "https://app.matrix-os.com/vm/test?runtime=preview-1", "posthog_oauth");
+    expect(request).toHaveBeenCalledWith(
+      "https://app.matrix-os.com/vm/test/api/integrations/sync?runtime=preview-1&service=posthog_oauth",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   it("syncs Pipedream accounts after the app returns", async () => {
     const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
       ok: true,

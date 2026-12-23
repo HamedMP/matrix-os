@@ -2,15 +2,21 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 const mockReplace = jest.fn();
+const mockShowGate = jest.fn();
 const mockFetchMobileJourney = jest.fn();
 let mockHostedGateway = true;
 let mockGatewayUrl = "https://example.test";
+let mockRuntimeSlot: string | undefined;
 let mockSignedInUserId: string | null = "user_a";
 let mockSignedIn = true;
 
-// Expo Router hands out the same router on every render.
+// Expo Router hands out the same router and navigation container on every render.
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args) };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+const mockNavigation = { name: "navigation container" };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation, useLocalSearchParams: () => ({}) }));
+// Where the way back to the gate lands is checked with Expo Router's own
+// navigators in index-route-navigation.test.tsx.
+jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
 jest.mock("@clerk/clerk-expo", () => ({
   // @clerk/clerk-expo wraps getToken in a new function on every render.
   useAuth: () => ({ isSignedIn: mockSignedIn, userId: "user_a", getToken: () => mockGetToken(), signOut: jest.fn() }),
@@ -21,6 +27,8 @@ jest.mock("@/lib/storage", () => ({
   getSelectedGatewayConnection: async () => ({ url: mockHostedGateway ? mockGatewayUrl : "http://10.0.0.2:4000" }),
   isHostedGatewayUrl: (url: string) => url.startsWith("https://example.test"),
   getMobileJourneyGatewayUrl: (url: string) => url,
+  // Which slot a selected computer names is covered in storage.test.ts.
+  getMobileJourneyRuntimeSlot: () => mockRuntimeSlot,
 }));
 jest.mock("@/lib/journey", () => ({
   ...jest.requireActual("@/lib/journey"),
@@ -47,6 +55,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockHostedGateway = true;
   mockGatewayUrl = "https://example.test";
+  mockRuntimeSlot = undefined;
   mockSignedInUserId = "user_a";
   mockSignedIn = true;
   await AsyncStorage.clear();
@@ -78,6 +87,7 @@ it("opens the shell on a remembered answer without waiting for the journey", asy
 
   await settle(journey("ready"));
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
 });
 
 it("does not use an answer remembered for someone else", async () => {
@@ -99,7 +109,7 @@ it("comes back to the gate when the remembered computer is no longer connectable
 
   await settle(journey("plan_required"));
 
-  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  expect(mockShowGate).toHaveBeenCalledWith(mockNavigation);
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -111,7 +121,7 @@ it("comes back to the gate when the session is no longer accepted", async () => 
 
   await settle({ status: "unauthorized" });
 
-  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  expect(mockShowGate).toHaveBeenCalledWith(mockNavigation);
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -126,6 +136,7 @@ it("ignores a late answer once someone else is signed in", async () => {
   await settle(journey("plan_required"));
 
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_b")).toBe(true);
 });
 
@@ -154,6 +165,7 @@ it("ignores a late answer once another computer is selected", async () => {
   // The answer is still true of the account, so the next launch asks again;
   // it just does not pull the user out of the computer they have since chosen.
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_a")).toBe(false);
 });
 
@@ -166,6 +178,7 @@ it("stays in the shell on a remembered answer when the journey cannot be reached
   await settle({ status: "unreachable" });
 
   expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_a")).toBe(true);
 });
 
@@ -216,6 +229,32 @@ it("explains a free start the platform refused instead of silently reloading", a
     expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/journey/retry-provision", expect.objectContaining({ method: "POST" }));
     expect(screen.getByText("Matrix can’t start new computers right now. Try again in a few minutes.")).toBeTruthy();
     expect(screen.getByTestId("journey-start")).toBeTruthy();
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+it("checks and starts the selected computer, not the account's main one", async () => {
+  mockRuntimeSlot = "lab-2";
+  mockFetchMobileJourney.mockResolvedValue({
+    status: "ok",
+    journey: { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } },
+  });
+  const realFetch = global.fetch;
+  const fetchSpy = jest.fn(async () => new Response(JSON.stringify({ status: "started" }), { status: 200 }));
+  global.fetch = fetchSpy as unknown as typeof fetch;
+  try {
+    render(<Index />);
+    await flush();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await flush();
+    await flush();
+
+    expect(mockFetchMobileJourney).toHaveBeenCalledWith("https://example.test", "session-token", "lab-2");
+    expect(mockFetchMobileJourney.mock.calls.every((call) => call[2] === "lab-2")).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/journey/retry-provision", expect.objectContaining({
+      body: JSON.stringify({ runtimeSlot: "lab-2" }),
+    }));
   } finally {
     global.fetch = realFetch;
   }

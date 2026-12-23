@@ -39,7 +39,8 @@ function integrationCatalog(available: readonly AvailableIntegration[], connecti
   const services = [
     ...available,
     ...connections
-      .filter((connection) => !known.has(connection.service))
+      .filter((connection) => !known.has(connection.service)
+          && !(connection.service === "posthog" && known.has("posthog_oauth")))
       .map((connection) => ({
         id: connection.service,
         name: displayIntegrationName(connection.service),
@@ -188,7 +189,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           }
           return;
         }
-        const result = await useIntegrations.getState().syncNow(api);
+        const result = await useIntegrations.getState().syncNow(api, serviceId);
         // A superseded tick means the user changed account/computer; stop
         // polling rather than keep asking on behalf of the previous one.
         if (result === "superseded") cancelConnectPoll();
@@ -229,7 +230,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
         } else setManualNote("Not connected yet — finish the sign-in in your browser, then try again.");
         return;
       }
-      const result = await useIntegrations.getState().syncNow(api);
+      const result = await useIntegrations.getState().syncNow(api, connectingService);
       if (!isCurrentAttempt()) return;
       const landed = previousConnectionsRef.current !== null && hasCompletedIntegrationConnection(
         previousConnectionsRef.current, connectingService, useIntegrations.getState().connections,
@@ -291,7 +292,8 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
           return (
             <AvailableServiceCard service={service} connected={connectedIds.includes(service.id)}
-              connections={isDeveloper ? [] : connections.filter(connection => connection.service === service.id)}
+              connections={isDeveloper ? [] : connections.filter(connection => connection.service === service.id
+                || (service.id === "posthog_oauth" && connection.service === "posthog" && connection.status === "reconnect_required"))}
               connecting={connectingService === service.id}
               disabled={connectingService !== null}
               connectDisabled={connectingService !== null || !available.some(app => app.id === service.id)}
@@ -307,7 +309,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     const catalogReady = status === "ready";
     let catalogState: ReactNode;
     if (status === "idle" || status === "loading") catalogState = <LoadingSkeleton />;
-    else if (status === "unavailable") catalogState = <UnavailableState />;
+    else if (status === "unavailable" || status === "previewUnavailable") catalogState = <UnavailableState preview={status === "previewUnavailable"} />;
     else if (status === "error") catalogState = <ErrorState message={errorMessage ?? GENERIC_ERROR} onRetry={refresh} />;
     else if (catalogServices.length === 0) catalogState = <EmptyCatalogState />;
 

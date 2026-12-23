@@ -149,6 +149,19 @@ export const mobileQueryKeys = {
     userId,
     runtimeSlot,
   ] as const,
+  /** Billing status v2 and StoreKit's prices, for App Store billing on iOS (spec 2796). */
+  appStoreBilling: (userId: string) => [
+    "mobile",
+    "settings",
+    "app-store-billing",
+    userId,
+  ] as const,
+  appStoreProducts: (userId: string) => [
+    "mobile",
+    "settings",
+    "app-store-products",
+    userId,
+  ] as const,
   accountDeletion: (userId: string) => [
     "mobile",
     "settings",

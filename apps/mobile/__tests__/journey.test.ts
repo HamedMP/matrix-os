@@ -22,6 +22,17 @@ describe("fetchMobileJourney", () => {
     if (res.status === "ok") expect(res.journey.phase).toBe("provisioning");
   });
 
+  it("asks about the selected computer's slot, and about the account when none is named", async () => {
+    const spy = jest.fn(async () => new Response(JSON.stringify({ phase: "ready", detail: "d", nextAction: { kind: "open" } }), { status: 200 }));
+    global.fetch = spy as unknown as typeof fetch;
+
+    await fetchMobileJourney("https://app.matrix-os.com/", "tok", "lab-2");
+    await fetchMobileJourney("https://app.matrix-os.com", "tok");
+
+    expect(spy).toHaveBeenNthCalledWith(1, "https://app.matrix-os.com/api/journey?runtimeSlot=lab-2", expect.anything());
+    expect(spy).toHaveBeenNthCalledWith(2, "https://app.matrix-os.com/api/journey", expect.anything());
+  });
+
   it("maps 401/403 to unauthorized (re-sign-in, not a dead retry)", async () => {
     global.fetch = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
     expect((await fetchMobileJourney("https://app.matrix-os.com", "tok")).status).toBe("unauthorized");
@@ -63,6 +74,14 @@ describe("requestMobileProvisionStart", () => {
       method: "POST",
       headers: expect.objectContaining({ Authorization: "Bearer tok" }),
       body: "{}",
+    }));
+  });
+
+  it("starts the build of the selected computer's slot", async () => {
+    const spy = answer(200, { status: "started" });
+    expect(await requestMobileProvisionStart("https://app.matrix-os.com", "tok", "lab-2")).toBeNull();
+    expect(spy).toHaveBeenCalledWith("https://app.matrix-os.com/api/journey/retry-provision", expect.objectContaining({
+      body: JSON.stringify({ runtimeSlot: "lab-2" }),
     }));
   });
 

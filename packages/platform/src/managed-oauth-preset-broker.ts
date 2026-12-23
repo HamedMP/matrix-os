@@ -1,14 +1,25 @@
 import { MANAGED_INTEGRATIONS, availableManagedActions, planManagedOAuthAction, managedActionCapabilities } from "./managed-oauth-presets.js";
 import type { ManagedWriteAuthorization } from "@matrix-os/contracts/managed-integrations";
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
 import type { ManagedMcpPresetBroker, GranolaPresetRuntime } from "./granola-preset-broker.js";
 
+type PresetRow = NonNullable<Awaited<ReturnType<GranolaPresetRuntime["getPreset"]>>> & {
+  revision?: number;
+  postHogConnectionId?: string;
+};
+
 interface Runtime extends Omit<GranolaPresetRuntime, "callSelectedTool"> {
+  getPreset(userId: string, presetId: string): Promise<PresetRow | null>;
   getPresetWriteAuthorization?(userId: string, presetId: string): Promise<ManagedWriteAuthorization>;
-  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  callManagedPresetTool(input: { userId: string; serverId: string; presetId: string; toolName: string; projectId?: number; expectedRevision?: number; arguments: Record<string, unknown> }): Promise<unknown>;
+  remove(userId: string, serverId: string, expectedRevision?: number): Promise<void>;
 }
 export function createManagedOAuthPresetBroker(deps: {
   broker: Runtime;
-  oauth: { start(userId: string, serverId: string, options?: { scopes?: readonly string[]; managedWriteAccess?: boolean }): Promise<string> };
+  oauth: {
+    start(userId: string, serverId: string, options?: { scopes?: readonly string[]; managedWriteAccess?: boolean }): Promise<string>;
+    refresh?(userId: string, serverId: string, expectedRevision?: number): Promise<void>;
+  };
 }): ManagedMcpPresetBroker {
   const preset = (service: unknown) => {
     const id = service && typeof service === "object" ? (service as { id?: unknown }).id : undefined;
@@ -18,8 +29,13 @@ export function createManagedOAuthPresetBroker(deps: {
   const ready = async (userId: string, serviceId: string) => {
     const p = MANAGED_INTEGRATIONS[serviceId];
     if (!p) return null;
-    let row = await deps.broker.getPreset(userId, p.id);
-    return row;
+    const row = await deps.broker.getPreset(userId, p.id);
+    if (!row) return null;
+    // Keep Core and projection IDs stable. Only the Connect Apps reference
+    // follows a fresh hosted grant; pin that selection through dispatch.
+    const hosted = p.id === POSTHOG_OAUTH_SERVICE_ID;
+    return { ...row, connectionId: hosted ? row.postHogConnectionId ?? row.id : row.id,
+      expectedRevision: hosted ? row.revision : undefined };
   };
   const authorization = async (userId: string, serviceId: string): Promise<ManagedWriteAuthorization> =>
     deps.broker.getPresetWriteAuthorization ? deps.broker.getPresetWriteAuthorization(userId, serviceId) : { enabled: false, scopes: [] };
@@ -27,8 +43,21 @@ export function createManagedOAuthPresetBroker(deps: {
     listConnections: async userId => {
       const rows = await Promise.all(Object.values(MANAGED_INTEGRATIONS).map(async p => {
         const row = await ready(userId, p.id);
+        if (!row) return null;
         const grant = await authorization(userId, p.id);
-        return row ? { id: row.id, service: p.id, account_label: p.name, account_email: null, scopes: [...grant.scopes], status: row.status === "ready" && availableManagedActions(p.id, row.tools, grant).length ? "active" : row.status === "ready" ? "action_required" : row.status, connected_at: row.created_at, last_used_at: null } : null;
+        const status = row.status === "ready"
+          ? (availableManagedActions(p.id, row.tools, grant).length ? "active" : "action_required")
+          : row.status;
+        return {
+          id: row.connectionId,
+          service: p.id,
+          account_label: p.name,
+          account_email: null,
+          scopes: [...grant.scopes],
+          status,
+          connected_at: row.discovered_at ?? row.created_at,
+          last_used_at: null,
+        };
       }));
       return rows.filter((row): row is NonNullable<typeof row> => row !== null);
     },
@@ -53,15 +82,30 @@ export function createManagedOAuthPresetBroker(deps: {
     },
     call: async ({ userId, service, actionId, params, connectionId }) => {
       const p = preset(service); const row = await ready(userId, p.id);
-      if (!row || row.status !== "ready" || (connectionId && row.id !== connectionId)) throw new Error("Integration account unavailable");
+      if (!row || row.status !== "ready" || (connectionId && row.connectionId !== connectionId)) throw new Error("Integration account unavailable");
       const plan = planManagedOAuthAction(p.id, actionId, params, row.tools, await authorization(userId, p.id));
-      return deps.broker.callManagedPresetTool({ userId, serverId: row.id, presetId: p.id, ...plan });
+      return deps.broker.callManagedPresetTool({ userId, serverId: row.id, presetId: p.id, ...plan,
+        ...(row.expectedRevision !== undefined ? { expectedRevision: row.expectedRevision } : {}) });
+    },
+    refresh: async (userId, connectionId) => {
+      if (!deps.oauth.refresh) return null;
+      for (const p of Object.values(MANAGED_INTEGRATIONS)) {
+        const row = await ready(userId, p.id);
+        if (row?.connectionId !== connectionId) continue;
+        if (row.status !== "ready") throw new Error("Integration account unavailable");
+        if (row.expectedRevision === undefined) await deps.oauth.refresh(userId, row.id);
+        else await deps.oauth.refresh(userId, row.id, row.expectedRevision);
+        return p.id;
+      }
+      return null;
     },
     disconnect: async (userId, connectionId) => {
       for (const p of Object.values(MANAGED_INTEGRATIONS)) {
-        const row = await deps.broker.getPreset(userId, p.id);
-        if (row?.id !== connectionId) continue;
-        await deps.broker.remove(userId, connectionId); return true;
+        const row = await ready(userId, p.id);
+        if (row?.connectionId !== connectionId) continue;
+        if (row.expectedRevision === undefined) await deps.broker.remove(userId, row.id);
+        else await deps.broker.remove(userId, row.id, row.expectedRevision);
+        return true;
       }
       return false;
     },

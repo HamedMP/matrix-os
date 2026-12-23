@@ -1,3 +1,5 @@
+import { POSTHOG_OAUTH_SERVICE_ID } from "@matrix-os/contracts/integration-marketplace";
+import { isPostHogCoreWrite } from "./posthog-core.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Kysely, Transaction } from "kysely";
 import type { PlatformDatabase } from "../../platform-db.js";
@@ -97,6 +99,7 @@ export function isCurrentServerPolicy(row: PlatformDatabase["custom_mcp_servers"
   serverRevision: number; toolName: string;
 }): boolean {
   if (!row || !row.enabled || row.status !== "ready" || row.revision !== input.serverRevision) return false;
+  if (row.preset_id === POSTHOG_OAUTH_SERVICE_ID) return isPostHogCoreWrite(input.toolName, row.enforcement_projection);
   const tool = row.enforcement_projection.find((candidate) => candidate.name === input.toolName);
   return Boolean(tool?.enabled && tool.approval === "always_ask");
 }

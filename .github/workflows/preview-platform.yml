@@ -109,6 +109,12 @@ jobs:
       MATRIX_CARD_TRIAL_DAYS: ${{ vars.MATRIX_CARD_TRIAL_DAYS || '3' }}
       MATRIX_STARTER_TRIAL_DAYS: ${{ vars.MATRIX_STARTER_TRIAL_DAYS || '14' }}
       CUSTOM_MCP_ENABLED: ${{ inputs.custom_mcp && 'true' || 'false' }}
+      FIGMA_PREVIEW_OAUTH_CLIENT_ID: ${{ vars.FIGMA_PREVIEW_OAUTH_CLIENT_ID }}
+      FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION || '1' }}
+      POSTHOG_PREVIEW_REST_US_CLIENT_ID: ${{ vars.POSTHOG_PREVIEW_REST_US_CLIENT_ID }}
+      POSTHOG_PREVIEW_REST_US_CLIENT_SECRET_VERSION: ${{ vars.POSTHOG_PREVIEW_REST_US_CLIENT_SECRET_VERSION }}
+      POSTHOG_PREVIEW_REST_EU_CLIENT_ID: ${{ vars.POSTHOG_PREVIEW_REST_EU_CLIENT_ID }}
+      POSTHOG_PREVIEW_REST_EU_CLIENT_SECRET_VERSION: ${{ vars.POSTHOG_PREVIEW_REST_EU_CLIENT_SECRET_VERSION }}
       MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: ${{ vars.MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED || 'false' }}
       MATRIX_FUNDED_AI_RUNTIME_ENABLED: ${{ vars.MATRIX_FUNDED_AI_RUNTIME_ENABLED || 'false' }}
       MATRIX_FUNDED_AI_RELAY_URL: ${{ vars.MATRIX_FUNDED_AI_RELAY_URL }}
@@ -580,9 +586,40 @@ jobs:
               collaboration_env_bindings="|MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID=${MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID}|MATRIX_COLLABORATION_ALLOWED_ORIGINS=${collaboration_allowed_origins}|MATRIX_COLLABORATION_RELAY_ORIGIN=${collaboration_origin}"
             fi
             local custom_mcp_secret_bindings=""
+            local oauth_client_env_bindings=""
             if [ "$CUSTOM_MCP_ENABLED" = "true" ]; then
               custom_mcp_secret_bindings=",MCP_CREDENTIAL_ENCRYPTION_KEY=mcp-credential-encryption-key-preview:1"
+              local figma_client_id="${FIGMA_PREVIEW_OAUTH_CLIENT_ID:-}"
+              local figma_secret_version="${FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION:-1}"
+              if [ -n "$figma_client_id" ]; then
+                if ! [[ "$figma_client_id" =~ ^[A-Za-z0-9_-]+$ && "$figma_secret_version" =~ ^[1-9][0-9]*$ ]]; then
+                  echo "Invalid preview Figma OAuth client binding." >&2
+                  exit 1
+                fi
+                oauth_client_env_bindings="|FIGMA_OAUTH_CLIENT_ID=${figma_client_id}"
+                custom_mcp_secret_bindings="${custom_mcp_secret_bindings},FIGMA_OAUTH_CLIENT_SECRET=figma-oauth-client-secret-preview:${figma_secret_version}"
+              fi
+              # Keep privileged validation in the workflow, independent of the PR checkout.
+              local region slug id_key version_key id version
+              for region in US EU; do
+                id_key="POSTHOG_PREVIEW_REST_${region}_CLIENT_ID"
+                version_key="POSTHOG_PREVIEW_REST_${region}_CLIENT_SECRET_VERSION"
+                id="${!id_key:-}"
+                version="${!version_key:-}"
+                if [ -z "$id$version" ]; then continue; fi
+                if ! [[ "$id" =~ ^[a-zA-Z0-9_-]+$ && "$version" =~ ^[1-9][0-9]*$ ]]; then
+                  echo "Invalid preview PostHog $region OAuth client binding." >&2
+                  exit 1
+                fi
+                slug=us
+                if [ "$region" = EU ]; then slug=eu; fi
+                oauth_client_env_bindings+="|POSTHOG_REST_${region}_CLIENT_ID=$id"
+                custom_mcp_secret_bindings+=",POSTHOG_REST_${region}_CLIENT_SECRET=posthog-rest-$slug-client-secret-preview:$version"
+              done
             fi
+            # Keep callback settings with the per-origin bindings. The second pass
+            # must start from the original environment, even for a Slack pilot.
+            collaboration_env_bindings+="${oauth_client_env_bindings}"
             gcloud run deploy "$CLOUD_RUN_PREVIEW_SERVICE" \
               --project "$GCP_PROJECT_ID" \
               --region "$GCP_REGION" \
@@ -875,6 +912,12 @@ jobs:
       PREVIEW_CLERK_ACCESS_USER_IDS: ${{ secrets.PREVIEW_CLERK_ACCESS_USER_IDS }}
       PREVIEW_VPS_CONTROL_URL: https://app.matrix-os.com
       CUSTOM_MCP_ENABLED: ${{ inputs.custom_mcp }}
+      FIGMA_PREVIEW_OAUTH_CLIENT_ID: ${{ vars.FIGMA_PREVIEW_OAUTH_CLIENT_ID }}
+      FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.FIGMA_PREVIEW_OAUTH_CLIENT_SECRET_VERSION || '1' }}
+      POSTHOG_PREVIEW_REST_US_CLIENT_ID: ${{ vars.POSTHOG_PREVIEW_REST_US_CLIENT_ID }}
+      POSTHOG_PREVIEW_REST_US_CLIENT_SECRET_VERSION: ${{ vars.POSTHOG_PREVIEW_REST_US_CLIENT_SECRET_VERSION }}
+      POSTHOG_PREVIEW_REST_EU_CLIENT_ID: ${{ vars.POSTHOG_PREVIEW_REST_EU_CLIENT_ID }}
+      POSTHOG_PREVIEW_REST_EU_CLIENT_SECRET_VERSION: ${{ vars.POSTHOG_PREVIEW_REST_EU_CLIENT_SECRET_VERSION }}
       CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
       EXPECTED_HEAD_SHA: ${{ needs.select-share-preview.outputs.head_sha }}
       GH_TOKEN: ${{ github.token }}
@@ -1033,12 +1076,46 @@ jobs:
           # Match the existing platform VPS-origin TLS policy (tracked in #410).
           # This applies only to the dedicated Preview service and registered VPS addresses.
           custom_mcp_args=()
+          # An update inherits the shared service template, possibly from a different PR.
+          oauth_env=""
+          oauth_secrets=""
+          remove_ids=""
+          remove_secrets=""
           if [ "$CUSTOM_MCP_ENABLED" = true ]; then
-            custom_mcp_args+=(--update-secrets "MCP_CREDENTIAL_ENCRYPTION_KEY=mcp-credential-encryption-key-preview:1")
+            oauth_secrets="MCP_CREDENTIAL_ENCRYPTION_KEY=mcp-credential-encryption-key-preview:1"
+          else
+            remove_secrets="MCP_CREDENTIAL_ENCRYPTION_KEY"
           fi
+          for provider in FIGMA US EU; do
+            case "$provider" in
+              FIGMA) input=FIGMA_PREVIEW_OAUTH; target=FIGMA_OAUTH; secret=figma-oauth-client-secret-preview ;;
+              US) input=POSTHOG_PREVIEW_REST_US; target=POSTHOG_REST_US; secret=posthog-rest-us-client-secret-preview ;;
+              EU) input=POSTHOG_PREVIEW_REST_EU; target=POSTHOG_REST_EU; secret=posthog-rest-eu-client-secret-preview ;;
+            esac
+            id_key="${input}_CLIENT_ID"
+            version_key="${input}_CLIENT_SECRET_VERSION"
+            id="${!id_key:-}"
+            version="${!version_key:-}"
+            # Only Figma has a default version even without a configured client.
+            if [ "$provider" = FIGMA ] && [ -z "$id" ]; then version=""; fi
+            if [ "$CUSTOM_MCP_ENABLED" != true ] || [ -z "$id$version" ]; then
+              remove_ids+="${remove_ids:+,}${target}_CLIENT_ID"
+              remove_secrets+="${remove_secrets:+,}${target}_CLIENT_SECRET"
+              continue
+            fi
+            if ! [[ "$id" =~ ^[a-zA-Z0-9_-]+$ && "$version" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid preview $provider OAuth client binding." >&2
+              exit 1
+            fi
+            oauth_env+="@${target}_CLIENT_ID=$id"
+            oauth_secrets+=",${target}_CLIENT_SECRET=$secret:$version"
+          done
+          if [ -n "$oauth_secrets" ]; then custom_mcp_args+=(--update-secrets "$oauth_secrets"); fi
+          if [ -n "$remove_ids" ]; then custom_mcp_args+=(--remove-env-vars "$remove_ids"); fi
+          if [ -n "$remove_secrets" ]; then custom_mcp_args+=(--remove-secrets "$remove_secrets"); fi
           gcloud run deploy "$CLOUD_RUN_PREVIEW_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" \
             --image "$image" --tag "pr-$PR_NUMBER" --no-traffic \
-            --update-env-vars "^@^MATRIX_APP_ORIGIN=${public_origin}@MATRIX_APP_DOMAIN_HOSTS=${public_origin#https://},${url#https://},${service_base_url#https://}@CUSTOMER_VPS_TLS_VERIFY=false@CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}@MCP_OAUTH_CALLBACK_URL=${url}/api/mcp-servers/oauth/callback" \
+            --update-env-vars "^@^MATRIX_APP_ORIGIN=${public_origin}@MATRIX_APP_DOMAIN_HOSTS=${public_origin#https://},${url#https://},${service_base_url#https://}@CUSTOMER_VPS_TLS_VERIFY=false@CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}@MCP_OAUTH_CALLBACK_URL=${url}/api/mcp-servers/oauth/callback${oauth_env}" \
             "${custom_mcp_args[@]}" --quiet
           if ! [[ "$PREVIEW_CLERK_USER_ID" =~ ^user_[A-Za-z0-9]+$ ]]; then
             echo "PREVIEW_CLERK_USER_ID is required for preview speech authorization." >&2

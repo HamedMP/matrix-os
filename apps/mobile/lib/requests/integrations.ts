@@ -1,9 +1,10 @@
 import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
 export { MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
-import { GmailConnectionMethodSchema, GmailConnectionOptionsSchema, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
+import { directIntegrationSyncService, GmailConnectionMethodSchema, GmailConnectionOptionsSchema, POSTHOG_OAUTH_SERVICE_ID, postHogRestChoiceState, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
 
 import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "@/lib/requests/http";
 
@@ -69,15 +70,20 @@ const RefreshConnectionResponseSchema = z.object({
 
 const DeleteConnectionResponseSchema = z.object({ ok: z.literal(true) });
 const ConnectIntegrationResponseSchema = z.object({
-  url: z.string().max(4096).url().refine(isTrustedConnectUrl),
+  url: z.string().max(4096).url(),
   service: z.string().regex(SERVICE_ID),
   attemptId: z.uuid().optional(),
 });
 
-function isTrustedConnectUrl(value: string): boolean {
+function isTrustedConnectUrl(value: string, serviceId: string): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
+    if (serviceId === POSTHOG_OAUTH_SERVICE_ID) {
+      return (url.origin === "https://oauth.posthog.com" && url.pathname === "/oauth/authorize/")
+        || (url.origin === HOSTED_GATEWAY_URL && postHogRestChoiceState(url) !== null);
+    }
+    if (serviceId === "figma") return url.origin === "https://www.figma.com" && url.pathname === "/oauth";
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
     return url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1
@@ -178,10 +184,10 @@ export async function createIntegrationConnectUrl(
   if (options.connectionMethod && (serviceId !== "gmail" || !GmailConnectionMethodSchema.safeParse(options.connectionMethod).success)) throw new Error(INTEGRATION_CONNECT_ERROR);
   const label = options.label?.trim();
   if (label && label.length > 100) throw new Error(INTEGRATION_CONNECT_ERROR);
-  const response = await fetchAuthenticatedJson({
+  const response = await fetchAuthenticatedResponse({
     url: integrationUrl(computerGatewayUrl, "/api/integrations/connect"),
     token: clerkToken,
-    schema: ConnectIntegrationResponseSchema,
+    expectedStatuses: serviceId === FIGMA_SERVICE_ID ? [409] : undefined,
     errorMessage: INTEGRATION_CONNECT_ERROR,
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -191,7 +197,16 @@ export async function createIntegrationConnectUrl(
       ...(options.connectionMethod ? { connectionMethod: options.connectionMethod } : {}),
       ...(label ? { label } : {}),
     }),
+  }, async (result) => {
+    const data: unknown = await result.json();
+    if (result.status === 409 && z.object({ code: z.literal(FIGMA_DISCONNECT_REQUIRED) }).safeParse(data).success) {
+      return FIGMA_DISCONNECT_REQUIRED;
+    }
+    if (!result.ok) throw new Error(INTEGRATION_CONNECT_ERROR);
+    return ConnectIntegrationResponseSchema.refine(response =>
+      response.service === serviceId && isTrustedConnectUrl(response.url, serviceId)).parse(data);
   });
+  if (response === FIGMA_DISCONNECT_REQUIRED) throw new FigmaConnectionError(FIGMA_DISCONNECT_REQUIRED);
   if (response.attemptId) options.onAttempt?.(response.attemptId);
   return response.url;
 }
@@ -208,9 +223,11 @@ export async function fetchIntegrationConnectionAttempt(clerkToken: string, comp
 export async function syncIntegrationConnections(
   clerkToken: RequestToken,
   computerGatewayUrl: string,
+  serviceId?: string,
 ): Promise<void> {
+  const directService = directIntegrationSyncService(serviceId);
   await fetchAuthenticatedJson({
-    url: integrationUrl(computerGatewayUrl, "/api/integrations/sync"),
+    url: integrationUrl(computerGatewayUrl, "/api/integrations/sync", directService ? { service: directService } : undefined),
     token: clerkToken,
     schema: SyncIntegrationsResponseSchema,
     errorMessage: INTEGRATION_SYNC_ERROR,
@@ -218,9 +235,9 @@ export async function syncIntegrationConnections(
   });
 }
 
-function integrationUrl(computerGatewayUrl: string, path: string): string {
+function integrationUrl(computerGatewayUrl: string, path: string, query?: Record<string, string>): string {
   try {
-    return buildGatewayRequestUrl(computerGatewayUrl, path);
+    return buildGatewayRequestUrl(computerGatewayUrl, path, query);
   } catch {
     throw new Error(INTEGRATIONS_UNAVAILABLE_ERROR);
   }

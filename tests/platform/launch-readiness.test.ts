@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import { sql } from 'kysely';
 import type { Orchestrator } from '../../packages/platform/src/orchestrator.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import {
@@ -316,6 +317,115 @@ describe('platform/launch-readiness', () => {
       expect(body.gates.find((gate: { id: string }) => gate.id === 'entitlement.access_gate')).toMatchObject({
         status: 'pass',
       });
+    } finally {
+      await destroyTestPlatformDb(db);
+    }
+  });
+
+  const cutover = '/api/operator/launch-readiness?check=integration-cutover';
+  const headers = { authorization: 'Bearer platform-secret' };
+  const revision = 'matrix-platform-00037-abc';
+  const unavailable = { error: 'Launch readiness unavailable' };
+
+  it('authenticates the candidate check before querying, and isolates it from normal readiness', async () => {
+    const checkIntegrationCutover = vi.fn(async () => { throw new Error('secret account detail'); });
+    const service = { getReport: vi.fn().mockResolvedValue({ launchReady: false }) };
+    const app = createLaunchReadinessRoutes({ service, platformSecret: 'platform-secret', revision, checkIntegrationCutover });
+    const path = '/launch-readiness?check=integration-cutover';
+    expect((await app.request(path)).status).toBe(401);
+    expect((await app.request(path, { headers: { authorization: 'Bearer wrong' } })).status).toBe(401);
+    expect((await app.request('/launch-readiness', { headers })).status).toBe(200);
+    expect(checkIntegrationCutover).not.toHaveBeenCalled();
+    const failed = await app.request(path, { headers });
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual(unavailable);
+    expect(checkIntegrationCutover).toHaveBeenCalledOnce();
+    expect(service.getReport).toHaveBeenCalledOnce();
+    for (const bad of [undefined, 'bad/secret', 'x'.repeat(64), 'candidate-']) {
+      const invalid = createLaunchReadinessRoutes({
+        service, platformSecret: 'platform-secret', revision: bad, checkIntegrationCutover: async () => true,
+      });
+      expect((await invalid.request(path, { headers })).status).toBe(503);
+    }
+  });
+
+  it('checks only installed native replacements and refuses missing mounts or unreadable installation state', async () => {
+    const { db } = await createTestPlatformDb();
+    try {
+      const base = { db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret',
+        env: { K_REVISION: revision } as NodeJS.ProcessEnv };
+      const runtime = {
+        figmaConfigured: false, registered: vi.fn((_service: string) => true),
+        broker: {
+          isServiceAvailable: vi.fn((service: string) => service === 'figma'),
+          isPostHogRestAvailable: vi.fn((_region: 'us' | 'eu') => false),
+        },
+      };
+      const integrations = new Hono().post('/connect', c => c.text('ok')).post('/call', c => c.text('ok'));
+      const app = createApp({ ...base, integrationCutover: runtime, integrationRoutes: integrations,
+        internalIntegrationRoutes: integrations, customMcpRoutes: new Hono().get('/oauth/callback', c => c.text('ok')),
+        internalCustomMcpRoutes: new Hono().post('/core/call', c => c.text('ok')) });
+      const check = async (status: 200 | 503, target = app) => {
+        const response = await target.request(cutover, { headers });
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual(status === 200 ? { status: 'ok', revision } : unavailable);
+      };
+      await check(200, createApp(base));
+      await sql`CREATE TABLE connected_services(service text, status text, pipedream_account_id text)`.execute(db.executor);
+      await sql`INSERT INTO connected_services VALUES ('figma','revoked','old'),('posthog','active',''),('other','active','x')`.execute(db.executor);
+      await check(200);
+      await sql`INSERT INTO connected_services VALUES ('posthog','active',' ')`.execute(db.executor);
+      await check(503);
+      await sql`INSERT INTO connected_services VALUES ('posthog','expired','private-legacy-id')`.execute(db.executor);
+      await check(503);
+      runtime.broker.isServiceAvailable.mockReturnValue(true);
+      await check(503, createApp({ ...base, integrationCutover: runtime }));
+      runtime.registered.mockReturnValueOnce(false);
+      await check(503);
+      await check(200);
+      await sql`INSERT INTO connected_services VALUES ('figma','active','private-figma-id')`.execute(db.executor);
+      await check(503);
+      runtime.figmaConfigured = true;
+      await check(200);
+      await sql`ALTER TABLE connected_services RENAME COLUMN status TO unreadable`.execute(db.executor);
+      await check(503);
+    } finally {
+      await destroyTestPlatformDb(db);
+    }
+  });
+
+  it('requires only previously activated grants, including an expired regional authorization', async () => {
+    const { db } = await createTestPlatformDb();
+    try {
+      await sql`CREATE TABLE custom_mcp_servers(preset_id text, status text, discovered_at timestamptz)`.execute(db.executor);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_rest_eu','auth_required',NULL),('figma_rest','pending',NULL)`.execute(db.executor);
+      const runtime = { figmaConfigured: false, registered: vi.fn((_service: string) => true), broker: {
+        isServiceAvailable: vi.fn((_service: string) => false),
+        isPostHogRestAvailable: vi.fn((_region: 'us' | 'eu') => false),
+      } };
+      const integrations = new Hono().post('/connect', c => c.text('ok')).post('/call', c => c.text('ok'));
+      const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret',
+        env: { K_REVISION: revision } as NodeJS.ProcessEnv, integrationCutover: runtime, integrationRoutes: integrations,
+        internalIntegrationRoutes: integrations, customMcpRoutes: new Hono().get('/oauth/callback', c => c.text('ok')),
+        internalCustomMcpRoutes: new Hono().post('/core/call', c => c.text('ok')) });
+      const status = async () => (await app.request(cutover, { headers })).status;
+      expect(await status()).toBe(200);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_oauth','ready',now())`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isServiceAvailable.mockReturnValue(true);
+      expect(await status()).toBe(200);
+      await sql`INSERT INTO custom_mcp_servers VALUES ('posthog_rest_us','action_required',now())`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isPostHogRestAvailable.mockImplementation(region => region === 'us');
+      expect(await status()).toBe(200);
+      await sql`UPDATE custom_mcp_servers SET discovered_at = now() WHERE preset_id = 'posthog_rest_eu'`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.broker.isPostHogRestAvailable.mockReturnValue(true);
+      expect(await status()).toBe(200);
+      await sql`UPDATE custom_mcp_servers SET discovered_at = now(), status = 'disabled' WHERE preset_id = 'figma_rest'`.execute(db.executor);
+      expect(await status()).toBe(503);
+      runtime.figmaConfigured = true;
+      expect(await status()).toBe(200);
     } finally {
       await destroyTestPlatformDb(db);
     }

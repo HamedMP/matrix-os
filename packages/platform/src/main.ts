@@ -93,6 +93,7 @@ import {
   createPlatformLaunchEvidenceLoader,
 } from './launch-readiness.js';
 import { createLaunchReadinessRoutes } from './launch-readiness-routes.js';
+import { isIntegrationCutoverReady, type IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { mountHostBundleRoutes } from './host-bundle-composition.js';
 import { createPrivatePreviewRoutes } from './private-preview-routes.js';
 import { createPrivatePreviewAccess } from './private-preview-wiring.js';
@@ -284,6 +285,7 @@ export function createApp(deps: {
   platformSecret?: string;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
+  integrationCutover?: IntegrationCutoverRuntime;
   gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
@@ -324,6 +326,7 @@ export function createApp(deps: {
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  appStore?: import('./app-store/routes.js').AppStoreBillingOptions;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
@@ -600,7 +603,7 @@ export function createApp(deps: {
     : createUnavailableStripeBillingClient(),appEnv);
   app.use('/billing/webhooks/stripe',createAccountDeletionBillingWebhookGuard({db,stripe:billingStripe,env:appEnv}));
   app.use('/billing/*',async(c,next)=>{
-    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe')return next();
+    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe'||c.req.path==='/billing/webhooks/app-store')return next();
     const owner=await resolveBillingClerkUserId(c);
     if(!owner)return c.json({error:'Unauthorized'},401);
     try{if(!(await getAccountDeletionAdmission(db,owner,appEnv)).newWorkAllowed)return c.json({error:'Billing changes are unavailable while account deletion is pending.'},409);}
@@ -619,6 +622,7 @@ export function createApp(deps: {
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
+    ...(deps.appStore ? { appStore: deps.appStore } : {}),
   }));
 
   // Onboarding journey (spec 092): one server-owned signup-to-ready state every
@@ -879,6 +883,8 @@ export function createApp(deps: {
   }
 
   app.route('/api/operator', createLaunchReadinessRoutes({
+    revision: appEnv.K_REVISION,
+    checkIntegrationCutover: () => isIntegrationCutoverReady(db, deps.integrationCutover, app.routes),
     service: createLaunchReadinessService({
       loadEvidence: createPlatformLaunchEvidenceLoader({ db, env: appEnv }),
     }),

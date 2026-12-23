@@ -1,3 +1,4 @@
+import { appStoreBuildState, type AppStoreBuildState } from './app-store/builds.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
@@ -14,8 +15,9 @@ import {
   type PlatformDB,
   type UserMachineRecord,
 } from './db.js';
-import { getRuntimeAccessDecision, type BillingEntitlement } from './billing.js';
+import { getRuntimeAccessDecision, type BillingEntitlement, type RuntimeAccessDecision } from './billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from './billing-entitlement-resolver.js';
+import { provisioningClassNeedsNoPlan } from './database/user-machine-records.js';
 import { errorNameOf, logEvent } from './structured-log.js';
 import {
   getActivePrebillingIntent,
@@ -38,6 +40,7 @@ export type JourneyActionKind =
   | 'open_plans'
   | 'wait'
   | 'choose_default_installs'
+  | 'choose_region'
   | 'start_provision'
   | 'retry_provision'
   | 'contact_support'
@@ -85,12 +88,48 @@ export interface JourneyDerivationInputs {
    * plans and checkout and build their free metal runtime instead.
    */
   freePlanEligible?: boolean;
+  /** The slot the caller asked about; absent for the account's own answer. */
+  requestedRuntimeSlot?: string;
+  /**
+   * An App Store owner with no computer (spec 2796): `region_needed` asks
+   * where to build first; `lapsed` means Apple's subscription no longer pays,
+   * whatever the entitlement still says.
+   */
+  appStoreBuild?: AppStoreBuildState;
+}
+
+/**
+ * Access to the machine the caller asked about, decided as the authenticated
+ * runtime route decides it: a machine whose class needs no plan (a connected
+ * server, a preview) is let in without one. Without a named slot the answer
+ * stays the account's, so it never rests on such a machine.
+ */
+export function journeyRuntimeAccess(
+  entitlement: BillingEntitlement | null,
+  liveMachine: UserMachineRecord | null,
+  requestedRuntimeSlot: string | undefined,
+  now: Date,
+): RuntimeAccessDecision {
+  if (requestedRuntimeSlot && liveMachine?.runtimeSlot === requestedRuntimeSlot
+    && provisioningClassNeedsNoPlan(liveMachine.provisioningClass)) {
+    return { runtimeProxyAllowed: true, reason: 'active' };
+  }
+  // A free entitlement allows only a metal runtime, so the decision names the slot's runtime.
+  return getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate);
 }
 
 function plansUrl(appOrigin: string): string {
   const url = new URL(appOrigin);
   url.searchParams.set('plans', '1');
   return url.toString();
+}
+
+function planRequired(appOrigin: string): JourneyState {
+  return {
+    phase: 'plan_required',
+    detail: 'Choose a plan to create your Matrix computer.',
+    nextAction: { kind: 'open_plans', url: plansUrl(appOrigin) },
+  };
 }
 
 function shellUrl(appOrigin: string): string {
@@ -136,8 +175,7 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
     maxProvisionAttempts,
     appOrigin,
   } = inputs;
-  // A free entitlement allows only a metal runtime, so the decision names the slot's runtime.
-  const access = getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate);
+  const access = journeyRuntimeAccess(entitlement, liveMachine, inputs.requestedRuntimeSlot, now);
 
   // Free eligibility already excludes a current paid checkout that is still settling.
   const freePlan = Boolean(inputs.freePlanEligible)
@@ -163,11 +201,7 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         };
       }
     }
-    return {
-      phase: 'plan_required',
-      detail: 'Choose a plan to create your Matrix computer.',
-      nextAction: { kind: 'open_plans', url: plansUrl(appOrigin) },
-    };
+    return planRequired(appOrigin);
   }
 
   // Entitled branch.
@@ -197,6 +231,13 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         progress: { stage: 'creating_server', startedAt: prebillingIntent.createdAt },
       };
     }
+    if (entitlement?.source === 'app_store') {
+      // App Store plans take no install choices; the computer goes to the region chosen when buying.
+      if (inputs.appStoreBuild === 'lapsed') return planRequired(appOrigin);
+      return inputs.appStoreBuild === 'region_needed'
+        ? { phase: 'install_choices_required', detail: 'Choose where your Matrix computer runs.', nextAction: { kind: 'choose_region' } }
+        : { phase: 'install_choices_required', detail: 'Set up your Matrix computer.', nextAction: { kind: 'start_provision' } };
+    }
     return {
       phase: 'install_choices_required',
       detail: 'Choose default installs before building your Matrix computer.',
@@ -224,6 +265,14 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
   }
 
   switch (liveMachine.status) {
+    case 'enrolling':
+      // A connected server that has not checked in yet: there is nothing to build.
+      return {
+        phase: 'provisioning',
+        detail: 'Connecting your computer…',
+        nextAction: { kind: 'wait' },
+        progress: { stage: 'registering', startedAt: liveMachine.provisionedAt },
+      };
     case 'provisioning':
     case 'recovering':
       return {
@@ -297,11 +346,14 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     getOnboardingFirstRun(deps.db, clerkUserId),
   ]);
 
-  // Only owners without paid access are asked; a paid journey never consults the free tier.
+  // Only owners without access are asked; a paid journey never consults the free tier.
   const freePlanEligible = deps.resolveFreePlanEligibility
-    && !getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate).runtimeProxyAllowed
+    && !journeyRuntimeAccess(entitlement, liveMachine ?? null, deps.runtimeSlot, now).runtimeProxyAllowed
     ? await deps.resolveFreePlanEligibility(clerkUserId, deps.runtimeSlot ?? 'primary')
     : false;
+  const appStoreBuild = entitlement?.source === 'app_store' && !liveMachine
+    ? await appStoreBuildState(deps.db, entitlement, now)
+    : undefined;
 
   const state = deriveJourneyPhase({
     entitlement,
@@ -315,6 +367,8 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     appOrigin: deps.appOrigin,
     readiness: deps.readiness,
     freePlanEligible,
+    requestedRuntimeSlot: deps.runtimeSlot,
+    ...(appStoreBuild ? { appStoreBuild } : {}),
   });
 
   if (deps.recordTransition !== false) {

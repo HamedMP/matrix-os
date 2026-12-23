@@ -82,6 +82,7 @@ import { createPlatformCoreMcp, type GatewayCoreConnectedAppsModule, type Gatewa
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { createPlatformOrgMcp } from './org-mcp/startup.js';
 import { createOrgMcpPresetGate } from './org-mcp/preset-gate.js';
+import { FIGMA_REST_PRESET } from '@matrix-os/contracts/figma-integration';
 import { BOKIO_PRESET } from './bokio-integration.js';
 import { createCoreRepoMachineAuthenticator, createPlatformCoreRepo } from './core-repo/startup.js';
 import { createJourneyUserResolver } from './journey-routes.js';
@@ -93,10 +94,15 @@ import {
 } from './granola-preset-broker.js';
 import { MATRIX_OAUTH_CLIENT_METADATA, MATRIX_OAUTH_CLIENT_METADATA_URL } from './oauth-client-metadata.js';
 import { createManagedOAuthPresetBroker } from './managed-oauth-preset-broker.js';
-import { createManagedPresetRouter } from './managed-preset-router.js';
-import { BokioOAuthManager, type BokioCredentialStore, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { availableManagedActions, planManagedOAuthAction } from './managed-oauth-presets.js';
+import { createDeferredManagedPresetBroker, createManagedPresetRouter } from './managed-preset-router.js';
+import { BokioOAuthManager, type BokioCredentialCrypto } from './bokio-oauth.js';
+import { createFigmaOAuthManager, type FigmaCredentialStore } from './figma-oauth.js';
+import { createFigmaPresetBroker } from './figma-preset-broker.js';
+import { createPostHogRestStartup } from './posthog-rest-startup.js';
 import { createBokioPresetBroker } from './bokio-preset-broker.js';
 import { createManagedPresetLifecycle } from './managed-preset-lifecycle.js';
+import type { IntegrationCutoverRuntime } from './integration-cutover-readiness.js';
 import { logPlatformRouteError } from './platform-route-utils.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import {
@@ -153,6 +159,7 @@ import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
 import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
+import { createAppStoreRuntime } from './app-store/runtime.js';
 import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
 import { createPreviewPairRuntimeOnlyService } from './preview-pair/candidate-runtime.js';
@@ -183,7 +190,7 @@ export function parseGoldenSnapshotReconciliationInterval(raw: string | undefine
   return value;
 }
 
-interface GatewayPlatformDb extends BokioCredentialStore {
+interface GatewayPlatformDb extends FigmaCredentialStore {
   migrate(): Promise<void>;
   destroy(): Promise<void>;
   sweepCustomMcpApprovals(now: Date): Promise<number>;
@@ -207,6 +214,7 @@ interface GatewayCustomMcpModules {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
       getPreset(userId: string, presetId: string): Promise<any>;
+      refreshManagedOAuthPreset(userId: string, serverId: string, expectedRevision?: number): Promise<void>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
       callSelectedTool(input: { userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>; approvalGranted: boolean }): Promise<unknown>;
@@ -257,7 +265,7 @@ interface GatewayIntegrationRoutesModule {
   createIntegrationRoutes(opts: {
     nativeMobileTarget?: NativeMobileTarget;
     db: GatewayPlatformDb;
-    pipedream: unknown;
+    pipedream?: unknown;
     nativeGmail?: unknown;
     pipedreamGmailAttempts?: ReturnType<typeof loadGmailPipedreamAttemptConfig>;
     nativeGmailCleanup?: unknown;
@@ -299,6 +307,7 @@ type CreatePlatformApp = (deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   integrationRoutes?: Hono<any>;
+  integrationCutover?: IntegrationCutoverRuntime;
   gmailLaunchRoutes?: Hono<any>;
   internalIntegrationRoutes?: Hono<any>;
   previewDriveIntegration?: PreviewDriveIntegration;
@@ -333,6 +342,7 @@ type CreatePlatformApp = (deps: {
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
+  appStore?: import('./app-store/routes.js').AppStoreBillingOptions;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -690,6 +700,7 @@ async function startPlatformServerWithCleanup(
   let deletionNativeGmail: AccountDeletionAdapterOptions['nativeGmail'];
   let deletionCustomMcp: AccountDeletionAdapterOptions['customMcp'];
   let integrationRoutes: Hono | undefined;
+  let integrationCutover: IntegrationCutoverRuntime | undefined;
   let gmailLaunchRoutes: Hono | undefined;
   let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
@@ -704,26 +715,11 @@ async function startPlatformServerWithCleanup(
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
-  const managedMcpPresetProxy = {
-    listConnections: (userId: string) => managedMcpPresetBroker?.listConnections(userId) ?? Promise.resolve([]),
-    listAvailableActions: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActions(userId, serviceId) ?? Promise.resolve(null),
-    listAvailableActionParams: (userId: string, serviceId: string) =>
-      managedMcpPresetBroker?.listAvailableActionParams(userId, serviceId) ?? Promise.resolve(null),
-    connect: (userId: string, service: any) => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.connect(userId, service);
-    },
-    call: (input: { userId: string; service: any; actionId: string; params?: Record<string, unknown> }) => {
-      if (!managedMcpPresetBroker) throw new Error('Managed MCP preset broker unavailable');
-      return managedMcpPresetBroker.call(input);
-    },
-    disconnect: (userId: string, connectionId: string) => managedMcpPresetBroker?.disconnect(userId, connectionId) ?? Promise.resolve(false),
-  };
+  const managedMcpPresetProxy = createDeferredManagedPresetBroker(() => managedMcpPresetBroker);
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
   if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
-  if (integrationConfig) {
+  if (integrationConfig || process.env.CUSTOM_MCP_ENABLED === "true") {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
       { createPipedreamClient },
@@ -737,26 +733,28 @@ async function startPlatformServerWithCleanup(
     ]);
 
     const trustedPlatformDb = await initializeOwnedIntegrationDb({
-      create: () => createGatewayPlatformDb(integrationConfig.platformDatabaseUrl),
+      create: () => createGatewayPlatformDb(runtimeConfig.platformDatabaseUrl),
       registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
     });
-    const legacyPipedream = await createPipedreamClient({
+    const legacyPipedream = integrationConfig ? await createPipedreamClient({
       clientId: integrationConfig.pipedreamClientId,
       clientSecret: integrationConfig.pipedreamClientSecret,
       projectId: integrationConfig.pipedreamProjectId,
       environment: integrationConfig.pipedreamEnvironment,
-    });
-    const gmail = await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
+    }) : undefined;
+    const gmail = legacyPipedream ? await createConfiguredPlatformGmail({ db, integrationDb: trustedPlatformDb, legacy: legacyPipedream,
       env: { ...process.env, MATRIX_NATIVE_MOBILE_TARGET: nativeMobileTarget },
-      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) });
-    gmailLaunchRoutes = gmail.launchRoutes;
-    const pipedream = gmail.client;
+      resolveUserId: async c => resolveIntegrationUserId(c.get('platformUserId') as string | undefined, c.get('platformHandle') as string | undefined) }) : undefined;
+    gmailLaunchRoutes = gmail?.launchRoutes;
+    const pipedream = gmail?.client;
     deletionPipedream = legacyPipedream;
-    deletionNativeGmail = gmail.cleanup;
-    coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
-    const verifiedConnectedWebhook=process.env.ACCOUNT_DELETION_SECRET===undefined?undefined:
-      createAccountDeletionIntegrationWebhookAdmission({db,pipedream,env:process.env});
-    const webhookSecret = integrationConfig.pipedreamWebhookSecret;
+    deletionNativeGmail = gmail?.cleanup;
+    if (legacyPipedream) {
+      coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    }
+    const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
+      ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;
+    const webhookSecret = integrationConfig?.pipedreamWebhookSecret ?? '';
     const resolveIntegrationUserId = async (clerkUserId: string | undefined, handle: string | undefined) => {
       if (!clerkUserId) return null;
       const existing = await trustedPlatformDb!.getUserByClerkId(clerkUserId);
@@ -784,10 +782,10 @@ async function startPlatformServerWithCleanup(
       nativeMobileTarget,
       db: trustedPlatformDb,
       pipedream,
-      nativeGmail: gmail.oauth,
+      nativeGmail: gmail?.oauth,
       pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
+      nativeGmailCleanup: gmail?.cleanup,
+      nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       resolveUserId: async (c) => {
@@ -804,10 +802,10 @@ async function startPlatformServerWithCleanup(
       googleCollection: createPlatformGoogleCollectionAdmission({ integrationDb: trustedPlatformDb, platformSecret,
         createAdmission: createGoogleCollectionAdmissionForPlatform }),
       pipedream,
-      nativeGmail: gmail.oauth,
+      nativeGmail: gmail?.oauth,
       pipedreamGmailAttempts,
-      nativeGmailCleanup: gmail.cleanup,
-      nativeGmailEligible: gmail.isEligible,
+      nativeGmailCleanup: gmail?.cleanup,
+      nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
       verifiedConnectedWebhook,
       authorizeJevLabelCall: authorizeInternalJevLabels,
@@ -818,7 +816,7 @@ async function startPlatformServerWithCleanup(
       },
       ...(process.env.CUSTOM_MCP_ENABLED === 'true' ? { mcpPresetBroker: managedMcpPresetProxy } : {}),
     });
-    previewDriveIntegration = createPreviewDriveIntegration({
+    if (pipedream) previewDriveIntegration = createPreviewDriveIntegration({
       db: trustedPlatformDb, pipedream,
       resolveUserId: actorId => resolveIntegrationUserId(actorId, undefined),
       getService, getAction, executeAction: executeIntegrationAction,
@@ -910,8 +908,16 @@ async function startPlatformServerWithCleanup(
       clientId: process.env.BOKIO_CLIENT_ID, clientSecret: process.env.BOKIO_CLIENT_SECRET,
       redirectUri: process.env.BOKIO_OAUTH_REDIRECT_URI ?? oauthRedirectUri });
     const bokioBroker = createBokioPresetBroker({ db: customDb, oauth: bokioOAuth });
+    const figmaOAuth = createFigmaOAuthManager({ db: customDb, encryptionKey, credentialCrypto: cryptoModule,
+      clientId: process.env.FIGMA_OAUTH_CLIENT_ID, clientSecret: process.env.FIGMA_OAUTH_CLIENT_SECRET,
+      redirectUri: oauthRedirectUri });
+    const figmaBroker = createFigmaPresetBroker({ db: customDb, oauth: figmaOAuth });
+    const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
+      resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
+    const postHogRest = createPostHogRestStartup({ db: customDb, encryptionKey, credentialCrypto: cryptoModule,
+      redirectUri: oauthRedirectUri, assertAllowed: orgPresetGate.assertAllowed, env: process.env });
     const managedLifecycle = createManagedPresetLifecycle({ db: customDb, oauth: oauthManager,
-      bokioOAuth, bokioBroker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
+      bokioOAuth, bokioBroker, figmaOAuth, figmaBroker, postHogRestOAuth: postHogRest.oauth, postHogRestBroker: postHogRest.broker, activatePreset: input => broker.activatePreset(input), decodeState: state => cryptoModule.decryptCustomMcpOAuthState<{ kind?: unknown; userId?: unknown }>(state, encryptionKey) });
     const broker = new brokerModule.CustomMcpBroker({
       db: customDb,
       encryptionKey,
@@ -919,6 +925,12 @@ async function startPlatformServerWithCleanup(
       resolveOAuthAuthorization: (userId: string, row: unknown) => oauthManager.resolveAuthorization(userId, row),
       revokeOAuth: (credential: unknown) => oauthManager.revoke(credential),
       removeManagedPreset: managedLifecycle.removeManagedPreset,
+      figmaRest: { configured: figmaOAuth.configured, call: async (input: Parameters<typeof figmaBroker.callApproved>[0], revision: number) => {
+        await orgPresetGate.assertAllowed({ userId: input.userId, serverUrl: FIGMA_REST_PRESET.url, toolName: input.actionId });
+        return figmaBroker.callApproved(input, revision);
+      } },
+      postHogRest: postHogRest.core,
+      postHogCore: { availableManagedActions, planManagedOAuthAction },
     });
     // Matrix Core MCP (spec 2691): one tool service over this broker; usage rows go to platform Postgres.
     const coreMcp = await createPlatformCoreMcp({ db: db.kysely as never, coreModule: coreToolsModule, broker,
@@ -940,15 +952,21 @@ async function startPlatformServerWithCleanup(
     registerCustomMcpStartupCleanup(customMcpShutdown);
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
     // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
-    const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
-      resolveActorId: async userId => (await customDb.getUserById(userId))?.clerk_id });
     const governedBroker = orgPresetGate.governBroker(broker);
     const granolaBroker = createGranolaPresetBroker({ broker: governedBroker, oauth: oauthManager });
-    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: oauthManager });
-    managedMcpPresetBroker = createManagedPresetRouter({
-      granola: granolaBroker, posthog_oauth: managedOAuthBroker, loops: managedOAuthBroker, lemlist: managedOAuthBroker,
+    const managedOAuthBroker = createManagedOAuthPresetBroker({ broker: governedBroker, oauth: {
+      start: (userId, serverId, options) => oauthManager.start(userId, serverId, options),
+      refresh: (userId, serverId, expectedRevision) => broker.refreshManagedOAuthPreset(userId, serverId, expectedRevision),
+    } });
+    const reviewedOAuth = postHogRest.broker.withManaged(managedOAuthBroker);
+    const managedPresets = {
+      granola: granolaBroker, posthog_oauth: reviewedOAuth, loops: reviewedOAuth, lemlist: reviewedOAuth,
+      figma: orgPresetGate.governPresetBroker(figmaBroker, FIGMA_REST_PRESET.url),
       bokio: orgPresetGate.governPresetBroker(bokioBroker, BOKIO_PRESET.url),
-    });
+    };
+    managedMcpPresetBroker = createManagedPresetRouter(managedPresets);
+    integrationCutover = { broker: managedMcpPresetBroker, figmaConfigured: figmaOAuth.configured,
+      registered: serviceId => Object.hasOwn(managedPresets, serviceId) };
     const managedOAuthFlow = managedLifecycle.oauth;
     const publicCustomMcpRoutes = routesModule.createCustomMcpRoutes({
       broker,
@@ -1406,6 +1424,8 @@ async function startPlatformServerWithCleanup(
     log: logPlatformRouteError,
   });
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
+  const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled, ...(fundedAiRepository ? { credit: fundedAiRepository } : {}), ...(customerVpsService ? { customerVps: customerVpsService } : {}) });
+  registerCustomMcpStartupCleanup(appStore.shutdown);
   const app = createPlatformApp({
     accountDeletion,
     db,
@@ -1416,6 +1436,7 @@ async function startPlatformServerWithCleanup(
     clerkAuth,
     matrixProvisioner,
     integrationRoutes,
+    integrationCutover,
     gmailLaunchRoutes,
     internalIntegrationRoutes,
     previewDriveIntegration,
@@ -1450,6 +1471,7 @@ async function startPlatformServerWithCleanup(
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
+    appStore: appStore.billing,
     env: appEnv,
   });
   const processPosthogErrorTracker = createPostHogErrorTracker({

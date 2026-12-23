@@ -447,6 +447,16 @@ describe("useIntegrations store", () => {
     }
   });
 
+  it("explains that an older Figma account must be disconnected before connecting again", async () => {
+    const api = makeApi({
+      post: async () => {
+        throw new AppError("server", { httpStatus: 409, detail: "figma_disconnect_required" });
+      },
+    });
+    await expect(useIntegrations.getState().startConnect("figma", api)).resolves.toBeNull();
+    expect(useIntegrations.getState().errorMessage).toBe("Disconnect the existing Figma account, then connect it again.");
+  });
+
   it("startConnect() capability-gates on 404 like refresh() instead of reporting a failed sign-in", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const api = makeApi({

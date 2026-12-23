@@ -12,6 +12,11 @@ export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const API_TIMEOUT_MS = 10_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
 const GH_TIMEOUT_MS = 30_000;
+// Rows that fit GitHub's ~780px comment column, so a whole phone screen is visible at once.
+// captionChars keeps a bold caption line narrower than its image; a wider one shrinks the other columns.
+const PHONE_LAYOUT = { perRow: 3, width: 230, captionChars: 26 };
+const WIDE_LAYOUT = { perRow: 2, width: 360, captionChars: 42 };
+const PHONE_MIN_ASPECT = 1.2;
 
 export const CONTENT_TYPES = {
   '.png': 'image/png',
@@ -71,7 +76,43 @@ export function contentTypeForPath(path) {
 }
 
 function altText(name) {
-  return name.replace(/[[\]()<>`*_\\!\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'evidence';
+  return name.replace(/[[\]()<>`*_\\!|"&@#\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'evidence';
+}
+
+/** File name as words. */
+function caption(name) {
+  return altText(basename(name, extname(name)).replace(/-+/g, ' '));
+}
+
+function wrapCaption(text, maxChars) {
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const last = lines[lines.length - 1];
+    if (last && last.length + 1 + word.length > maxChars) lines.push(word);
+    else lines[lines.length - 1] = last ? `${last} ${word}` : word;
+  }
+  return lines.join('<br>');
+}
+
+/** Pixel size from a PNG, GIF, or JPEG header; null for anything else (including WebP). */
+export function imageSize(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const size = (width, height) => (width > 0 && height > 0 ? { width, height } : null);
+  if (bytes.byteLength < 10) return null;
+  if (view.getUint32(0) === 0x89504e47) return bytes.byteLength < 24 ? null : size(view.getUint32(16), view.getUint32(20));
+  if (view.getUint32(0) === 0x47494638) return size(view.getUint16(6, true), view.getUint16(8, true));
+  if (view.getUint16(0) !== 0xffd8) return null;
+  for (let at = 2; at + 9 <= bytes.byteLength && view.getUint8(at) === 0xff;) {
+    const marker = view.getUint8(at + 1);
+    // SOF0-SOF15 carry the frame size; C4, C8, and CC share the range but are not frame headers.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return size(view.getUint16(at + 7), view.getUint16(at + 5));
+    }
+    const length = view.getUint16(at + 2);
+    if (length < 2) return null;
+    at += 2 + length;
+  }
+  return null;
 }
 
 /** Headings cannot break link syntax, so keep punctuation such as parentheses; drop HTML/backticks. */
@@ -79,14 +120,33 @@ function headingText(title) {
   return title.replace(/[<>`\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
-/** Images render inline; videos stay as bare links because GitHub only inlines its own uploads. */
+function layoutFor(size) {
+  return size && size.height / size.width >= PHONE_MIN_ASPECT ? PHONE_LAYOUT : WIDE_LAYOUT;
+}
+
+function imageRow(images, layout) {
+  const cells = images.map((file) => {
+    const width = Math.min(layout.width, file.size?.width ?? layout.width);
+    return `<img width="${width}" alt="${altText(file.name)}" src="${file.url}">`;
+  });
+  const row = (values) => `| ${values.join(' | ')} |`;
+  return [row(images.map((file) => wrapCaption(caption(file.name), layout.captionChars))), row(images.map(() => '---')), row(cells)].join('\n');
+}
+
+/** Screenshots go in captioned table rows; videos stay as links because GitHub only plays its own uploads. */
 export function buildCommentMarkdown({ title, commit, files }) {
-  const lines = [title ? `### PR evidence: ${headingText(title)}` : '### PR evidence', '', `Commit: \`${commit.slice(0, 12)}\``, ''];
-  for (const file of files) {
-    if (file.contentType.startsWith('image/')) lines.push(`![${altText(file.name)}](${file.url})`, '');
-    else lines.push(`**${altText(file.name)}**`, '', file.url, '');
+  const blocks = [title ? `### PR evidence: ${headingText(title)}` : '### PR evidence', `Commit: \`${commit.slice(0, 12)}\``];
+  const images = files.filter((file) => file.contentType.startsWith('image/'));
+  const videos = files.filter((file) => !images.includes(file));
+  if (videos.length > 0) blocks.push('**Recordings**', videos.map((file) => `- [${caption(file.name)}](${file.url})`).join('\n'));
+  for (let start = 0; start < images.length;) {
+    const layout = layoutFor(images[start].size);
+    let end = start + 1;
+    while (end < images.length && end - start < layout.perRow && layoutFor(images[end].size) === layout) end += 1;
+    blocks.push(imageRow(images.slice(start, end), layout));
+    start = end;
   }
-  return `${lines.join('\n').trimEnd()}\n`;
+  return `${blocks.join('\n\n')}\n`;
 }
 
 export function runCommand(command, args, { input, timeoutMs = GH_TIMEOUT_MS } = {}) {
@@ -193,7 +253,8 @@ export async function runUpload(parsed, deps = {}) {
     });
     if (!put.ok) throw new Error(`Uploading ${file.name} failed: ${await errorCode(put)}`);
     log(`uploaded ${file.name} -> ${slot.url}`);
-    uploaded.push({ name: file.name, contentType: file.contentType, url: slot.url });
+    const size = file.contentType.startsWith('image/') ? imageSize(bytes) : null;
+    uploaded.push({ name: file.name, contentType: file.contentType, url: slot.url, size });
   }
 
   const markdown = buildCommentMarkdown({ title: parsed.title, commit, files: uploaded });

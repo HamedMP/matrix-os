@@ -1,13 +1,13 @@
 import { resolveClaudeNativeExecutable } from "./claude-native-executable.js";
 import { ProviderSettingsStoreError } from "./provider-settings-errors.js";
 import { spawn } from "node:child_process";
-import type { ProviderWorkflow } from "@matrix-os/contracts";
+import { isClaudeCodeShortLoginUrl, type ProviderWorkflow } from "@matrix-os/contracts";
 import { ProviderWorkflowError, ProviderWorkflowCodeNotAcceptedError, ProviderWorkflowNotStartedError } from "./provider-workflows.js";
 
 import { NativeProviderAdmissionNotStartedError } from "./native-provider-profile-guard.js";
 
 type Publish = (update: Partial<Pick<ProviderWorkflow, "state" | "authorizationUrl" | "safeFailure">>) => void;
-/** Claude Code 2.1.280 uses these exact OAuth authorization endpoints. */
+/** The exact authorization URLs Claude Code prints: full PKCE URLs (checked on 2.1.280) and the short claude.ai link (2.1.353, 2.1.356). */
 export function extractClaudeAuthorizationUrl(raw: string): string | null {
   const text = raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").slice(-16384);
   for (const candidate of text.match(/https:\/\/[^\s\x1b]+/g) ?? []) {
@@ -15,7 +15,8 @@ export function extractClaudeAuthorizationUrl(raw: string): string | null {
     try {
       const url = new URL(candidate);
       if (url.protocol !== "https:" || url.username || url.password || url.hash || url.port) continue;
-      if ((url.hostname === "claude.com" && url.pathname === "/cai/oauth/authorize")
+      if (isClaudeCodeShortLoginUrl(url)
+        || (url.hostname === "claude.com" && url.pathname === "/cai/oauth/authorize")
         || (url.hostname === "platform.claude.com" && url.pathname === "/oauth/authorize")) return url.href;
     } catch (error) { if (!(error instanceof TypeError)) console.warn("[provider-workflow] Invalid authorization URL"); }
   }

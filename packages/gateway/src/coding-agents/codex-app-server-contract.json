@@ -1,6 +1,6 @@
 {
   "packageName": "@openai/codex",
-  "latestVerifiedVersion": "0.177.4",
+  "latestVerifiedVersion": "0.179.0",
   "experimental": true,
   "verifiedVersions": {
     "0.144.3": {
@@ -215,6 +215,9 @@
     },
     "0.177.4": {
       "schemaSha256": "941e74d0b491f15df92624acdd2f6583d2ed6008d3061b5d82c9c79aed0358f3"
+    },
+    "0.179.0": {
+      "schemaSha256": "895d72fb172077ddbc34df6d64b662844b59ca22e1e7440978e83d53958cbf5b"
     }
   },
   "requiredServerMethods": [
@@ -236,8 +239,8 @@
   "requiredServerProtocolSchemaDigests": {
     "item/commandExecution/requestApproval": {
       "schemaSha256ByTarget": {
-        "darwin-arm64": "4305e3c4d4828ca41a134cae982cf47f59d70e56390e1f07d33691f5d701c890",
-        "linux-x64": "4305e3c4d4828ca41a134cae982cf47f59d70e56390e1f07d33691f5d701c890"
+        "darwin-arm64": "5df4fabc17af756b1e250ae542dfae33884729379bf8a346daa02336f2ce1b8a",
+        "linux-x64": "5df4fabc17af756b1e250ae542dfae33884729379bf8a346daa02336f2ce1b8a"
       }
     },
     "item/fileChange/requestApproval": "ac5be166d6a7668792b810a97be8bdfb02b2107320d93d0c4d783a11d32d8cf9",
@@ -249,7 +252,7 @@
     "item/agentMessage/delta": "427d58ea4e1b0fd7afce1035cefd40df96d7dc48b82cbe293a2f69ed4e803bf9",
     "item/commandExecution/outputDelta": "aa94a86bcbf20ceca1672b7c476c3472ef5e507b831ceb26561c2785a97a5dc4",
     "thread/tokenUsage/updated": "5dbf1e2a382453af89a44bf72660aade96c8a549068d5bb55ca56951a30505d7",
-    "turn/completed": "96b50442dde6608b8573da42d8e95ecf5f32c7ca31676b64be48f60441e850a2",
+    "turn/completed": "a22d3d05845ec0057fd0b07435817991485b0f17a10e525fe1f65910d0fb1a95",
     "item/tool/call": "b0b8f072c179b351bd8bca1e86896bc584d36e9a4744b72b0ac13d0cecb17495"
   },
   "routineProtocolsByVersion": {
@@ -428,6 +431,19 @@
         "thread/start": "e8f20292716816e12d8c5423b181b24d7e84493c9d543841a294544b2ce4ecac",
         "thread/resume": "2792ab48bf647f5bce0b5d254d63024abd470ce2064e6ff16d074b382acbc5c1",
         "turn/start": "600d42c749acfc54949d5297f096e5ecbd329ebe282414c0fe69606e2ff7397b"
+      },
+      "definitions": {
+        "DynamicToolCallParams": "5f72dc811a81cd420b95bfcaf19ffe758b70422ac2a751b7051d01c070b10983",
+        "DynamicToolCallResponse": "e9f881f25b071afe3be6bb858dc1e4bed262e3b6d4807482cb3936eb3ff76313",
+        "v2/DynamicToolSpec": "c77357b45a5b3fe9b1b7732355c32a2ab683ab4beab95c52c87123a5a029f7d0"
+      }
+    },
+    "0.179.0": {
+      "client": {
+        "initialize": "07c96a7f5dc636ba7cb580e0572b9778a6cb1fedce9b06f36c3721e06361dd75",
+        "thread/start": "24a8569da4a4ba7f586815f35e65a9ad15dcf04ea47e69185c7eb9436928f207",
+        "thread/resume": "2792ab48bf647f5bce0b5d254d63024abd470ce2064e6ff16d074b382acbc5c1",
+        "turn/start": "528d49ab84d44b21d6b3755989774715f7b1f3712b5ec4a8af28c2865ed45148"
       },
       "definitions": {
         "DynamicToolCallParams": "5f72dc811a81cd420b95bfcaf19ffe758b70422ac2a751b7051d01c070b10983",

@@ -8,18 +8,24 @@
 import { Hono } from "hono";
 import { Kysely, sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CustomMcpBroker } from "../../packages/gateway/src/integrations/custom-mcp/broker.js";
+import { RemoteMcpClient } from "../../packages/gateway/src/integrations/custom-mcp/client.js";
 import { CoreToolService } from "../../packages/gateway/src/integrations/custom-mcp/core-tools.js";
 import { createCustomMcpRoutes } from "../../packages/gateway/src/integrations/custom-mcp/routes.js";
+import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
+import { createManagedOAuthPresetBroker } from "../../packages/platform/src/managed-oauth-preset-broker.js";
+import { availableManagedActions, MANAGED_INTEGRATIONS, planManagedOAuthAction } from "../../packages/platform/src/managed-oauth-presets.js";
 import { bootstrapMcpUsageDatabase, createMcpUsageRepository } from "../../packages/platform/src/mcp-usage/database.js";
 import { createMcpUsageWriter, type McpUsageWriter } from "../../packages/platform/src/mcp-usage/writer.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../packages/platform/src/organizations/database.js";
 import { PlatformOrganizationRepository } from "../../packages/platform/src/organizations/repository.js";
 import { bootstrapOrgMcpDatabase, createOrgMcpRepository, type OrgMcpDatabase } from "../../packages/platform/src/org-mcp/database.js";
 import { createOrgMcpPolicy } from "../../packages/platform/src/org-mcp/policy.js";
+import { createOrgMcpPresetGate } from "../../packages/platform/src/org-mcp/preset-gate.js";
 import { createOrgMcpAdminRoutes } from "../../packages/platform/src/org-mcp/routes.js";
 import { ORG_MCP_MAX_MEMBER_BLOCKS, ORG_MCP_MAX_TOOL_OVERRIDES } from "../../packages/contracts/src/organization-mcp.js";
 import { createOrganizationMcpAdminClient, createOrganizationMcpHttpApi, loadOrganizationMcpSnapshot } from "../../packages/ui/src/organization-mcp/client.js";
-import { createCoreFixture, type CoreFixture, type FakeUpstream } from "./core-mcp-fixture.js";
+import { createCoreFixture, fakeUpstreams, type CoreFixture, type FakeUpstream } from "./core-mcp-fixture.js";
 
 const ORG = "org_acme1";
 const ADMIN = "user_org_admin";
@@ -110,6 +116,88 @@ describe("Matrix Core MCP org governance checkpoint", () => {
       { org_id: ORG, tool_name: "list_issues", outcome: "ok" },
       { org_id: ORG, tool_name: "list_issues", outcome: "denied" },
     ]);
+  });
+
+  it("enforces a PostHog block under either tool name across Core and Connect Apps", async () => {
+    const { userId, actorId, db: accounts } = fixture;
+    const preset = MANAGED_INTEGRATIONS.posthog_oauth!;
+    const tool = { name: "projects-get", description: "List projects", inputSchema: { type: "object" }, enabled: true, approval: "allow" as const };
+    const upstream: FakeUpstream = { host: "mcp.posthog.com", calls: [], tools: [tool] };
+    const connect = async (presetId?: string) => {
+      const pending = await accounts.createCustomMcpServer({ userId, presetId, name: preset.name, url: preset.url,
+        authMode: "oauth", pendingExpiresAt: new Date(Date.now() + 60_000) });
+      const ready = await accounts.updateCustomMcpServer(pending.id, userId, pending.revision, {
+        enabled: true, status: "ready", tools: [tool], pendingExpiresAt: null,
+      });
+      if (!ready) throw new Error("Expected ready MCP server");
+      return ready;
+    };
+    const managedRow = await connect(preset.id);
+    const rawRow = await connect();
+    const broker = new CustomMcpBroker({
+      db: accounts, encryptionKey: Buffer.alloc(32, 7), postHogCore: { availableManagedActions, planManagedOAuthAction },
+      client: new RemoteMcpClient({ requester: fakeUpstreams([upstream]) }), resolveOAuthAuthorization: async () => "Bearer fixture",
+      projection: { upsert: async () => undefined, remove: async () => undefined,
+        read: async (owner, id) => owner === userId ? [managedRow, rawRow].find(row => row.id === id) ?? null : null },
+    });
+    try {
+      const policy = createOrgMcpPolicy(createOrgMcpRepository(db));
+      const core = new CoreToolService({ broker, orgPolicy: policy });
+      const gate = createOrgMcpPresetGate({ policy, resolveActorId: async () => actorId });
+      const managed = createManagedOAuthPresetBroker({ broker: gate.governBroker(broker),
+        oauth: { start: async () => { throw new Error("Unexpected OAuth start"); } } });
+      const routes = new Hono();
+      const resolveUserId = async () => userId;
+      routes.route("/api/mcp-servers", createCustomMcpRoutes({ broker, core, allowToolCalls: true, resolveUserId, resolveActorId: () => actorId }));
+      routes.route("/api/integrations", createIntegrationRoutes({ db: accounts, resolveUserId, mcpPresetBroker: managed, webhookSecret: "" }));
+      const services = await core.serviceSlugs(userId);
+      const post = async (path: string, body: unknown) => (await routes.request(path, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      })).status;
+      const both = async () => ({
+        core: await post("/api/mcp-servers/core/call", { service: services.get(managedRow.id), tool: "list_projects", arguments: {}, approvalGranted: false }),
+        apps: await post("/api/integrations/call", { service: preset.id, action: "list_projects", connectionId: managedRow.id }),
+      });
+      const update = async (toolOverrides: Record<string, "allow" | "blocked">, defaultToolPolicy = "allow") => {
+        expect((await admin("PUT", `/api/orgs/${ORG}/mcp/servers/posthog`, {
+          mode: "allow", defaultToolPolicy, toolOverrides,
+        })).status).toBe(200);
+      };
+      expect(await both()).toEqual({ core: 200, apps: 200 });
+      for (const name of ["projects-get", "list_projects"]) {
+        await update({ [name]: "blocked" });
+        expect.soft(await both(), name).toEqual({ core: 403, apps: 403 });
+      }
+      await update({ "projects-get": "blocked", list_projects: "allow" });
+      expect.soft(await both(), "explicit block wins").toEqual({ core: 403, apps: 403 });
+      expect.soft(upstream.calls.map(call => call.tool)).toEqual(["projects-get", "projects-get"]);
+      for (const name of ["projects-get", "list_projects"]) {
+        await update({ [name]: "allow" }, "blocked");
+        expect.soft(await both(), `allowlist ${name}`).toEqual({ core: 200, apps: 200 });
+        // A pasted URL can be identical to the managed URL but skips its constrained action planner.
+        const raw = await post("/api/mcp-servers/core/call", {
+          service: services.get(rawRow.id), tool: "projects-get", arguments: {}, approvalGranted: false,
+        });
+        expect.soft(raw, `raw tool with ${name} allowed`).toBe(name === "projects-get" ? 200 : 403);
+      }
+    } finally {
+      await broker.shutdown();
+    }
+  });
+
+  it("limits PostHog action aliases to its MCP host, preserving REST and custom tool identities", async () => {
+    const policy = createOrgMcpPolicy(createOrgMcpRepository(db));
+    for (const host of ["mcp.posthog.com", "us.posthog.com", "eu.posthog.com", "mcp.linear.test"]) {
+      expect((await admin("PUT", `/api/orgs/${ORG}/mcp/servers/${host}`, {
+        mode: "allow", toolOverrides: { "projects-get": "blocked" },
+      })).status).toBe(200);
+      const allowed = async (toolName: string) => (await policy.evaluate({
+        actorId: fixture.actorId, serverUrl: `https://${host}`, toolName,
+      })).allowed;
+      expect(await allowed("projects-get"), host).toBe(false);
+      expect.soft(await allowed("list_projects"), host).toBe(host !== "mcp.posthog.com");
+      expect(await allowed("list_insights"), host).toBe(true);
+    }
   });
 
   // Fault: PUT with only a mode silently re-allows tools the admin had blocked.

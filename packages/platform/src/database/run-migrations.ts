@@ -15,6 +15,8 @@ import { migrateFundedProbeCache } from "./funded-probe-cache-migration.js";
 import { FUNDED_PROBE_CACHE_REVISION } from "./funded-probe-cache-revision.js";
 import { migrateAiFundedPricing } from './funded-pricing-review-migration.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision.js';
+import { migrateAppStore } from '../app-store/migration.js';
+import { APP_STORE_SCHEMA_REVISION } from '../app-store/migration-revision.js';
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 import { migratePushDevices, PUSH_DEVICES_SCHEMA_REVISION } from '../push-devices/schema.js';
@@ -39,6 +41,8 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
     scope: 'funded-probe-cache', revision: FUNDED_PROBE_CACHE_REVISION, deadlockAttempts: 12,
   });
   await runPlatformMigration(db, migrateGooglePurchases, { scope: 'billing-google-purchases', revision: GOOGLE_TRACKING_REVISION, deadlockAttempts: 12 });
+  // Spec 2796: App Store tables and the App Store columns on core billing tables, after core.
+  await runPlatformMigration(db, migrateAppStore, { scope: 'app-store', revision: APP_STORE_SCHEMA_REVISION, deadlockAttempts: 12 });
   await runPlatformMigration(db, migrateSites, {
     scope: 'sites', revision: SITES_SCHEMA_REVISION, deadlockAttempts: 12,
   });

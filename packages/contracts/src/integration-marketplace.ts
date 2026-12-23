@@ -14,6 +14,26 @@ export const GMAIL_CONNECTION_METHOD_LABELS: Record<GmailConnectionMethod, strin
 };
 
 export type IntegrationAuthType = "oauth" | "keys";
+export const PREVIEW_INTEGRATIONS_UNAVAILABLE_CODE = "preview_integrations_unavailable";
+export const PREVIEW_INTEGRATIONS_UNAVAILABLE = "App connections are unavailable on this preview computer.";
+export const POSTHOG_OAUTH_SERVICE_ID = "posthog_oauth";
+export const POSTHOG_REST_AUTHORIZE_PATH = "/api/integrations/posthog/oauth/authorize";
+export const POSTHOG_REST_CHOICE_STATE = /^s[0-9]+(?:\.[A-Za-z0-9_-]+){3}$/;
+
+export function postHogRestChoiceState(url: URL): string | null {
+  if (url.pathname !== POSTHOG_REST_AUTHORIZE_PATH || url.hash || url.username || url.password || url.searchParams.size !== 1) return null;
+  const state = url.searchParams.get("state");
+  return state && state.length <= 1_024 && POSTHOG_REST_CHOICE_STATE.test(state) ? state : null;
+}
+
+
+/** Use the owned account inventory during consent for apps backed by the direct broker. */
+export function directIntegrationSyncService(serviceId?: string | null): string | undefined {
+  return serviceId && [POSTHOG_OAUTH_SERVICE_ID, "figma", "granola", "loops", "lemlist", "bokio"].includes(serviceId)
+    ? serviceId : undefined;
+}
+
+
 export interface IntegrationCatalogItem {
   id: string;
   name: string;
@@ -84,16 +104,37 @@ export function integrationCategory(service: IntegrationCatalogItem): string {
   };
   return categories[service.category] ?? "Other apps";
 }
+
+/** Render the two PostHog connection methods as one app when both are offered. */
+export function groupPostHogMarketplaceEntries<T extends IntegrationCatalogItem>(
+  services: readonly T[],
+  connectedIds: readonly string[],
+) {
+  if (!services.some(service => service.id === POSTHOG_OAUTH_SERVICE_ID)) {
+    return { services, connectedIds, postHogApiKey: undefined };
+  }
+  const apiKey = services.find(service => service.id === "posthog");
+  return {
+    services: apiKey ? services.filter(service => service.id !== apiKey.id) : services,
+    connectedIds: connectedIds.map(id => id === "posthog" ? POSTHOG_OAUTH_SERVICE_ID : id),
+    postHogApiKey: apiKey,
+  };
+}
+
 export function buildIntegrationSections<T extends IntegrationCatalogItem>(services: readonly T[], options: {
   query?: string; oauthOnly?: boolean; connectedOnly?: boolean; connectedIds?: readonly string[];
+  postHogApiKey?: IntegrationCatalogItem;
   /** An optional first section of chosen apps, in this order, left out of their category sections. */
   leading?: { title: string; ids: readonly string[] };
 } = {}): Array<{ title: string; services: T[] }> {
   const query = (options.query ?? "").trim().toLocaleLowerCase();
+  const matchesSearch = (service: IntegrationCatalogItem) =>
+    `${service.name} ${integrationDescription(service)} ${integrationCategory(service)}`.toLocaleLowerCase().includes(query);
+  const matchesPostHogApiKey = !options.oauthOnly && options.postHogApiKey !== undefined && matchesSearch(options.postHogApiKey);
   const filtered = services.filter(service =>
     (!options.oauthOnly || integrationAuthType(service) === "oauth")
     && (!options.connectedOnly || options.connectedIds?.includes(service.id))
-    && (!query || `${service.name} ${integrationDescription(service)} ${integrationCategory(service)}`.toLocaleLowerCase().includes(query)),
+    && (!query || matchesSearch(service) || (service.id === POSTHOG_OAUTH_SERVICE_ID && matchesPostHogApiKey)),
   );
   const leading = options.leading
     ? options.leading.ids.flatMap(id => filtered.filter(service => service.id === id))

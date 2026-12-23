@@ -3,6 +3,7 @@ import type { DeveloperToolId } from '../developer-tools.js';
 import type { MatrixHostedBillingRegionSlug } from '@matrix-os/contracts';
 import type { GoogleAnalyticsAttribution } from './checkout-schemas.js';
 import type { MarketingAttribution } from './checkout-schemas.js';
+import type { AppStoreConflictSettlement, AppStoreConflictSettlementInput } from './app-store-conflict-stripe.js';
 
 /** Extracted verbatim from packages/platform/src/billing-routes.ts (S01 / T007): Stripe client and webhook event contracts. */
 
@@ -111,6 +112,8 @@ export interface StripeBillingClient {
   expireCheckoutSession?(id: string): Promise<StripeCheckoutSessionProjection>;
   /** ENG-520 launch guard compensation for one blocked Checkout session (free-owner-stripe-compensation.ts). */
   compensateFreeOwnerCheckout?(input: FreeOwnerCheckoutCompensationInput): Promise<FreeOwnerCheckoutCompensation>;
+  /** Spec 2796: cancel a subscription that raced an App Store plan and refund the charges of its period (app-store-conflict-stripe.ts). */
+  settleAppStoreConflict?(input: AppStoreConflictSettlementInput): Promise<AppStoreConflictSettlement>;
   retrieveTrackingCheckout?(id: string): Promise<unknown>;
   retrieveTrackingInvoice?(id: string): Promise<unknown>;
   retrieveCheckoutSession(id: string): Promise<StripeCheckoutSessionProjection>;

@@ -26,7 +26,7 @@ function fixture(output: string, options: { marked?: boolean; exitCode?: number;
   if (options.marked) writeFileSync(join(prefix, "installed-tools"), "codex\n");
   const run = (body = "is_tool_installed codex") => spawnSync("bash", ["-c", [
     "NODE_PREFIX=\"$1\"", "INSTALLED_FILE=\"$1/installed-tools\"", `CODEX_VERSION=${quote(minimum)}`,
-    "CLAUDE_CODE_VERSION=2.1.280", definitions, body,
+    "CLAUDE_CODE_VERSION=2.1.356", definitions, body,
   ].join("\n"), "bash", prefix], { encoding: "utf8", timeout: 5_000 });
   return { prefix, run };
 }

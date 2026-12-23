@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getActiveUserMachineByClerkId, getUserMachine, promoteHostBundleChannel, updateUserMachine, upsertHostBundleRelease, type PlatformDB } from '../../packages/platform/src/db.js';
+import { getActiveUserMachineByClerkId, getUserMachine, promoteHostBundleChannel, updateUserMachine, upsertBillingEntitlement, upsertHostBundleRelease, type PlatformDB } from '../../packages/platform/src/db.js';
 import { hashRegistrationToken } from '../../packages/platform/src/customer-vps-auth.js';
 import { CustomerVpsError } from '../../packages/platform/src/customer-vps-errors.js';
 import { loadCustomerVpsCloudInitTemplate } from '../../packages/platform/src/customer-vps-cloud-init.js';
@@ -241,18 +241,31 @@ describe('platform/customer-vps', () => {
     });
   });
 
-  it('counts a billing-suspended computer against the retained runtime-slot limit', async () => {
+  // App Store plans pay for one computer, capped like a support override (spec 2796).
+  it.each(['override', 'app_store'] as const)('counts a billing-suspended computer against the retained runtime-slot limit (%s)', async (source) => {
     let nextId = 0;
     const ids = [
       '9f05824c-8d0a-4d83-9cb4-b312d43ff112',
       '721c3ef8-23f6-47e4-a890-6f6dc14759d1',
     ];
+    const entitlement = activeEntitlement({
+      source,
+      maxRuntimeSlots: 1,
+      ...(source === 'app_store' ? { stripeSubscriptionId: null, stripePriceId: null, appStoreOriginalTransactionId: '2000000900000001' } : {}),
+    });
+    if (source === 'app_store') {
+      // An App Store computer is built where the purchase said (app-store/builds.ts).
+      const at = new Date('2026-04-26T12:00:00.000Z');
+      await db.executor.insertInto('app_store_subscriptions').values({
+        original_transaction_id: '2000000900000001', clerk_user_id: 'user_123', product_id: 'com.matrixos.mobile.plan.builder.monthly',
+        plan_slug: 'matrix_builder', status: 'active', expires_at: new Date('2026-05-26T12:00:00.000Z'), auto_renew: true,
+        environment: 'Production', region_slug: 'region_fsn1', claimed_by: 'purchase', last_signed_at: at, created_at: at, updated_at: at,
+      }).execute();
+      await upsertBillingEntitlement(db, entitlement);
+    }
     const { service, hetzner } = createService({
       machineIdFactory: () => ids[nextId++] ?? ids[1]!,
-      resolveBillingEntitlement: vi.fn().mockResolvedValue(activeEntitlement({
-        source: 'override',
-        maxRuntimeSlots: 1,
-      })),
+      resolveBillingEntitlement: vi.fn().mockResolvedValue(entitlement),
     });
     const primary = await service.provision({
       clerkUserId: 'user_123',

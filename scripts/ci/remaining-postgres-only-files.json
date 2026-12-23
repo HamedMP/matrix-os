@@ -12,6 +12,9 @@
   "tests/gateway/slack-rule-tools.test.ts",
   "tests/gateway/slack-rules.test.ts",
   "tests/gateway/slack-workspace-private-delivery.test.ts",
+  "tests/platform/app-store-builds-postgres.test.ts",
+  "tests/platform/app-store-claim-postgres.test.ts",
+  "tests/platform/app-store-purchase-guards-postgres.test.ts",
   "tests/platform/push-devices-postgres.test.ts",
   "tests/platform/push-relay-postgres.test.ts"
 ]

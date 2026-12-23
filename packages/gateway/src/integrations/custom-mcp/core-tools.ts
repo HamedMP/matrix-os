@@ -38,6 +38,8 @@ const UNTRUSTED_TAG = "untrusted_external_content";
 
 export interface CoreToolBroker {
   list(userId: string): Promise<CustomMcpServer[]>;
+  listCoreServers?(userId: string): Promise<CustomMcpServer[]>;
+  getPreset?(userId: string, presetId: string): Promise<{ id: string } | null>;
   describe(userId: string, serverId: string): Promise<CustomMcpServer>;
   callSelectedTool(input: {
     userId: string; serverId: string; toolName: string; arguments?: Record<string, unknown>;
@@ -61,7 +63,8 @@ export type CoreApprovalReader = Pick<CustomMcpApprovalStore, "readCustomMcpTool
  * the usage row. A throw fails the call closed.
  */
 export interface CoreOrgPolicy {
-  evaluate(input: { actorId: string; serverUrl: string; toolName: string }): Promise<{ orgId: string | null; allowed: boolean }>;
+  evaluate(input: { actorId: string; serverUrl: string; toolName: string },
+    matchesPreset?: (presetId: string) => Promise<boolean>): Promise<{ orgId: string | null; allowed: boolean }>;
 }
 
 export interface CoreCaller {
@@ -237,7 +240,8 @@ export class CoreToolService {
    * broker id is omitted rather than shadowing it.
    */
   private async inventory(userId: string, strictApps: boolean): Promise<CoreTarget[]> {
-    const [servers, apps] = await Promise.all([this.options.broker.list(userId), this.loadApps(userId, strictApps)]);
+    const [servers, apps] = await Promise.all([this.options.broker.listCoreServers?.(userId) ?? this.options.broker.list(userId),
+      this.loadApps(userId, strictApps)]);
     const brokerSlugs = assignCoreServiceSlugs(servers);
     const mergedSlugs = assignCoreServiceSlugs([...servers, ...apps.map(app => ({ id: app.connectionId, name: app.name }))]);
     const taken = new Set(brokerSlugs.values());
@@ -443,7 +447,8 @@ export class CoreToolService {
   private async orgGate(caller: CoreCaller, target: CoreTarget, toolName: string, started: number): Promise<{ caller: CoreCaller; allowed: boolean }> {
     if (!this.options.orgPolicy) return { caller, allowed: true };
     try {
-      const decision = await this.options.orgPolicy.evaluate({ actorId: caller.actorId, serverUrl: target.url, toolName });
+      const decision = await this.options.orgPolicy.evaluate({ actorId: caller.actorId, serverUrl: target.url, toolName },
+        async presetId => target.kind === "server" && (await this.options.broker.getPreset?.(caller.userId, presetId))?.id === target.id);
       return { caller: { ...caller, orgId: decision.orgId }, allowed: decision.allowed };
     } catch (error: unknown) {
       console.error("[core-mcp] org policy unavailable; call refused", error instanceof Error ? error.name : "UnknownError");
