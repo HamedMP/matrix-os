@@ -1,3 +1,4 @@
+import { selectedOutlookCall } from "./outlook/selected-call.js";
 import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import type { Context } from "hono";
 import { z } from "zod/v4";
@@ -18,7 +19,7 @@ const CallBodySchema = z.object({
   connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 });
-export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "pipedream" | "mcpPresetBroker"> {
+export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "pipedream" | "mcpPresetBroker" | "outlookGraph"> {
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
@@ -223,10 +224,16 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }, 404);
     }
 
-    const externalId = await getOrCreateExternalId(uid);
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
 
     try {
+      const native = selectedOutlookCall({ outlook: deps.outlookGraph, userId: uid, connection, action, params,
+        signal: actionDef.risk === "read" ? c.req.raw.signal : undefined });
+      if (native) {
+        const { data } = await native;
+        return await integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, risk: actionDef.risk });
+      }
+      const externalId = await getOrCreateExternalId(uid);
       lease = await admitGoogleCollection(deps.googleCollection, c, uid, connection, "/call");
       const { data, summary } = await executeIntegrationAction({
         pipedream,
