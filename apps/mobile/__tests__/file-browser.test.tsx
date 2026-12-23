@@ -59,6 +59,8 @@ jest.mock("@/components/files/FileCreationControls", () => {
   };
 });
 
+jest.mock("@/lib/queries/use-file-changes", () => ({ useFileChanges: () => ({}) }));
+jest.mock("@/lib/account-toasts", () => ({ useAccountToasts: () => ({ scope: "user_a alice:primary" }) }));
 jest.mock("@/lib/queries/use-computer-directory", () => ({
   useComputerDirectory: (...args: unknown[]) => mockUseComputerDirectory(...args),
 }));

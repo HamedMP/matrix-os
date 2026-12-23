@@ -4,6 +4,7 @@ import { Stack, useGlobalSearchParams, usePathname, useRouter } from "expo-route
 import { View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
+import { FileActionsProvider } from "@/components/files/FileActionsProvider";
 import { FileCreationControls } from "@/components/files/FileCreationControls";
 import { IconButton } from "@/components/ui";
 import { fileScreenTitle } from "@/lib/computer-files";
@@ -48,57 +49,59 @@ export default function FileBrowserLayout() {
 
   return (
     <View style={styles.container}>
-      <Stack
-        screenOptions={{
-          headerShadowVisible: false,
-          headerStyle: { backgroundColor: theme.v2.appColors.canvas },
-          headerTintColor: theme.v2.appColors.ink,
-          headerTitleStyle: { fontFamily: theme.v2.fonts.semibold, fontSize: 15 },
-          headerBackButtonDisplayMode: "minimal",
-          contentStyle: { backgroundColor: theme.v2.appColors.canvas },
-        }}
-      >
-        {/* Named here, not by the screens: a name they set comes after the stack has shown the route's. */}
-        <Stack.Screen
-          name="index"
-          options={({ route: { params } }: FileRoute) => ({
-            title: fileScreenTitle({ path: params?.folder }) || "Projects",
-            headerBackVisible: false,
-            headerLeft: closeButton,
-            unstable_headerLeftItems: () => [{
-              type: "custom",
-              element: closeButton(),
-              hidesSharedBackground: true,
-            }],
-          })}
-        />
-        <Stack.Screen
-          name="[...path]"
-          options={({ route: { params } }: FileRoute) => ({
-            title: fileScreenTitle(params) || "Files",
-            headerBackVisible: false,
-            headerLeft: backButton,
-            unstable_headerLeftItems: () => [{
-              type: "custom",
-              element: backButton(),
-              hidesSharedBackground: true,
-            }],
-          })}
-        />
-        <Stack.Screen
-          name="file"
-          options={({ route: { params } }: FileRoute) => ({
-            title: fileScreenTitle(params) || "File",
-            headerBackVisible: false,
-            headerLeft: backButton,
-            unstable_headerLeftItems: () => [{
-              type: "custom",
-              element: backButton(),
-              hidesSharedBackground: true,
-            }],
-          })}
-        />
-      </Stack>
+      <FileActionsProvider>
+        <Stack
+          screenOptions={{
+            headerShadowVisible: false,
+            headerStyle: { backgroundColor: theme.v2.appColors.canvas },
+            headerTintColor: theme.v2.appColors.ink,
+            headerTitleStyle: { fontFamily: theme.v2.fonts.semibold, fontSize: 15 },
+            headerBackButtonDisplayMode: "minimal",
+            contentStyle: { backgroundColor: theme.v2.appColors.canvas },
+          }}
+        >
+          {/* Named here, not by the screens: a name they set comes after the stack has shown the route's. */}
+          <Stack.Screen
+            name="index"
+            options={({ route: { params } }: FileRoute) => ({
+              title: fileScreenTitle({ path: params?.folder }) || "Projects",
+              headerBackVisible: false,
+              headerLeft: closeButton,
+              unstable_headerLeftItems: () => [{
+                type: "custom",
+                element: closeButton(),
+                hidesSharedBackground: true,
+              }],
+            })}
+          />
+          <Stack.Screen
+            name="[...path]"
+            options={({ route: { params } }: FileRoute) => ({
+              title: fileScreenTitle(params) || "Files",
+              headerBackVisible: false,
+              headerLeft: backButton,
+              unstable_headerLeftItems: () => [{
+                type: "custom",
+                element: backButton(),
+                hidesSharedBackground: true,
+              }],
+            })}
+          />
+          <Stack.Screen
+            name="file"
+            options={({ route: { params } }: FileRoute) => ({
+              title: fileScreenTitle(params) || "File",
+              headerBackVisible: false,
+              headerLeft: backButton,
+              unstable_headerLeftItems: () => [{
+                type: "custom",
+                element: backButton(),
+                hidesSharedBackground: true,
+              }],
+            })}
+          />
+        </Stack>
+      </FileActionsProvider>
       {/* A file in a project's own folder has no place in the home to create another beside it. */}
       {params.projectId ? null : <FileCreationControls currentPath={currentPath} />}
     </View>
