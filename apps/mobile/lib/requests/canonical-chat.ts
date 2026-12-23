@@ -49,6 +49,8 @@ const CHAT_SEARCH_DEFAULT_LIMIT = 50;
 const CHAT_SEARCH_QUERY_MAX = 200;
 // Without this the gateway strips `readState` (unread) from every record.
 const READ_STATE_VERSION = "1";
+// Without this the gateway also returns archived chats, which have a screen of their own.
+const ACTIVE_CHATS = { lifecycle: "active" };
 
 export interface ChatPageOptions {
   /** `nextCursor` of the page before this one; omit for the first page. */
@@ -76,6 +78,7 @@ function fetchChatPage(
     && (projectId === undefined || validProjectId(projectId));
   const url = valid
     ? gatewayRequestUrl(computerGatewayUrl, "/api/chats", {
+      ...ACTIVE_CHATS,
       limit: String(limit),
       readStateVersion: READ_STATE_VERSION,
       ...(projectId === undefined ? {} : { projectId }),
@@ -145,6 +148,7 @@ export async function searchChats(
   const url = valid
     ? gatewayRequestUrl(computerGatewayUrl, "/api/chats/search", {
       query: text,
+      ...ACTIVE_CHATS,
       limit: String(limit),
       readStateVersion: READ_STATE_VERSION,
       ...(projectId === undefined ? {} : { projectId }),

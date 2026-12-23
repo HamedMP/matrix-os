@@ -12,4 +12,4 @@ export {
   resolveCanonicalChatLifecycleGroup,
   type CanonicalChatAttentionState,
 } from "../../../packages/ui/src/chat/attention-state";
-export { mergeChatReadState } from "../../../packages/ui/src/chat/read-state";
+export { chatReadAction, mergeChatReadState } from "../../../packages/ui/src/chat/read-state";
