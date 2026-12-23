@@ -26,8 +26,10 @@ export class SteerNotDeliveredError extends AuthenticatedRequestError {
   }
 }
 
+// The computer uses one code both for this and for a message the agent took but
+// the chat could not save. Only the text tells them apart.
 const NotDeliveredSchema = z.looseObject({
-  error: z.looseObject({ code: z.literal("run_unavailable"), retryable: z.literal(true) }),
+  error: z.looseObject({ safeMessage: z.literal("The Run could not be steered. Try again.") }),
 });
 
 /**

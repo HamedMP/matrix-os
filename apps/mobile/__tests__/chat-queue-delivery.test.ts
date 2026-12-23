@@ -159,7 +159,7 @@ describe("steering", () => {
 
   it("says so when the computer knows the agent did not get it", async () => {
     const chat = openChat(chatDetail());
-    gateway.on("POST", "/runs/run_one/steer", { status: 503, body: { error: { code: "run_unavailable", safeMessage: "x", retryable: true } } });
+    gateway.on("POST", "/runs/run_one/steer", { status: 503, body: { error: { safeMessage: "The Run could not be steered. Try again." } } });
 
     expect(await steer(chat)).toEqual({ failure: "not_delivered" });
   });

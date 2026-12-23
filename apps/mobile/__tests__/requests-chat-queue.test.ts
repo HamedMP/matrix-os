@@ -63,12 +63,12 @@ it("reads a steered message back at the version the chat is read at", async () =
 });
 
 it("tells a message the agent did not get from one it may have", async () => {
-  const unavailable = (retryable: boolean) => ({ error: { code: "run_unavailable", safeMessage: "x", retryable } });
-  fetchMock.mockResolvedValue(respond(unavailable(true), 503));
+  const unavailable = (safeMessage: string) => ({ error: { code: "run_unavailable", safeMessage, retryable: true } });
+  fetchMock.mockResolvedValue(respond(unavailable("The Run could not be steered. Try again."), 503));
   await expect(steer()).rejects.toBeInstanceOf(SteerNotDeliveredError);
 
-  // A gateway or proxy in between knows nothing about the agent.
-  for (const body of [unavailable(false), "upstream unavailable"]) {
+  // The first says the agent took it but the chat could not be saved. A proxy in between knows nothing about the agent.
+  for (const body of [unavailable("The steering request is still resolving. Try again."), "upstream unavailable"]) {
     fetchMock.mockResolvedValue(respond(body, 503));
     await expect(steer()).rejects.not.toBeInstanceOf(SteerNotDeliveredError);
   }
