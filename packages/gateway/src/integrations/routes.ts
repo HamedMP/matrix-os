@@ -1,3 +1,8 @@
+import { createOutlookBrowserRoutes } from "./outlook/browser-routes.js";
+import type { OutlookRuntime } from "./outlook/runtime.js";
+import { isOutlookService } from "./outlook/oauth.js";
+import { isNativeOutlookConnection } from "./outlook/store.js";
+import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
 import { POSTHOG_REST_REGION, type PostHogConsentBroker, type PostHogRestRegion } from "@matrix-os/contracts/posthog-rest-integration";
@@ -13,7 +18,7 @@ import { createNativeGmailDisconnectRoutes } from "./native-gmail/disconnect-rou
 import { createNativeGmailRoutes, type NativeGmailLifecycle } from "./native-gmail/routes.js";
 import type { GoogleCollectionAdmission } from "./collection-hook.js";
 import { createIntegrationCallHandler } from "./call-handler.js";
-import { getErrorStatusCode } from "./call-outcome.js";
+import { getErrorStatusCode, integrationActionFailure } from "./call-outcome.js";
 import { Hono, type Context } from "hono";
 import type { ServiceDefinition } from "./types.js";
 import { bodyLimit } from "hono/body-limit";
@@ -47,6 +52,7 @@ const connectBodySchema = (target?: NativeMobileTarget) => z.object({
   region: POSTHOG_REST_REGION.optional(),
   label: LabelField.optional(),
   redirectUri: z.literal(nativeMobileTargetPolicy(target).integrationRedirectUri).optional(),
+  connectionId: z.uuid().optional(),
 });
 
 const LabelPatchSchema = z.object({
@@ -148,6 +154,8 @@ export interface IntegrationRoutesOpts {
   pipedream?: PipedreamConnectClient;
   webhookSecret: string;
   outlookGraph?: OutlookGraph;
+  outlook?: OutlookRuntime;
+  pipedreamAvailable?: boolean;
   resolveUserId: (c: Context) => Promise<string | null>;
   authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
   broadcast?: IntegrationBroadcast;
@@ -264,9 +272,10 @@ const SyncServiceSchema = z.tuple([z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/
 
 export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   const ConnectBodySchema = connectBodySchema(opts.nativeMobileTarget);
-  const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker } = opts;
+  const { db, pipedream, webhookSecret, resolveUserId, broadcast, mcpPresetBroker, outlook } = opts;
   const emit = broadcast ?? (() => {});
   const app = new Hono();
+  if (outlook) app.route("/", createOutlookBrowserRoutes({ lifecycle: outlook.lifecycle, resolveUserId }));
   registerGoogleDataOwnerRoutes(app, db, resolveUserId, { resolveManagedRoute: opts.resolveManagedRoute });
   if (opts.nativeGmail) app.route("/", createNativeGmailRoutes({ db, oauth: opts.nativeGmail, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, broadcast, isEligible: opts.nativeGmailEligible }));
   if (!opts.nativeGmail) app.route("/", createNativeGmailConnectionRoutes({ db, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, isEligible: opts.nativeGmailEligible ?? (async () => false) }));
@@ -275,7 +284,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     isEligible: opts.nativeGmailEligible ?? (async () => false),
     config: opts.pipedreamGmailAttempts, nativeMobileTarget: opts.nativeMobileTarget, resolveUserId, admit: opts.verifiedConnectedWebhook, emit }));
   if (mcpPresetBroker?.postHogConsent) app.route("/", createPostHogConsentRoutes(mcpPresetBroker.postHogConsent, resolveUserId));
-  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, outlookGraph: opts.outlookGraph, googleCollection: opts.googleCollection }));
+  app.route("/", createIntegrationReadCallRoutes({ db, pipedream, resolveUserId, presetBroker: mcpPresetBroker, outlookGraph: opts.outlookGraph, outlookLegacyRetired: outlook?.legacyRetired, googleCollection: opts.googleCollection }));
   if (pipedream) app.route("/", createJevLabelCallRoutes({ db, pipedream, resolveUserId, authorizeInternal: opts.authorizeJevLabelCall }));
 
   const { enqueuePendingLabel, consumePendingLabel } = createPendingLabelQueue();
@@ -343,6 +352,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         services.filter(
           (service) => service.connectorKind === "pipedream"
             && service.pipedreamApp
+            && !(outlook && isOutlookService(service.id))
             && service.logoUrl.startsWith("https://pipedream.com/"),
         ).map(async (s) => {
           const info = await pipedream.getAppInfo(s.pipedreamApp!);
@@ -385,13 +395,14 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     readOnly = false,
   ) {
     const services = await projectIntegrationCatalog({
-      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream"),
+      services: listServices().filter(service => pipedream || service.connectorKind !== "pipedream"
+        || (outlook && isOutlookService(service.id))),
       uid,
       capabilityIdentityFailed,
       authoritative,
       readOnly,
       presetBroker: mcpPresetBroker,
-      logoUrl: (service) => logoCache.get(service.id) || service.logoUrl,
+      logoUrl: (service) => outlook && isOutlookService(service.id) ? "" : logoCache.get(service.id) || service.logoUrl,
     });
     return c.json(services);
   }
@@ -461,7 +472,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
     if (serviceId && !service) return c.json({ error: "Unknown service" }, 400);
 
     try {
-      if (!pipedream || service?.connectorKind === "mcp_preset" || service?.connectorKind === "managed_oauth") {
+      if (!pipedream || opts.pipedreamAvailable === false || (outlook && serviceId && isOutlookService(serviceId))
+        || service?.connectorKind === "mcp_preset" || service?.connectorKind === "managed_oauth") {
         return c.json({ synced: 0, services: await connectedAccounts(uid) });
       }
       const externalId = await getOrCreateExternalId(uid);
@@ -471,7 +483,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
       const newAccounts = pdAccounts.flatMap(acc => {
         const service = getServiceByPipedreamApp(acc.app);
-        return !existingPdIds.has(acc.id) && service ? [{ ...acc, serviceId: service.id }] : [];
+        return !existingPdIds.has(acc.id) && service && !(outlook && isOutlookService(service.id)) ? [{ ...acc, serviceId: service.id }] : [];
       });
 
       // Resolve emails for new accounts missing them
@@ -555,13 +567,21 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       return c.json({ error: "Invalid request body", details: parsed.error.issues }, 400);
     }
 
-    const { service, label, redirectUri, region } = parsed.data;
+    const { service, label, redirectUri, region, connectionId } = parsed.data;
     if (region && service !== POSTHOG_OAUTH_SERVICE_ID) return c.json({ error: "Invalid request body" }, 400);
     const def = getService(service);
     if (!def) {
       return c.json({ error: `Unknown service: ${service}` }, 400);
     }
 
+    if (outlook && isOutlookService(service)) {
+      try {
+        return c.json({ url: await outlook.lifecycle.start({ userId: uid, service, label, redirectUri, connectionId }), service });
+      } catch (error: unknown) {
+        return integrationActionFailure(c, error, service, "connect");
+      }
+    }
+    if (connectionId) return c.json({ error: "Service connection unavailable" }, 400);
     if (def.connectorKind === "mcp_preset" || def.connectorKind === "managed_oauth") {
       if (!mcpPresetBroker || mcpPresetBroker.isServiceAvailable?.(service) === false
         || (region && !mcpPresetBroker.isPostHogRestAvailable?.(region))) return c.json({ error: "Service connection unavailable" }, 503);
@@ -608,6 +628,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   if (pipedream) registerConnectedIntegrationWebhook(app, { db, pipedream, webhookSecret, emit,
+    ignoreService: outlook ? isOutlookService : undefined,
     verifiedConnectedWebhook: opts.verifiedConnectedWebhook, consumePendingLabel, applyExplicitReconnectLabel,
     resolveAccountEmail: (externalUserId,accountId,service) => resolveAccountEmail(pipedream,externalUserId,accountId,service),
   });
@@ -619,6 +640,7 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   app.post("/call", bodyLimit({ maxSize: 65536 }), createIntegrationCallHandler({
     db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel,
     applyExplicitReconnectLabel, resolveAccountEmail, emit, googleCollection: opts.googleCollection, outlookGraph: opts.outlookGraph,
+    outlook, pipedreamAvailable: opts.pipedreamAvailable,
   }));
 
   // -----------------------------------------------------------------------
@@ -677,6 +699,14 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
         return c.json({ error: "Integration service unavailable" }, 503);
       }
       return c.json({ error: "Not found" }, 404);
+    }
+
+    if (isNativeOutlookConnection(result)) {
+      try {
+        if (!outlook || !await outlook.store.disconnect(uid, id)) throw new OutlookError("unavailable");
+        emit({ type: "integration:disconnected", service: result.service, id });
+        return c.json({ ok: true });
+      } catch (error: unknown) { return integrationActionFailure(c, error, result.service, "disconnect"); }
     }
 
     if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
@@ -771,6 +801,16 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     // Enabled native refresh is handled above; rollback must not report a fake refresh.
     if (isNativeGmailAccount(result.pipedream_account_id)) return c.json({ error: "Connection unavailable" }, 503);
+    if (isOutlookService(result.service) && isNativeOutlookConnection(result)) {
+      try {
+        if (!outlook) throw new OutlookError("unavailable");
+        await outlook.lifecycle.accessToken(uid, result.service, id, { forceRefresh: true });
+        return c.json({ id, status: "active", service: result.service });
+      } catch (error: unknown) { return integrationActionFailure(c, error, result.service, "refresh"); }
+    }
+    if (outlook?.legacyRetired && isOutlookService(result.service)) {
+      return integrationActionFailure(c, new OutlookError("consent_required"), result.service, "refresh");
+    }
 
     // Pipedream handles token refresh automatically.
     // We update status to active in case it was marked expired.

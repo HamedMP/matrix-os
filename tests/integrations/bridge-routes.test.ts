@@ -9,6 +9,34 @@ describe("integration bridge route extraction", () => {
     body: JSON.stringify({ service: "gmail", action: "get_profile", label }),
   });
 
+  it.each([
+    ["microsoft_outlook", "list_messages"],
+    ["microsoft_outlook_calendar", "list_calendars"],
+  ])("does not send a Matrix-owned %s connection to the legacy development bridge", async (service, action) => {
+    const id = "a449f9a0-18d6-4500-85c1-bacd74506a8c";
+    const platformDb = {
+      listConnectedServices: async () => [{
+        id, service, account_label: "Work", pipedream_account_id: `matrix_outlook_${id}`,
+        user_id: "owner", status: "active",
+      }],
+      getUserById: async () => ({ pipedream_external_id: null }),
+      updatePipedreamExternalId: vi.fn(),
+      touchServiceUsage: vi.fn(),
+    };
+    const pipedream = { proxyGet: vi.fn(async () => ({ value: [] })) };
+    const app = createIntegrationBridgeRoutes({
+      platformDb: platformDb as never, pipedream: pipedream as never,
+      resolveUserId: async () => "owner",
+    });
+    const response = await app.request("/", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service, action, label: "Work" }),
+    });
+    expect(pipedream.proxyGet).not.toHaveBeenCalled();
+    expect(platformDb.updatePipedreamExternalId).not.toHaveBeenCalled();
+    expect(response.status).toBe(503);
+  });
+
   it("rejects an ambiguous exact account label before any provider call", async () => {
     const pipedream = { proxyGet: vi.fn(), proxyPost: vi.fn(), runAction: vi.fn() };
     const platformDb = {
