@@ -28,7 +28,7 @@ it("connects an owner to Docs and uses the selected account for all three regist
   const other = (await db.createUser({ clerkId: "user_other", handle: "docs-other", displayName: "Other owner",
     email: "other@example.test", containerId: "container_other" })).id;
   const legacy = await db.connectService({ userId: owner, service: "google_docs", pipedreamAccountId: "fixture_legacy_docs",
-    accountLabel: "Work", scopes: [] });
+    accountLabel: "Work", accountEmail: "previous@example.test", scopes: [] });
   const fetcher = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", fetcher);
   let enabled = false;
@@ -116,12 +116,28 @@ it("connects an owner to Docs and uses the selected account for all three regist
     expect(fetcher.mock.calls[4]!).toEqual(["https://docs.googleapis.com/v1/documents/resource-id:batchUpdate",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ requests }), redirect: "error" })]);
 
-    retired = true;
     const revokeAccount = vi.fn(async () => undefined);
     const listAccounts = vi.fn(async () => [{ id: "inflight_legacy", app: "google_docs" }]);
-    const proxyGet = vi.fn();
-    const pipedream = { revokeAccount, listAccounts, proxyGet, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
+    const proxyGet = vi.fn(async () => document);
+    const proxyPost = vi.fn(async () => created);
+    const pipedream = { revokeAccount, listAccounts, proxyGet, proxyPost, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
     const withLegacy = createIntegrationRoutes({ ...dependencies, pipedream });
+    // A rollout gate must never transfer a saved label to a different Google account.
+    const callsBefore = fetcher.mock.calls.length;
+    await fetcher.withImplementation(async (_, init) => Response.json(init?.method === "POST" ? created : document), async () => {
+      for (const phase of ["rollback", "retirement"]) {
+        enabled = phase === "retirement";
+        retired = enabled;
+        const readByLabel = await withLegacy.request("/read-call", post({ ...read, connectionId: undefined }));
+        const write = await withLegacy.request("/call", post({ ...create, connectionId: undefined }));
+        expect([readByLabel.status, write.status], phase).toEqual([409, 409]);
+        for (const response of [readByLabel, write]) {
+          expect(await response.json()).toEqual({ error: "Integration account label is ambiguous" });
+        }
+      }
+    });
+    expect(fetcher).toHaveBeenCalledTimes(callsBefore);
+    expect(proxyPost).not.toHaveBeenCalled();
     expect((await withLegacy.request("/read-call", post({ ...read, connectionId: legacy.id }))).status).toBe(409);
     expect(await (await withLegacy.request("/sync", post())).json()).toMatchObject({ synced: 0 });
     expect(proxyGet).not.toHaveBeenCalled();
