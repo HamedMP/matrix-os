@@ -436,9 +436,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
   // -----------------------------------------------------------------------
 
   async function savedAccounts(userId: string) {
-    const saved = await db.listConnectedServices(userId);
+    const saved = await db.listConnectedServices(userId, { includeExpiredFor: ["gmail"] });
     const retired = saved.some(isLegacyGmailConnection) && !await legacyAvailable(userId);
-    return retired ? saved.map(account => ({ ...account, status: integrationStatusAfterGmailRetirement(account, true) })) : saved;
+    return saved.map(account => ({ ...account, status: account.status === "expired"
+      ? INTEGRATION_RECONNECT_REQUIRED : integrationStatusAfterGmailRetirement(account, retired) }));
   }
 
   async function connectedAccounts(userId: string) {

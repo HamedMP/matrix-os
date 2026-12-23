@@ -134,9 +134,13 @@ export function createIntegrationReadCallRoutes(options: {
       }
     }
 
-    const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
+    const connections = service === "gmail" && label && !connectionId && !accountBinding
+      ? await options.db.listConnectedServices(uid, { includeExpiredFor: [service] })
+      : await options.db.listConnectedServices(uid);
+    const selected = resolveIntegrationConnection(connections, service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
+    if (selected.connection.status === "expired") return c.json({ error: "Reconnect this account in Matrix to continue." }, 409);
     if (accountBinding && (
       selected.connection.user_id !== uid || selected.connection.status !== "active" ||
       selected.connection.id !== accountBinding.connectionId ||

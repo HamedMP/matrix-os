@@ -149,7 +149,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // Pipedream but the webhook never reaches the gateway. Without this
     // retry, the agent saw "not connected" forever and looped on new connect
     // links.
-    const connections = await db.listConnectedServices(uid);
+    const listConnections = () => service === "gmail" && label && !connectionId
+      ? db.listConnectedServices(uid, { includeExpiredFor: [service] }) : db.listConnectedServices(uid);
+    const connections = await listConnections();
     let selection = resolveIntegrationConnection(connections, service, label);
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
@@ -193,7 +195,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
             }),
           );
           // Re-read after the upserts and retry the lookup.
-          const refreshed = await db.listConnectedServices(uid);
+          const refreshed = await listConnections();
           selection = resolveIntegrationConnection(refreshed, service, label);
           if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
           connection = selection.kind === "found" ? selection.connection : undefined;
@@ -209,6 +211,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
+    if (connection?.status === "expired") return c.json({ error: "Reconnect this account in Matrix to continue." }, 409);
     if (!connection) {
       if (label) {
         const available = connections

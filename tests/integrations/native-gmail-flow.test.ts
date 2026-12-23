@@ -95,6 +95,38 @@ describe('native Gmail consent through real integration actions', () => {
     expect(fetcher.mock.lastCall?.[0]).toBe('https://oauth2.googleapis.com/revoke');
   });
 
+  it('keeps a saved Gmail label ambiguous after the original account expires', async () => {
+    app = mount();
+    await connect();
+    const [first] = await db.listConnectedServices(owner);
+    const action = { service: 'gmail', label: 'Work Gmail', action: 'get_profile' };
+    const read = () => post(app, '/api/integrations/read-call', owner, action);
+    expect((await read()).status).toBe(200);
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: 'other-access', refresh_token: 'other-refresh',
+      token_type: 'Bearer', scope: GMAIL_SCOPE, expires_in: 3600 }));
+    fetcher.mockResolvedValueOnce(Response.json({ emailAddress: 'second@gmail.test' }));
+    await connect();
+    const second = (await db.listConnectedServices(owner)).find(row => row.id !== first!.id)!;
+    expect((await read()).status).toBe(409);
+    fetcher.mockResolvedValueOnce(Response.json({ error: 'invalid_grant' }, { status: 400 }));
+    expect((await post(app, `/api/integrations/${first!.id}/refresh`, owner, {})).ok).toBe(false);
+    expect((await db.getConnectedService(first!.id))?.status).toBe('expired');
+    expect((await db.listConnectedServices(owner)).map(row => row.id)).toEqual([second.id]);
+    fetcher.mockClear();
+    expect.soft((await read()).status).toBe(409);
+    expect.soft((await post(app, '/api/integrations/call', owner, { ...action, action: 'create_draft',
+      params: { subject: 'Test', body: 'Synthetic message' } })).status).toBe(409);
+    expect.soft(fetcher.mock.calls.length).toBe(0);
+    const inventory = await app.request('/api/integrations', { headers: { 'x-owner': owner } });
+    expect.soft(await inventory.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first!.id, status: 'reconnect_required' }),
+      expect.objectContaining({ id: second.id, status: 'active' }),
+    ]));
+    expect((await post(app, '/api/integrations/read-call', owner, { ...action, connectionId: second.id })).status).toBe(200);
+    await connect();
+    expect((await db.getConnectedService(first!.id))?.status).toBe('active');
+  });
+
   it('marks an old Gmail row for reconnection when starting without a legacy client', async () => {
     app = mount();
     const saved = await db.connectService({ userId: owner, service: 'gmail', pipedreamAccountId: 'apn_old',
