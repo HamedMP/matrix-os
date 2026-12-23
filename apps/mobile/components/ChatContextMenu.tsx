@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import type { PressableProps } from "react-native";
 
-import { chatMenuOpenHaptic, useChatMenuActions, type ChatMenuFit } from "./chat-menu-actions";
+import { chatMenuOpenHaptic, useChatMenuActions, withManageActions, type ChatManageMenu, type ChatMenuFit } from "./chat-menu-actions";
 import { ChatMenuTrigger } from "./ChatMenuTrigger";
 
 export type { ChatMenuFit } from "./chat-menu-actions";
@@ -11,6 +11,8 @@ export interface ChatContextMenuProps {
   chatId?: string | null;
   /** The message a long press was on, for Copy text and Share. None for a chat as a whole. */
   messageText?: string | null;
+  /** The chat's own actions. None on a message, or for a chat the person cannot change. */
+  manage?: ChatManageMenu;
   /** How what it opens on sits in its row. Across the row when omitted. */
   fit?: ChatMenuFit;
   /** The corners of what it opens on, so it keeps its shape as iOS lifts it. */
@@ -29,6 +31,7 @@ export interface ChatContextMenuProps {
 export function ChatContextMenu({
   chatId,
   messageText,
+  manage,
   fit = "fill",
   cornerRadius = 0,
   inset = 0,
@@ -36,12 +39,13 @@ export function ChatContextMenu({
   children,
 }: ChatContextMenuProps) {
   const text = messageText?.trim() || null;
-  const actions = useChatMenuActions(chatId || null, text);
+  const actions = withManageActions(useChatMenuActions(chatId || null, text), manage);
   if (actions.length === 0) return children;
   return (
     <ChatMenuTrigger
       title={text ? "Message" : "Chat"}
       actions={actions}
+      note={manage?.note}
       onOpen={chatMenuOpenHaptic}
       fit={fit}
       cornerRadius={cornerRadius}

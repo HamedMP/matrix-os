@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { useEffect, useRef } from "react";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { warningHaptic } from "@/lib/haptics";
@@ -8,11 +8,17 @@ import { DISABLED_OPACITY } from "./pressable-state";
 import { PressableScale } from "./PressableScale";
 import { Spacer } from "./Spacer";
 
+// Android opens no keyboard for a field focused before the dialog's own window
+// takes input, which it does up to about 50 ms after it is shown.
+const ANDROID_FOCUS_DELAY_MS = 100;
+
 export interface ConfirmDialogField {
   accessibilityLabel: string;
   value: string;
   onChangeText: (value: string) => void;
   maxLength?: number;
+  /** A name in ordinary words, which the keyboard may capitalize and correct. */
+  prose?: boolean;
 }
 
 export interface ConfirmDialogProps {
@@ -51,6 +57,10 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const { theme } = useUnistyles();
+  const input = useRef<TextInputInstance>(null);
+  const focusSoon = () => {
+    setTimeout(() => input.current?.focus(), ANDROID_FOCUS_DELAY_MS);
+  };
   const cancel = () => {
     if (!busy) onCancel();
   };
@@ -60,8 +70,14 @@ export function ConfirmDialog({
   }, [visible, destructive]);
 
   return (
-    <Modal transparent animationType="fade" visible={visible} onRequestClose={cancel}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.overlay}>
+    <Modal
+      transparent
+      animationType="fade"
+      visible={visible}
+      onRequestClose={cancel}
+      onShow={Platform.OS === "android" ? focusSoon : undefined}
+    >
+      <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
         <Pressable accessibilityLabel={dismissAccessibilityLabel} onPress={cancel} style={styles.backdrop} />
         <View accessibilityViewIsModal style={styles.card}>
           <Spacer size="xl" />
@@ -72,10 +88,11 @@ export function ConfirmDialog({
             <>
               <Spacer size="lg" />
               <TextInput
+                ref={input}
                 accessibilityLabel={field.accessibilityLabel}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoFocus
+                autoCapitalize={field.prose ? "sentences" : "none"}
+                autoCorrect={field.prose === true}
+                autoFocus={Platform.OS !== "android"}
                 editable={!busy}
                 maxLength={field.maxLength}
                 onChangeText={field.onChangeText}
@@ -186,12 +203,14 @@ const styles = StyleSheet.create((theme) => ({
   },
   buttons: {
     flexDirection: "row",
+    // Large text puts the buttons under each other instead of off the card.
+    flexWrap: "wrap",
     justifyContent: "flex-end",
-    columnGap: theme.v2.space[8],
+    gap: theme.v2.space[8],
   },
   button: {
     minWidth: 88,
-    height: theme.v2.size.control,
+    minHeight: theme.v2.size.control,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: theme.v2.space[16],
