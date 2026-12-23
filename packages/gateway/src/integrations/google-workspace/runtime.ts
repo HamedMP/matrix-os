@@ -18,7 +18,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const binding = (family: WorkspaceOAuthFamily, owner: string, key: string) => ({ userId: `${family}:${owner}`, serverId: key });
 
 export interface GoogleWorkspaceProvider {
-  oauth: GoogleWorkspaceOAuth;
+  oauth: GoogleWorkspaceOAuth & { readonly clientId?: string };
   action: GoogleWorkspaceAction;
 }
 
@@ -58,13 +58,14 @@ export function createGoogleWorkspaceRuntime(options: {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
   }
+  const linearGrant = (owner: string, id: string, encrypted: string) =>
+    WorkspaceCredentialsSchema.parse(decrypt("linear", encrypted, owner, `grant:${id}`));
   async function retireLinear(owner: string, id: string, provider: GoogleWorkspaceProvider, signal: AbortSignal,
     disconnect = false) {
-    const read = (value: string) => WorkspaceCredentialsSchema.parse(decrypt("linear", value, owner, `grant:${id}`));
     const revoked = new Set<string>(); // Scoped to one bounded retirement batch.
     await store.retireLinear(owner, id, async (current, previous) => {
-      const active = read(current);
-      const old = read(previous);
+      const active = linearGrant(owner, id, current);
+      const old = linearGrant(owner, id, previous);
       if (!("refreshToken" in active) || !("refreshToken" in old) || !provider.oauth.revoke) throw new GoogleWorkspaceOAuthError();
       // Do not revoke a reissued token or risk an overlapping active grant.
       if (old.refreshToken === active.refreshToken || revoked.has(old.refreshToken)) return true;
@@ -179,14 +180,26 @@ export function createGoogleWorkspaceRuntime(options: {
       if (workspaceOAuthFamily(attempt.service) !== family) throw new GoogleWorkspaceOAuthError("consent_required");
       if (attempt.redirectUri !== undefined && attempt.redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const provider = await requireEnabled(row.owner, attempt.service);
-      const result = await provider.oauth.exchange(code, attempt.verifier, signal);
-      const persist = async () => {
-        await requireEnabled(row.owner, attempt.service);
-        return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
-          label: attempt.label, scopes: result.credentials.scopes,
-          encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
-      };
-      const connection = admit ? await admit(row.owner, persist) : await persist();
+      const admitted = <T>(work: () => Promise<T>) => admit ? admit(row.owner, work) : work();
+      // Leave time for the 10s provider deadline and the commit inside the 30s lease.
+      const latestStart = performance.now() + 15_000;
+      const lease = attempt.service === "linear" ? await admitted(() => store.reserveLinearExchange(row.owner,
+        (id, encrypted) => linearGrant(row.owner, id, encrypted).clientId === provider.oauth.clientId,
+      )) : undefined;
+      let connection: ConnectedServicesTable;
+      try {
+        if (lease && performance.now() >= latestStart) throw new GoogleWorkspaceOAuthError("unavailable");
+        const result = await provider.oauth.exchange(code, attempt.verifier, signal);
+        connection = await admitted(async () => {
+          await requireEnabled(row.owner, attempt.service);
+          return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
+            label: attempt.label, scopes: result.credentials.scopes, linearExchange: lease,
+            encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
+        });
+      } catch (error: unknown) {
+        if (lease) await store.cancelLinearExchange(row.owner, lease);
+        throw error;
+      }
       if (attempt.service === "linear") {
         // Consent has committed. An outage during old-grant cleanup must not
         // invalidate the replacement or turn a successful callback into a retry.

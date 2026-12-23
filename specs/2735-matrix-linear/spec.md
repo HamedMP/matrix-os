@@ -16,9 +16,17 @@ Maintain all nine actions. The five reads are `viewer`, `list_teams`, `list_proj
 
 Different workspaces can use the same Linear email. Reconnecting the same workspace and user preserves the Matrix connection ID. Connecting another workspace creates a separate record. Keep existing installation permissions and allow the owner to select a replacement for saved legacy connections. Credentials are encrypted in platform Postgres. Consent and token expiry, API responses, and provider requests are bounded.
 
+## Reconnect and cleanup
+
+Linear identifies the workspace after it issues credentials. A 30-second database lease serializes token exchange for one Matrix owner. Before exchange, check for outstanding rotation, revocation, a full cleanup queue or a changed OAuth client. Existing unexpired grants remain readable. A rejected callback requires fresh consent.
+
+The replacement transaction preserves up to eight encrypted previous grants per connection. After commit, retire distinct previous refresh tokens. Retry pending cleanup on reconnect or explicit disconnect. Keep a failed disconnect fenced until cleanup succeeds. A crashed exchange lease expires, and a stale callback cannot release a newer lease.
+
 ## Rollout
 
 Use a dedicated Linear OAuth app with the exact `/api/integrations/linear/oauth/callback` path at the Matrix app origin. Install `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`, `LINEAR_OAUTH_CALLBACK_URL`, and a separate 32-byte `LINEAR_CREDENTIAL_ENCRYPTION_KEY` on Platform. Both owner-scoped flags default off.
+
+Apply the additive migration before enabling Linear. Drain old callback and disconnect handlers before cutover. Disconnect existing grants with the original client before changing the OAuth client ID. Before rolling back to a build without retirement support, stop new consents and drain pending revocations with the current build.
 
 1. Enable `linear-matrix-oauth` for staff. Verify from the supported shells that a staff owner can select the intended workspace, read, import, approve a write, and disconnect. Verify workflow state creation with an owner who can manage the test team's settings.
 2. Invite affected owners to connect their workspace through Matrix while the legacy connection remains selectable. Saved legacy actions remain pinned to their original connection ID until their owner selects another.

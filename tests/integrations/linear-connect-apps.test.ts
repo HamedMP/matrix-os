@@ -37,11 +37,11 @@ describe("Direct Linear through Connect Apps", () => {
   });
   afterEach(async () => { await db.destroy(); });
 
-  function fixture(pipedream?: PipedreamConnectClient) {
+  function fixture(pipedream?: PipedreamConnectClient, clientId = "fixture-client") {
     const runtime = createGoogleWorkspaceRuntime({ store: db.googleWorkspaceStore!, linearEncryptionKey: Buffer.alloc(32, 54),
       browserOrigin: origin, isEnabled: async (_id, service) => enabled && service === "linear",
       isLegacyRetired: async (id, service) => retired && id === owner && service === "linear",
-      providers: { linear: { oauth: createLinearOAuth({ clientId: "fixture-client", clientSecret: "fixture-secret",
+      providers: { linear: { oauth: createLinearOAuth({ clientId, clientSecret: "fixture-secret",
         redirectUri: origin + LINEAR_CALLBACK_PATH, fetcher }), action: createLinearAction({ fetcher }) } },
     });
     const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => actor, googleWorkspace: runtime, pipedream });
@@ -267,6 +267,86 @@ describe("Direct Linear through Connect Apps", () => {
     expect(grants.size).toBe(0);
   });
 
+  async function expectBlockedBeforeExchange(runtime: ReturnType<typeof fixture>["runtime"]) {
+    const state = new URL(await runtime.start(owner, "linear")).searchParams.get("state")!;
+    const { proof } = await runtime.authorize(owner, state, "linear");
+    const calls = fetcher.mock.calls.length;
+    await fetcher.withImplementation(async url => String(url).endsWith("/oauth/token")
+      ? Response.json({ access_token: "untracked", refresh_token: "untracked-refresh", expires_in: 86_400,
+        token_type: "Bearer", scope: "read write" })
+      : Response.json(accountResponse), async () => {
+      await expect(runtime.complete(state, proof, "valid-code", undefined, "linear")).rejects.toThrow();
+    });
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+  }
+
+  it("does not issue a grant beyond the encrypted backlog and disconnects every committed grant", async () => {
+    const platform = fixture();
+    const account = await connect(platform);
+    const tokens = ["refresh-token"];
+    fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+    for (let n = 1; n <= 8; n++) {
+      tokens.push("grant-" + n);
+      await reconnect(platform, "access-" + n, "grant-" + n);
+    }
+    const { rows } = await db.raw("SELECT linear_pending_revocations AS pending FROM matrix_google_workspace_credentials WHERE connection_id=$1", [account.id]);
+    expect(rows[0]!.pending).toHaveLength(8);
+    for (const token of tokens) expect(JSON.stringify(rows)).not.toContain(token);
+    await expectBlockedBeforeExchange(fixture().runtime);
+    const grants = liveRefreshTokens(...tokens);
+    expect((await platform.send(`/${account.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("requires disconnection under the original OAuth client before switching clients", async () => {
+    const original = fixture();
+    const account = await connect(original);
+    const changed = fixture(undefined, "replacement-client");
+    await expectBlockedBeforeExchange(changed.runtime);
+    const grants = liveRefreshTokens("refresh-token");
+    expect((await original.send(`/${account.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+    expect((await connect(changed)).id).not.toBe(account.id);
+  });
+
+  it("fences competing callbacks and mutations while Linear identifies the workspace, then releases failed exchanges", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    const state = new URL(await platform.runtime.start(owner, "linear")).searchParams.get("state")!;
+    const { proof } = await platform.runtime.authorize(owner, state, "linear");
+    const entered = Promise.withResolvers<void>();
+    const token = Promise.withResolvers<Response>();
+    fetcher.mockImplementationOnce(async () => { entered.resolve(); return token.promise; });
+    const pending = platform.runtime.complete(state, proof, "code", undefined, "linear");
+    await entered.promise;
+    try {
+      const competing = fixture();
+      await expectBlockedBeforeExchange(competing.runtime);
+      await expect(competing.runtime.refresh(owner, "linear", first.id)).rejects.toMatchObject({ code: "unavailable" });
+      await expect(competing.runtime.revoke(owner, "linear", first.id)).resolves.toBe(false);
+      fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+      const read = { service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id };
+      expect((await competing.send("/read-call", "POST", read)).status).toBe(200);
+    } finally {
+      token.resolve(new Response(null, { status: 503 }));
+      await expect(pending).rejects.toThrow();
+    }
+    const grants = liveRefreshTokens("refresh-token", "next-refresh");
+    expect((await reconnect(fixture(), "second", "next-refresh")).id).toBe(first.id);
+    expect([...grants]).toEqual(["next-refresh"]);
+  });
+
+  it("reclaims abandoned exchanges without a late callback clearing the next lease", async () => {
+    const store = db.googleWorkspaceStore!;
+    const stale = await store.reserveLinearExchange(owner, () => true);
+    await db.raw("UPDATE matrix_linear_exchange_leases SET expires_at=clock_timestamp() WHERE user_id=$1", [owner]);
+    const current = await store.reserveLinearExchange(owner, () => true);
+    await store.cancelLinearExchange(owner, stale);
+    await expectBlockedBeforeExchange(fixture().runtime);
+    await store.cancelLinearExchange(owner, current);
+    expect((await connect(fixture())).user_id).toBe(owner);
+  });
+
   it("fences competing refresh and disconnect while the previous Linear grant is being retired", async () => {
     const platform = fixture();
     const first = await connect(platform);
@@ -282,6 +362,7 @@ describe("Direct Linear through Connect Apps", () => {
     await entered.promise;
     try {
       const competing = fixture();
+      await expectBlockedBeforeExchange(competing.runtime);
       await expect(competing.runtime.refresh(owner, "linear", first.id)).rejects.toMatchObject({ code: "unavailable" });
       expect((await competing.send(`/${first.id}`, "DELETE")).status).toBe(503);
       await expect(competing.runtime.revoke(other, "linear", first.id)).resolves.toBe(false);

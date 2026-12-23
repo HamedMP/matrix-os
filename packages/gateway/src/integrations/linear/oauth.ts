@@ -55,6 +55,7 @@ export function createLinearOAuth(options: {
   }
 
   return {
+    clientId,
     authorize(state: string, verifier: string) {
       const url = new URL("https://linear.app/oauth/authorize");
       url.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: "code",

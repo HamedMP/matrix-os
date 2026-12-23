@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
 import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
-import { linearRetirement, stageLinearRetirement } from "../linear/retirement.js";
+import { claimOutsideLinearExchange, linearRetirement, reserveLinearExchange, stageLinearRetirement } from "../linear/retirement.js";
 
 const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.lit(service)));
 
@@ -13,7 +13,7 @@ interface WorkspaceGrant {
 }
 interface ConsentInput {
   owner: string; service: WorkspaceOAuthService; subject: string; email: string; label?: string;
-  scopes: readonly string[]; encrypt(connectionId: string): string;
+  scopes: readonly string[]; encrypt(connectionId: string): string; linearExchange?: string;
 }
 
 async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
@@ -25,6 +25,15 @@ async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
 export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
   return {
     retireLinear: linearRetirement(db),
+    async reserveLinearExchange(owner: string, sameClient: (id: string, encrypted: string) => boolean) {
+      return db.transaction().execute(async tx => {
+        await lockOwner(tx, owner);
+        return reserveLinearExchange(tx, owner, sameClient);
+      });
+    },
+    async cancelLinearExchange(owner: string, revision: string) {
+      await sql`DELETE FROM matrix_linear_exchange_leases WHERE user_id=${owner} AND revision=${revision}`.execute(db);
+    },
     async migrate() {
       await db.transaction().execute(async tx => {
         await sql`SELECT pg_advisory_xact_lock(731111105)`.execute(tx);
@@ -67,6 +76,9 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
             ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
               CHECK (service IN (${widenedServices}))`.execute(tx);
         }
+        await sql`CREATE TABLE IF NOT EXISTS matrix_linear_exchange_leases (
+          user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, revision UUID NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
           ADD COLUMN IF NOT EXISTS linear_pending_revocations TEXT[] NOT NULL DEFAULT '{}'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
@@ -126,6 +138,13 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
       return db.transaction().execute(async tx => {
         await lockOwner(tx, input.owner);
+        if (input.service === "linear") {
+          if (!input.linearExchange) throw new Error("Missing integration exchange");
+          const lease = await sql`DELETE FROM matrix_linear_exchange_leases
+            WHERE user_id=${input.owner} AND revision=${input.linearExchange} AND expires_at > clock_timestamp()
+            RETURNING user_id`.execute(tx);
+          if (!lease.rows.length) throw new Error("Integration exchange expired");
+        }
         const current = await sql<{ id: string; revoking: boolean; refreshing: boolean }>`SELECT connection_id AS id, revoking,
           COALESCE(refresh_lease_until > clock_timestamp(), FALSE) AS refreshing
           FROM matrix_google_workspace_credentials WHERE user_id = ${input.owner} AND service = ${input.service}
@@ -161,11 +180,12 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     },
     async beginRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       const claimRevision = randomUUID();
-      const result = await sql`UPDATE matrix_google_workspace_credentials
+      const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
         SET revision=${claimRevision}, refresh_lease_until=clock_timestamp() + interval '30 seconds'
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking
-          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(db);
-      return result.rows.length === 1 ? claimRevision : null;
+          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
+      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
+      return result?.rows.length === 1 ? claimRevision : null;
     },
     async releaseRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL
@@ -197,19 +217,14 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     async beginRevoke(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       // A racing reconnect may have staged more cleanup since the disconnect request began.
       const claimRevision = randomUUID();
-      return db.transaction().execute(async tx => {
-        const result = await sql`UPDATE matrix_google_workspace_credentials
-          SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
-          WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
-            AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
-            AND (service <> 'linear' OR cardinality(linear_pending_revocations) = 0)
-            AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(tx);
-        if (!result.rows.length) return null;
-        await tx.updateTable("connected_services").set({ status: "expired" })
-          .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
-          .where("pipedream_account_id", "=", workspaceAccountId(id, service)).where("status", "=", "active").execute();
-        return claimRevision;
-      });
+      const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
+        SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+          AND (service <> 'linear' OR cardinality(linear_pending_revocations) = 0)
+          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
+      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
+      return result?.rows.length === 1 ? claimRevision : null;
     },
     async remove(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       return db.transaction().execute(async tx => {
