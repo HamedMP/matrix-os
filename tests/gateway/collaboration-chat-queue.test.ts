@@ -13,6 +13,7 @@ import {
   createRealCollaborationTestDatabase,
   type CollaborationTestDatabase,
 } from "./collaboration-test-support.js";
+import { OBSERVED_ROW_ORDER, storeQueueInRowOrder } from "./chat-queue-positions-test-support.js";
 
 const now = "2026-09-09T10:00:00.000Z";
 const owner = { type: "personal" as const, ownerId: collaborationActors.owner };
@@ -555,6 +556,28 @@ describe("shared Chat canonical queue", () => {
       chat: { currentSelection: { instanceId: "codex_default", model: "gpt-5.6-sol" } },
       providerBinding: { driverKind: "codex", instanceId: "codex_default" },
     });
+  });
+
+  it("drops a no longer allowed request and moves the later ones up whatever their row order", async () => {
+    for (const index of OBSERVED_ROW_ORDER.keys()) {
+      await repository.enqueueSharedQueuedTurn(owner, request(index + 1, collaborationActors.editor, index + 1));
+    }
+    await fixture.db.updateTable("collaboration_scopes").set({ auth_epoch: 2 })
+      .where("id", "=", collaborationIds.scope).execute();
+    await storeQueueInRowOrder(fixture.db, collaborationIds.chat);
+
+    await expect(repository.claimNextQueuedTurn(owner, {
+      chatId: collaborationIds.chat,
+      collaborationScopeId: collaborationIds.scope,
+      turnId: "cturn_dropped_request",
+      runId: "run_dropped_request",
+      messageId: "msg_dropped_request",
+      claimedAt: now,
+    })).resolves.toBeNull();
+
+    expect(await fixture.db.selectFrom("chat_queued_turns").select(["accepted_seq", "position", "status"])
+      .orderBy("accepted_seq").execute().then(rows => rows.map(row => [Number(row.accepted_seq), Number(row.position), row.status])))
+      .toEqual([[1, 1, "unauthorized"], ...[2, 3, 4, 5, 6, 7, 8].map(seq => [seq, seq - 1, "queued"])]);
   });
 
   it("allows 32 pending requests and rejects the thirty-third without consuming order", async () => {

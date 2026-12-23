@@ -11,6 +11,7 @@ import {
   createRealCollaborationTestDatabase,
   type CollaborationTestDatabase,
 } from "./collaboration-test-support.js";
+import { OBSERVED_ROW_ORDER, storeQueueInRowOrder } from "./chat-queue-positions-test-support.js";
 
 const now = "2026-09-09T12:00:00.000Z";
 const owner = { type: "personal" as const, ownerId: collaborationActors.owner };
@@ -109,6 +110,27 @@ describe("shared Chat durable controls", () => {
       payloadHash: "c".repeat(64),
       expectedRevision: 4,
     })).resolves.toMatchObject({ state: "completed", request: { state: "cancelled" } });
+  });
+
+  it("cancels a waiting request and moves the later ones up whatever their row order", async () => {
+    for (const index of OBSERVED_ROW_ORDER.keys()) {
+      await repository.enqueueSharedQueuedTurn(owner, aiRequest(index + 1, collaborationActors.editor, index + 1));
+    }
+    await storeQueueInRowOrder(fixture.db, collaborationIds.chat);
+
+    await expect(createCommands().cancel({
+      scopeId: collaborationIds.scope,
+      actorId: collaborationActors.editor,
+      requestId: `qturn_control_2_${collaborationActors.editor}`,
+      clientRequestId: uuid(120),
+      payloadHash: "f".repeat(64),
+      expectedRevision: 9,
+    })).resolves.toMatchObject({ state: "completed", request: { state: "cancelled" } });
+
+    expect(await fixture.db.selectFrom("chat_queued_turns").select(["accepted_seq", "position"])
+      .where("status", "=", "queued").orderBy("position").execute()
+      .then(rows => rows.map(row => [Number(row.accepted_seq), Number(row.position)])))
+      .toEqual([1, 3, 4, 5, 6, 7, 8].map((seq, index) => [seq, index + 1]));
   });
 
   it("retries an eligible request as a distinct ordered attempt linked to the original", async () => {

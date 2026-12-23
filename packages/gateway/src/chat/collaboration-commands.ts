@@ -5,12 +5,14 @@ import {
   CollaborationActorIdSchema,
   CollaborationIdSchema,
 } from "@matrix-os/contracts";
-import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import type { Kysely, Selectable, Transaction } from "kysely";
 import { z } from "zod/v4";
 import type {
   ChatCollaborationCommandsTable,
   OwnerCollaborationDatabase,
 } from "../collaboration/database.js";
+import type { ChatDatabase } from "./database.js";
+import { closeQueueGap } from "./queue-positions.js";
 import { jsonb, parseJson } from "./records.js";
 import type { SharedQueuedTurn } from "./repository.js";
 import type { CollaborationRunLossRepository } from "../collaboration/shared-run-loss.js";
@@ -111,7 +113,9 @@ export class CollaborationChatCommands {
           cancelled_at: authorized.at,
           updated_at: authorized.at,
         }).where("id", "=", request.id).where("status", "=", "queued").executeTakeFirstOrThrow();
-        await compactQueue(trx, authorized.chatId, Number(request.position), authorized.at);
+        await closeQueueGap(trx as unknown as Transaction<ChatDatabase>, {
+          chatId: authorized.chatId, removedPosition: Number(request.position), at: authorized.at,
+        });
         const revision = await advanceChat(trx, authorized.chatId, authorized.chatRevision, authorized.at);
         const result = resultForRequest(request, "cancel", "completed", {
           status: "cancelled",
@@ -570,20 +574,6 @@ function requireRequestControl(role: string, actorId: string, requestActorId: st
 /** The relation the locked run-control rule authorized: the requester wins when the owner is also the requester. */
 function controlRelation(role: string, actorId: string, requestActorId: string | null): "requester" | "scope_owner" {
   return requestActorId === actorId ? "requester" : role === "owner" ? "scope_owner" : "requester";
-}
-
-async function compactQueue(
-  trx: Transaction<OwnerCollaborationDatabase>,
-  chatId: string,
-  afterPosition: number,
-  at: string,
-): Promise<void> {
-  await trx.updateTable("chat_queued_turns")
-    .set({ position: sql<number>`position - 1`, updated_at: at })
-    .where("chat_id", "=", chatId)
-    .where("status", "=", "queued")
-    .where("position", ">", afterPosition)
-    .execute();
 }
 
 async function countPending(trx: Transaction<OwnerCollaborationDatabase>, chatId: string): Promise<number> {

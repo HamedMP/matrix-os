@@ -4,6 +4,7 @@ import { assertPrivateChatAdmission, hasNonPrivateChatScope, cancelNonPrivateRou
 import { listQueuedChatCandidates } from "./queued-chat-candidates.js";
 import {associateAdmittedDriveChat} from "./drive-project-database.js";
 import { releaseTerminalQueuedSteer } from "./queued-steer-cleanup.js";
+import { closeQueueGap } from "./queue-positions.js";
 import {admittedContextReferenceParts} from "./context-reference-parts.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import { hasPinnedTurnContext, queuedRunContext, validateQueuedAgentDriver } from "./queued-context.js";
@@ -734,12 +735,7 @@ export class ChatQueueRepository {
         cancelled_at: cancelledAt,
         updated_at: cancelledAt,
       }).where("id", "=", queuedTurnId).where("status", "=", "queued").executeTakeFirstOrThrow();
-      await trx.updateTable("chat_queued_turns")
-        .set({ position: sql<number>`position - 1`, updated_at: cancelledAt })
-        .where("chat_id", "=", chatId)
-        .where("status", "=", "queued")
-        .where("position", ">", Number(queued.position))
-        .execute();
+      await closeQueueGap(trx, { chatId, removedPosition: Number(queued.position), at: cancelledAt });
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({ revision, updated_at: cancelledAt })
         .where("id", "=", chatId)
@@ -1243,11 +1239,7 @@ export class ChatQueueRepository {
         claimed_turn_id: turn.id,
         claimed_run_id: run.id,
       }).where("id", "=", row.id).where("status", "=", "claimed").executeTakeFirstOrThrow();
-      await trx.updateTable("chat_queued_turns").set({
-        position: sql<number>`position - 1`,
-        updated_at: claimedAt,
-      }).where("chat_id", "=", chatId).where("status", "=", "queued")
-        .where("position", ">", Number(row.position)).execute();
+      await closeQueueGap(trx, { chatId, removedPosition: Number(row.position), at: claimedAt });
       const revision = Number(chat.revision) + 1;
       const usesCurrentOwnerRoute = row.collaboration_scope_id !== null
         && sharedScope?.parent_scope_id != null;
@@ -1362,12 +1354,9 @@ export class ChatQueueRepository {
       .returning("id")
       .executeTakeFirst();
     if (!terminalized) return;
-    await trx.updateTable("chat_queued_turns")
-      .set({ position: sql<number>`position - 1`, updated_at: timestamp })
-      .where("chat_id", "=", candidate.chat_id)
-      .where("status", "=", "queued")
-      .where("position", ">", Number(candidate.position))
-      .execute();
+    await closeQueueGap(trx, {
+      chatId: candidate.chat_id, removedPosition: Number(candidate.position), at: timestamp,
+    });
     const revision = Number(chat.revision) + 1;
     await trx.updateTable("chats").set({ revision, updated_at: timestamp })
       .where("id", "=", candidate.chat_id)

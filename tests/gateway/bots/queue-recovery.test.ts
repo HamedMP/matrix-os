@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod/v4";
 import { DummyDriver, Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler,
   type CompiledQuery, type DatabaseConnection, type QueryResult } from "kysely";
 import { QueuedChatRecovery } from "../../../packages/gateway/src/chat/queue-recovery.js";
@@ -8,7 +9,11 @@ import type { ChatOwner } from "../../../packages/gateway/src/chat/records.js";
 const owner: ChatOwner = { type: "personal", ownerId: "user_page_owner" };
 const ids = Array.from({ length: 20 }, (_, i) => `chat_page_${String(i).padStart(2, "0")}`);
 
+const databaseError = (code: string) => Object.assign(new Error("Synthetic database failure"), { code });
+
 describe("bounded fair queued Chat recovery", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it("wraps an empty tail with at most two reads and twenty dispatches", async () => {
     const recovery = new QueuedChatRecovery(), dispatch = vi.fn(async () => undefined);
     const list = vi.fn(async (_owner: ChatOwner, _limit: number, cursor?: string) => cursor ? [] : ids);
@@ -64,6 +69,28 @@ describe("bounded fair queued Chat recovery", () => {
     expect(list.mock.lastCall?.[2]).toBeUndefined();
     recovery.close();
   });
+
+  it.each([
+    ["a rejected row change", databaseError("23505"), "23505"],
+    ["a stored message that no longer parses", z.string().safeParse(1).error!, "ZodError"],
+  ])("skips and logs one Chat with %s, then continues with the others", async (_name, failure, logged) => {
+    const recovery = new QueuedChatRecovery(), log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const list = vi.fn(async (_owner: ChatOwner, _limit: number, _cursor?: string) => ids);
+    const dispatch = vi.fn(async (chatId: string) => { if (chatId === ids[0]) throw failure; });
+    await recovery.recover(owner, list, dispatch);
+    expect(dispatch.mock.calls.map(([chatId]) => chatId)).toEqual(ids);
+    expect(log.mock.calls).toEqual([["[chat/queue-recovery] Queued Chat recovery failed:", { chatId: ids[0], fault: logged }]]);
+    recovery.close();
+  });
+
+  it.each(["08006", "57P01", "53300", "40P01", "42P01", "ECONNREFUSED"])(
+    "still fails the read when the database itself fails with %s", async (code) => {
+      const recovery = new QueuedChatRecovery(), failure = databaseError(code);
+      const dispatch = vi.fn(async () => { throw failure; });
+      await expect(recovery.recover(owner, async () => ids, dispatch)).rejects.toBe(failure);
+      expect(dispatch).toHaveBeenCalledOnce();
+      recovery.close();
+    });
 
   it("does not dispatch or retain new scan work after shutdown while a read is pending", async () => {
     const recovery = new QueuedChatRecovery();
