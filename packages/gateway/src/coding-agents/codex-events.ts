@@ -69,7 +69,7 @@ const McpToolItemSchema = z.object({
 const CollabToolItemSchema = z.object({
   id: CodexItemIdSchema,
   type: z.literal("collab_tool_call"),
-  status: z.enum(["in_progress", "completed", "failed"]),
+  status: z.enum(["in_progress", "completed", "failed", "interrupted"]),
 }).passthrough();
 const WebSearchItemSchema = z.object({
   id: CodexItemIdSchema,
@@ -380,9 +380,11 @@ function toolCompleted(
   });
 }
 
-function commandOutcome(status: z.infer<typeof CodexStatusSchema>): "success" | "failed" | "cancelled" {
+function toolOutcome(
+  status: z.infer<typeof CodexStatusSchema> | z.infer<typeof CollabToolItemSchema>["status"],
+): "success" | "failed" | "cancelled" {
   if (status === "completed") return "success";
-  if (status === "declined") return "cancelled";
+  if (status === "declined" || status === "interrupted") return "cancelled";
   return "failed";
 }
 
@@ -435,7 +437,7 @@ function completedItemEvents(
             ...(codexToolOutput(item) ?? { text: "Command produced output.", truncated: true }),
           })]
         : []),
-      toolCompleted(context, item.id, commandOutcome(item.status)),
+      toolCompleted(context, item.id, toolOutcome(item.status)),
     ];
   }
   if (item.type === "file_change") {
@@ -463,7 +465,7 @@ function completedItemEvents(
     ];
   }
   if (item.type === "collab_tool_call") {
-    return [toolCompleted(context, item.id, item.status === "completed" ? "success" : "failed")];
+    return [toolCompleted(context, item.id, toolOutcome(item.status))];
   }
   if (item.type === "web_search" || item.type === "todo_list") {
     return [toolCompleted(context, item.id, "success")];

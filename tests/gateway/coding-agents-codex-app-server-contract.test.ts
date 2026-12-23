@@ -10,7 +10,7 @@ describe("Codex app-server contract", () => {
     expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
     expect(CODEX_APP_SERVER_CONTRACT).toMatchObject({
       packageName: "@openai/codex",
-      latestVerifiedVersion: "0.177.4",
+      latestVerifiedVersion: "0.179.0",
       experimental: true,
       verifiedVersions: {
         "0.144.3": {
@@ -263,7 +263,7 @@ describe("Codex app-server contract", () => {
     expect(codexAppServerContractStatus("codex-cli 0.167.99")).toEqual({
       status: "unverified_older", version: "0.167.99",
     });
-    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0", "0.177.4"]) {
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0", "0.175.0", "0.177.4", "0.179.0"]) {
       expect(codexAppServerContractStatus(`codex-cli ${version}`)).toEqual({ status: "verified", version });
     }
     expect(codexAppServerContractStatus("codex-cli 0.170.1")).toEqual({
@@ -278,8 +278,11 @@ describe("Codex app-server contract", () => {
     expect(codexAppServerContractStatus("codex-cli 0.177.0")).toEqual({
       status: "unverified_older", version: "0.177.0",
     });
-    expect(codexAppServerContractStatus("codex-cli 0.177.5")).toEqual({
-      status: "unverified_newer", version: "0.177.5",
+    expect(codexAppServerContractStatus("codex-cli 0.178.0")).toEqual({
+      status: "unverified_older", version: "0.178.0",
+    });
+    expect(codexAppServerContractStatus("codex-cli 0.179.1")).toEqual({
+      status: "unverified_newer", version: "0.179.1",
     });
     expect(codexAppServerContractStatus("codex-cli 0.143.9")).toEqual({
       status: "unverified_older",

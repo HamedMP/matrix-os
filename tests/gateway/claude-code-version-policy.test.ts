@@ -5,8 +5,8 @@ import {
 } from "../../packages/gateway/src/chat/claude-code-version.js";
 
 // Builds whose live initialize handshake (hooks_applied ACK, version echo, empty mcp_set_servers) was
-// probed against the real CLI on 2026-12-02. The policy accepts the whole 2.1 family from the floor on.
-const PROBED = ["2.1.317", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334"];
+// probed against the real CLI on 2026-12-02 (2.1.356: 2026-12-22). The policy accepts the whole 2.1 family from the floor on.
+const PROBED = ["2.1.317", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.356"];
 
 describe("Claude Code version policy", () => {
   it.each(PROBED)("qualifies the probed native build %s", version => {

@@ -1,0 +1,242 @@
+[
+  {
+    "path": "/definitions/ClientRequest/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/CommandExecutionRequestApprovalParams/properties/approvalId/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionWorkspace/properties/canAccessWithSession",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionWorkspace/properties/isDeactivated",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionWorkspace/properties/isFedrampCompliantWorkspace",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionsAddParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionsAddResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionsResponse/properties/supportsChatgptAccountSwitching",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionsSwitchParams/properties/sessionId/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/AccountSessionsSwitchResponse/anyOf/0/properties/supportsChatgptAccountSwitching",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AutomationDeleteStatus",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AutomationKind",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AutomationSnapshot",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/BrowserHistory",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/BrowserTab",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/CodexErrorInfo/anyOf/0/enum",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ComputerUseApp",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfigRequirements/properties/workspaceAnnouncements",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookHandler/oneOf/0/properties/includeWorkspaceRoots",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookHandler/oneOf/1/properties/includeWorkspaceRoots",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/DeferredImageInput",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SiteAutomation",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SiteMcpConnection",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SitePublication",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SiteReceipt",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/SiteScheduleSuggestion",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadImageReadParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadImageReadResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadImageRef",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemEntry",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemsListParams/properties/deferImages",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemsListResponse/properties/data/items/$ref",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemsReadParams/properties/deferImages",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemsReadParams/properties/deferOutput",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadItemsReadResponse/properties/data/items/$ref",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadListEntry",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadListInput",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadListItem",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadListTurn",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadResumeResponse/properties/itemsRevision",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadStartParams/properties/isolatedDynamicTools",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadStartResponse/properties/isolatedDynamicTools",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnAgentActivity",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataExternalResource",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataFileEdit",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataRecord/oneOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnMetadataResourceActivity",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnProviderCredit",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnProviderIcon",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnToolCard",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListParams/properties/deferImages",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListResponse/properties/data/items/$ref",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListResponse/properties/itemsRevision",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadTurnsListTurn",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ToolSurface",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/TurnStartParams/properties/responsesapiClientMetadata/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/TurnStartParams/properties/responsesapiClientMetadataPatch/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/WebMcpCall",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/WebMcpCallKind",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/WorkspaceAnnouncement",
+    "operation": "remove"
+  }
+]

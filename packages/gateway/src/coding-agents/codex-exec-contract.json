@@ -1,6 +1,6 @@
 {
   "packageName": "@openai/codex",
-  "latestVerifiedVersion": "0.177.4",
+  "latestVerifiedVersion": "0.179.0",
   "verifiedVersions": {
     "0.144.3": {
       "schemaSha256": "fa46724c54076701d04d29415f22398eb1e8c45abc60b54abd95fad0ecbfe201"
@@ -142,6 +142,9 @@
     },
     "0.177.4": {
       "schemaSha256": "36384bc7bbf707d469e953d7c383baaca45edcc1e6fa9900783ce62d00fb9932"
+    },
+    "0.179.0": {
+      "schemaSha256": "ed2c6e1d7077d5cbc283a83a4646139e5b8f1cad1192958691f2c526eca2a4a7"
     }
   },
   "requiredEventTypes": [
