@@ -11,7 +11,7 @@ import { createChatRunRouteRegistry } from '../../packages/gateway/src/google-da
 import { createGmailChatProcessingGate } from '../../packages/gateway/src/google-data/runtime/chat-gmail-gate.js';
 import { GoogleCollectionClientError } from '../../packages/gateway/src/google-data/runtime/collection-client.js';
 import { callServiceHandler } from '../../packages/kernel/src/tools/integrations.js';
-import { gmailChatRefusal } from '../../packages/gateway/src/integrations/gmail-chat-proxy.js';
+import { gmailChatRefusal, prepareGmailChatProxyRequest } from '../../packages/gateway/src/integrations/gmail-chat-proxy.js';
 import type { PlatformDb } from '../../packages/gateway/src/platform-db.js';
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
 
@@ -101,6 +101,29 @@ describe('Gmail from Chat through the real call_service tool path (ENG-355)', ()
     const f = stack({ gate: false });
     expect(await f.call('get_profile')).toBe('Integration service unavailable');
     expect(f.google).not.toHaveBeenCalled();
+  });
+
+  it('asks for Gmail consent only on the selected active account and rejects a reused label', async () => {
+    const active = { id: nativeAccount, service: 'gmail', account_label: 'Work', connection_method: 'matrix', status: 'active' };
+    const expired = { ...active, id: '423e4567-e89b-42d3-a456-426614174000', status: 'reconnect_required' };
+    const prepare = vi.fn(async () => ({ status: 'consent_pending' as const }));
+    const decide = (selection: { label?: string; connectionId?: string }, inventory = [expired, active]) =>
+      prepareGmailChatProxyRequest({
+        ownerId: owner.ownerId, runId: 'run_claude_sub', path: '/read-call', machineToken,
+        rawBody: JSON.stringify({ service: 'gmail', action: 'get_profile', ...selection }),
+        signal: new AbortController().signal, listInventory: async () => inventory,
+        options: { processingEnabled: () => true, gate: { prepare } },
+      });
+    for (const selection of [{}, { label: 'Work', connectionId: active.id }]) {
+      prepare.mockClear();
+      await decide(selection);
+      expect.soft(prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ googleAccountId: active.id }));
+    }
+    prepare.mockClear();
+    await decide({ label: 'Work' });
+    await decide({ label: 'Work', connectionId: expired.id });
+    await decide({ label: 'Work' }, [expired]);
+    expect(prepare).not.toHaveBeenCalled();
   });
 
   it.each([false, true])('asks the owner once, then completes profile and search on a reviewed route (native only: %s)', async (nativeOnly) => {
