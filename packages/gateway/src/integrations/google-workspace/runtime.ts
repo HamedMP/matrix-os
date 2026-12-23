@@ -168,6 +168,7 @@ export function createGoogleWorkspaceRuntime(options: {
     signal?.throwIfAborted();
     const rotating = service === "linear";
     const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
+    if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
