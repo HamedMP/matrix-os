@@ -1,14 +1,14 @@
 /**
  * Which view the board shows (spec 2797 → Today's Matrix, rebuilt with views;
  * Actions). The space's home by default; the system button opens a built-in
- * view (Chats, Settings) and a block's `view.open` opens another view of the
+ * view (Chats) and a block's `view.open` opens another view of the
  * owner's space. Each open remembers where it came from, so `view.back` goes
  * back one step (to home at the bottom) and Home leaves them all. Kept in
  * memory: a reload shows home.
  */
 import { create } from "zustand";
 
-export type BuiltinView = "chats" | "settings";
+export type BuiltinView = "chats";
 
 export interface OpenedView {
   viewId: string;

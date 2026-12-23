@@ -17,7 +17,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { BlockThemeProvider } from "@matrix-os/blocks";
-import type { BlackboardView } from "@matrix-os/contracts/blackboard";
 import type { TalkProps } from "./chats/composer";
 import { useChatSurface } from "./chats/useChatSurface";
 import { useViewActions } from "./host/actions";
@@ -27,7 +26,6 @@ import { useOpenView } from "./host/open-view";
 import { boardLook, safeModeView } from "./host/safe-mode";
 import { useSafeMode } from "./host/SafeMode";
 import { BLACKBOARD_CSS, BLACKBOARD_STYLE_ID } from "./host/styles";
-import type { SystemPlaces } from "./host/SystemButton";
 import type { ComposerModel } from "./host/types";
 import { useBoardWidth, useSpace } from "./host/useBoard";
 import { useBlackboardRuntime } from "./host/useBlackboardRuntime";
@@ -118,27 +116,20 @@ export interface BlackboardFrameProps {
   board: BlackboardBoardState;
   /** Runs owner-made blocks in their sandboxed frame; where false they keep their box and say where they run. */
   ownerBlockFrames: boolean;
-  /** The Settings view on Web: the view to draw, its frame and its protected panel. */
-  settings?: { view: BlackboardView | null; open: boolean; panel: ReactNode; wrap(views: ReactNode): ReactNode };
-  /** The system button's places; the board's own (Chats, Settings view, Home) by default. */
-  places?: SystemPlaces;
   /** The surface's notification host, drawn after the board. */
   notice?: ReactNode;
 }
 
-const sameView = (views: ReactNode) => views;
-
-export function BlackboardFrame({ board, ownerBlockFrames, settings, places, notice }: BlackboardFrameProps) {
+export function BlackboardFrame({ board, ownerBlockFrames, notice }: BlackboardFrameProps) {
   const { gatewayUrl, loaded, failed, runtime, target, safe, theme, composer, chats } = board;
-  const drawn = settings ?? { view: board.view, open: false, panel: null, wrap: sameView };
   return (
     <BlockThemeProvider theme={theme}>
       <style href={BLACKBOARD_STYLE_ID} precedence="medium">{BLACKBOARD_CSS}</style>
       <main aria-label="Blackboard" className="absolute inset-0" aria-busy={!loaded && !failed}>
         <HostLayer
           settings={composer}
-          empty={board.view === null && !drawn.open}
-          views={<BoardViews view={drawn.view} wrap={drawn.wrap} results={board.board.results} width={board.width} drafted={board.board.drafted} selectedId={target.outlined}
+          empty={board.view === null}
+          views={<BoardViews view={board.view} results={board.board.results} width={board.width} drafted={board.board.drafted} selectedId={target.outlined}
             onAction={board.actions.act} owner={safe ? undefined : { blocks: board.ownerBlocks, theme, gatewayUrl, framed: ownerBlockFrames }} />}
           onStarter={board.starter.choose}
           onSuggestedApp={board.starter.chooseApp}
@@ -152,12 +143,11 @@ export function BlackboardFrame({ board, ownerBlockFrames, settings, places, not
           onAnswer={(questionId, answer) => void runtime.compose.answer(questionId, answer)}
           trust={chats.trust}
           onTrustAnswer={chats.onTrustAnswer}
-          places={places ?? chats.places}
+          places={chats.places}
           onVersions={board.board.viewId ? () => board.setVersionsOpen(true) : undefined}
           onConversation={board.board.viewId ? () => board.setConversationOpen(true) : undefined}
           onPublish={board.publish}
           panel={<>
-            {drawn.panel}
             <VersionsPanel gatewayUrl={gatewayUrl} viewId={board.board.viewId} open={board.versionsOpen} onClose={() => board.setVersionsOpen(false)} onRestored={() => runtime.doc.refresh()} />
             <ConversationPanel gatewayUrl={gatewayUrl} viewId={board.board.viewId} open={board.conversationOpen} onClose={() => board.setConversationOpen(false)} />
           </>}

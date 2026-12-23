@@ -51,6 +51,23 @@ export const appGridManifest = blockManifest({
   copy: ["label"],
 });
 
+export const appFolderManifest = blockManifest({
+  type: "app.folder",
+  version: 1,
+  category: "app",
+  summary: "A named folder of apps; pressing it opens to show the apps inside, pressing again closes it.",
+  props: z.object({ label: z.string().trim().min(1).max(40).default("Folder"), icons: z.enum(APP_ICON_STYLES).exclude(["none"]).default("full"), open: z.boolean().default(false) }),
+  binds: { apps: ROWS },
+  events: { open: OpenApp },
+  size: { minSpan: 2, idealSpan: 3, minHeight: 2 },
+  use: ["apps grouped into folders the owner opens and closes, such as Games or Work", "several folders side by side in a layout.grid, one per category"],
+  avoid: ["every app at once: use app.grid", "a few favourites along an edge: use app.shelf"],
+  examples: [{ prompt: "Folders I can open to see the apps inside", node: { id: "n_games", type: "app.folder", props: { label: "Games" }, bind: { apps: "apps | filter:category=games" }, actions: { open: { op: "apps.open", input: { slug: "{{ slug }}" } } } } }],
+  empty: "No apps in this folder",
+  a11y: { role: "group", label: "Folder" },
+  copy: ["label"],
+});
+
 export const navTabsManifest = blockManifest({
   type: "nav.tabs",
   version: 1,

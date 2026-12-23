@@ -16,7 +16,7 @@ import { calendarMonth, calendarWeek } from "./calendar/calendars.js";
 import { chartHeatmap, chartScatter, chartStacked } from "./chart/grids.js";
 import { chartBullet, chartFunnel, chartNumber, chartRing } from "./chart/targets.js";
 import { color, date, inputArea, search, slider, stepper } from "./input/controls.js";
-import { appGrid, appShelf } from "./app/apps.js";
+import { appFolder, appGrid, appShelf } from "./app/apps.js";
 import { notificationList, toast } from "./app/notices.js";
 import { navSegmented, navSpaces, navTabs } from "./nav/nav.js";
 import { commandPalette } from "./nav/palette.js";
@@ -47,7 +47,7 @@ export const BUILT_IN_BLOCKS: ReadonlyArray<BlockDefinition<any>> = Object.freez
   progress, listRich, timeline, calendarWeek, calendarMonth, board, gallery, note, avatarStack,
   chartStacked, chartFunnel, chartHeatmap, chartRing, chartBullet, chartScatter, chartNumber,
   color, stepper, inputArea, search, slider, date,
-  appShelf, appGrid, navTabs, navSegmented, navSpaces, commandPalette, toast, notificationList,
+  appShelf, appGrid, appFolder, navTabs, navSegmented, navSpaces, commandPalette, toast, notificationList,
   terminal, code, diff, filesTree, worktreeList, preview, integrationCard, usageMeter,
   agentBoard, agentStatus, botCard, routineCard,
   agentTree, agentChildren, prCard, linksPanel, runGraph, runLog, handoffCard,

@@ -19,8 +19,11 @@ const MAX_TOOL_RESULT = 16 * 1024;
 const MAX_REPLY = 4_000;
 
 export class ComposeModelError extends Error {
-  /** `invalid`: a single-shot model never gave a view or patch that could be saved. */
-  constructor(readonly code: "model" | "no_budget" | "invalid") {
+  /**
+   * `invalid`: a single-shot model never gave a view or patch that could be saved.
+   * `reason` is owner-safe: one of Matrix's fixed sentences, never model or owner text.
+   */
+  constructor(readonly code: "model" | "no_budget" | "invalid", readonly reason?: string) {
     super(code);
     this.name = "ComposeModelError";
   }

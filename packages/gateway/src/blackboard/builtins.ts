@@ -1,8 +1,7 @@
 /**
  * Built-in views (spec 2797 → Today's Matrix, rebuilt with views): Chats is a
- * `kind: chat` view and Settings a `kind: os` view, one of each per owner,
- * that the owner can reshape like any other. Settings' credential and money
- * sections are never part of the view: the shell's host draws them.
+ * `kind: chat` view, one per owner, that the owner can reshape like any other.
+ * Settings is not a view: the system button opens the classic Settings window.
  * Its default lives in the OS-owned `home/shell-templates/<id>.json`; the
  * owner's copy is an ordinary view whose `forked_from` is `builtin:<id>`, so
  * it keeps a link to its origin (spec → The change ladder, rung 4).
@@ -18,7 +17,7 @@ import type { BlackboardView } from "@matrix-os/contracts/blackboard";
 import type { BlackboardRepository } from "./repository.js";
 import { readTemplateJson, StarterTemplateError, viewTemplate, type ViewTemplate } from "./starters.js";
 
-export const BUILTIN_VIEW_KINDS = { chats: "chat", settings: "os" } as const satisfies Record<string, BlackboardView["kind"]>;
+export const BUILTIN_VIEW_KINDS = { chats: "chat" } as const satisfies Record<string, BlackboardView["kind"]>;
 export type BuiltinViewId = keyof typeof BUILTIN_VIEW_KINDS;
 export const BuiltinViewIdSchema = z.enum(Object.keys(BUILTIN_VIEW_KINDS) as [BuiltinViewId, ...BuiltinViewId[]]);
 

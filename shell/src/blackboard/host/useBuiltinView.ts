@@ -14,10 +14,9 @@ import { gatewayHref } from "./gateway-href";
 const TIMEOUT_MS = 10_000;
 export const BUILTIN_FAILED = "Matrix could not open that. Try again in a moment.";
 
-export function useBuiltinView(gatewayUrl: string): { open(id: BuiltinView, onFail?: () => void): void; notice: string | null } {
+export function useBuiltinView(gatewayUrl: string): { open(id: BuiltinView): void; notice: string | null } {
   const [notice, setNotice] = useState<string | null>(null);
-  /** `onFail` replaces the notice: Settings falls back to today's Settings so it is always reachable. */
-  const open = (id: BuiltinView, onFail?: () => void) => {
+  const open = (id: BuiltinView) => {
     setNotice(null);
     const run = async () => {
       const response = await fetch(gatewayHref(gatewayUrl, `/api/blackboard/builtins/${id}`), {
@@ -34,8 +33,7 @@ export function useBuiltinView(gatewayUrl: string): { open(id: BuiltinView, onFa
     };
     run().catch((error: unknown) => {
       logFailure("built-in view", error);
-      if (onFail) onFail();
-      else setNotice(BUILTIN_FAILED);
+      setNotice(BUILTIN_FAILED);
     });
   };
   return { open, notice };

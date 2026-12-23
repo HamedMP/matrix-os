@@ -4,8 +4,8 @@
  * What the blackboard surface needs from Chats (spec 2797 → `kind: chat`
  * views): the composer's props (the open Chat as its input, unless a block is
  * picked to change), the trust prompt to draw and where its answer goes, the
- * system button's Chats, Settings and Home entries, and a fixed message on
- * failure.
+ * system button's Chats and Home entries, and a fixed message on failure.
+ * Settings is the surface's classic Settings window, never a view.
  */
 import type { TrustAnswer, TrustRequest } from "../host/types";
 import { useOpenView } from "../host/open-view";
@@ -40,7 +40,7 @@ export function useChatSurface({ picking, talk, compose, ...input }: ChatSurface
     onTrustAnswer: (id, answer) => {
       if (!chat.answer(id, answer)) compose.answerTrust(id, answer);
     },
-    places: { chats: () => builtin.open("chats"), settings: (fallback) => builtin.open("settings", fallback), ...(away ? { home: goHome } : {}) },
+    places: { chats: () => builtin.open("chats"), ...(away ? { home: goHome } : {}) },
     notice: builtin.notice ?? chat.notice,
   };
 }

@@ -226,11 +226,11 @@ describe("the system button", () => {
     expect(button.closest("[hidden],[inert],[aria-hidden='true']")).toBeNull();
   });
 
-  it("opens Settings", async () => {
+  it("opens the classic Settings window at its own first section", async () => {
     host();
     const menu = await openSystemMenu();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
-    expect(screen.getByRole("dialog", { name: "Settings" }).textContent).toContain("section:agents-providers");
+    expect(screen.getByRole("dialog", { name: "Settings" }).textContent).toBe("section:Close settings");
     fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });

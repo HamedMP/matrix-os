@@ -31,8 +31,6 @@ const VIEWS: Record<OsViewMode, { label: string; Icon: LucideIcon }> = {
 /** Views the system button opens. `home` is left out while home is open. */
 export interface SystemPlaces {
   chats?(): void;
-  /** Opens the Settings view; calls `fallback` (today's Settings) when it cannot. */
-  settings?(fallback: () => void): void;
   home?(): void;
 }
 
@@ -49,9 +47,8 @@ export interface SystemButtonProps {
 export function SystemButton({ onVersions, onConversation, places, onPublish }: SystemButtonProps) {
   const safeMode = useSafeMode((state) => state.active);
   const toggleSafeMode = useSafeMode((state) => state.toggle);
-  const { views: { mode, modes, setMode }, openSettings: openSurfaceSettings } = useBlackboardHost();
-  // Settings is always reachable: the Settings view when there is one, else the surface's own Settings.
-  const openSettings = () => (places?.settings ? places.settings(openSurfaceSettings) : openSurfaceSettings());
+  // Settings is the surface's classic Settings window, the same one Desktop opens.
+  const { views: { mode, modes, setMode }, openSettings } = useBlackboardHost();
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>

@@ -74,7 +74,7 @@ describe("OS templates", () => {
   const files = templateFiles();
 
   it("are all found", () => {
-    expect(files.map((file) => relative(TEMPLATES, file)).sort()).toEqual(expect.arrayContaining(["settings.json", "chats.json", "suggested/money.json"]));
+    expect(files.map((file) => relative(TEMPLATES, file)).sort()).toEqual(expect.arrayContaining(["chats.json", "suggested/money.json"]));
   });
 
   for (const file of files) {

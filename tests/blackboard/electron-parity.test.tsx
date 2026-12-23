@@ -219,10 +219,10 @@ describe("Web Desktop and Electron Desktop draw the same board for the US1 journ
     expect(urls).toEqual(["ws://gateway/ws/blackboard?token=t", "ws://gateway/ws/blackboard"]);
   });
 
-  it("offers the same system menu, opens each surface's Settings and switches views", async () => {
+  it("offers the same system menu, opens each surface's classic Settings and switches views", async () => {
     const menus: string[][] = [];
     for (const surface of surfaces) {
-      router(null);
+      const { fetchMock } = router(null);
       const { unmount } = show(surface);
       await screen.findByRole("list", { name: "Suggestions" });
       let menu = await openSystemMenu();
@@ -233,6 +233,8 @@ describe("Web Desktop and Electron Desktop draw the same board for the US1 journ
       menu = await openSystemMenu();
       fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
       expect(await screen.findByRole("dialog", { name: "Settings" }), surface.name).toBeTruthy();
+      // The classic Settings window only: no Blackboard Settings view is made or opened.
+      expect(fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/builtins/")), surface.name).toEqual([]);
       unmount();
     }
     expect(menus[0]).toEqual(expect.arrayContaining(["Settings", "Desktop", "Canvas", "Blackboard"]));

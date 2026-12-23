@@ -10,7 +10,7 @@ import { chartAreaManifest, chartBarManifest, chartDonutManifest, chartLineManif
 import { chatMessageManifest, chatSuggestionsManifest, chatThreadManifest } from "#blocks/manifests/chat";
 import { agentCardManifest, appTileManifest } from "#blocks/manifests/app";
 import { buttonManifest, chipManifest, colorManifest, dateManifest, formManifest, inputAreaManifest, inputTextManifest, searchManifest, sliderManifest, stepperManifest } from "#blocks/manifests/input";
-import { appGridManifest, appShelfManifest, commandPaletteManifest, navSegmentedManifest, navSpacesManifest, navTabsManifest, notificationListManifest, toastManifest } from "#blocks/manifests/navigation";
+import { appFolderManifest, appGridManifest, appShelfManifest, commandPaletteManifest, navSegmentedManifest, navSpacesManifest, navTabsManifest, notificationListManifest, toastManifest } from "#blocks/manifests/navigation";
 import { codeManifest, diffManifest, filesTreeManifest, integrationCardManifest, previewManifest, terminalManifest, usageMeterManifest, worktreeListManifest } from "#blocks/manifests/code";
 import { agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest } from "#blocks/manifests/agents";
 import { chartBulletManifest, chartFunnelManifest, chartHeatmapManifest, chartNumberManifest, chartRingManifest, chartScatterManifest, chartStackedManifest } from "#blocks/manifests/measures";
@@ -29,7 +29,7 @@ export const BUILT_IN_MANIFESTS: ReadonlyArray<BlockManifest<unknown>> = Object.
   progressManifest, listRichManifest, timelineManifest, calendarWeekManifest, calendarMonthManifest, boardManifest, galleryManifest, noteManifest, avatarStackManifest,
   chartStackedManifest, chartFunnelManifest, chartHeatmapManifest, chartRingManifest, chartBulletManifest, chartScatterManifest, chartNumberManifest,
   colorManifest, stepperManifest, inputAreaManifest, searchManifest, sliderManifest, dateManifest,
-  appShelfManifest, appGridManifest, navTabsManifest, navSegmentedManifest, navSpacesManifest, commandPaletteManifest, toastManifest, notificationListManifest,
+  appShelfManifest, appGridManifest, appFolderManifest, navTabsManifest, navSegmentedManifest, navSpacesManifest, commandPaletteManifest, toastManifest, notificationListManifest,
   terminalManifest, codeManifest, diffManifest, filesTreeManifest, worktreeListManifest, previewManifest, integrationCardManifest, usageMeterManifest,
   agentBoardManifest, agentStatusManifest, botCardManifest, routineCardManifest,
   agentTreeManifest, agentChildrenManifest, prCardManifest, linksPanelManifest, runGraphManifest, runLogManifest, handoffCardManifest,

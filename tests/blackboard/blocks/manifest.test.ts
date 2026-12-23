@@ -43,7 +43,10 @@ const F5_TYPES = [
   "switch", "select", "checkbox", "radio",
 ];
 
-const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES, ...F4_TYPES, ...F5_TYPES];
+/** Blocks added after the catalog layers, from what owners asked for. */
+const LATER_TYPES = ["app.folder"];
+
+const CATALOG_TYPES = [...CORE_TYPES, ...F1_TYPES, ...F2_TYPES, ...F3_TYPES, ...F4_TYPES, ...F5_TYPES, ...LATER_TYPES];
 
 describe("built-in block manifests", () => {
   it("registers every catalog block once", () => {
