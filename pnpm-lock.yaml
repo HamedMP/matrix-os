@@ -1640,6 +1640,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.3
+      '@matrix-os/blocks':
+        specifier: workspace:*
+        version: link:../packages/blocks
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../packages/brand
