@@ -59,3 +59,10 @@ export { default as WifiOffIcon } from "@hugeicons/core-free-icons/WifiOff01Icon
 // Plans and purchases (Figma section 6).
 export { default as HourglassIcon } from "@hugeicons/core-free-icons/HourglassIcon";
 export { default as RestorePurchasesIcon } from "@hugeicons/core-free-icons/RotateLeft01Icon";
+
+// Billing and credit (Figma section 7).
+export { default as CreditCardIcon } from "@hugeicons/core-free-icons/CreditCardIcon";
+export { default as ChangePlanIcon } from "@hugeicons/core-free-icons/ArrowDataTransferHorizontalIcon";
+export { default as CreditIcon } from "@hugeicons/core-free-icons/SparklesIcon";
+export { default as SuccessIcon } from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
+export { default as ExternalLinkIcon } from "@hugeicons/core-free-icons/ArrowUpRight01Icon";

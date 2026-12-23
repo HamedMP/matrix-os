@@ -16,7 +16,7 @@ const mockSignOut = jest.fn(async () => undefined);
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args), push: (...args: unknown[]) => mockPush(...args) };
 // Like Expo Router's, the navigation container is the same object on every render.
 const mockNavigation = {};
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation, useLocalSearchParams: () => ({}) }));
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token", signOut: mockSignOut }),
   getClerkInstance: () => ({ user: { id: "user_a" } }),

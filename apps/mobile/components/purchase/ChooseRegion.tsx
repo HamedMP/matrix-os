@@ -17,9 +17,11 @@ const REGION_NOT_SAVED = "We couldn’t save your region. Check your connection,
  * The region step for an App Store plan that has none: the regions its plan
  * is sold in, the closest picked. Continue saves the choice, then builds.
  */
-export function ChooseRegion({ entitlement, session, timeZone, onChosen, onContactSupport, menu }: {
+export function ChooseRegion({ entitlement, session, preferred = null, timeZone, onChosen, onContactSupport, menu }: {
   entitlement: NonNullable<MatrixBillingStatusV2["entitlement"]>;
   session: AppStoreSession;
+  /** Picked first when the plan is sold there: the region chosen on 6.1 before a Restore. */
+  preferred?: MatrixHostedBillingRegionSlug | null;
   timeZone: string | undefined;
   /** The region is saved, or the owner asks again (status and journey are read afresh). */
   onChosen: () => void;
@@ -40,7 +42,8 @@ export function ChooseRegion({ entitlement, session, timeZone, onChosen, onConta
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const selected = picked ?? nearestRegion(choices, timeZone)?.regionSlug ?? null;
+  const kept = choices.some((choice) => choice.regionSlug === preferred) ? preferred : null;
+  const selected = picked ?? kept ?? nearestRegion(choices, timeZone)?.regionSlug ?? null;
 
   async function save() {
     if (!selected || saving.current) return;

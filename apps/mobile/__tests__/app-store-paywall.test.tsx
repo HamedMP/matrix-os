@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { Alert, Linking, Platform } from "react-native";
+import * as Clipboard from "expo-clipboard";
 
 import { createPaywallWorld, type PaywallWorld } from "./app-store-paywall-world";
 
@@ -13,7 +14,8 @@ const mockSignOut = jest.fn(async () => undefined);
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args), push: (...args: unknown[]) => mockPush(...args) };
 // Like Expo Router's, the navigation container is the same object on every render.
 const mockNavigation = {};
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation }));
+let mockParams: Record<string, string> = {};
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation, useLocalSearchParams: () => mockParams }));
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token", signOut: mockSignOut }),
   getClerkInstance: () => ({ user: { id: "user_a" } }),
@@ -74,6 +76,7 @@ beforeEach(() => {
   mockWaits.length = 0;
   mockHeld.clear();
   mockTimeZone = "America/Los_Angeles";
+  mockParams = {};
   world = createPaywallWorld();
   jest.spyOn(console, "warn").mockImplementation(() => undefined);
   jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
@@ -224,6 +227,32 @@ describe("other ways into 6.1", () => {
       "Builder, $49.99/month, 8 vCPU · 16 GB RAM · 320 GB disk",
       "Max, $99.99/month, 12 vCPU · 24 GB RAM · 480 GB disk",
     ]);
+  });
+
+  it("opens 6.1 straight away when Billing's See plans sent the owner here (7.3b), once", async () => {
+    world.account.free = "none";
+    mockParams = { plans: "open" };
+    await openGate();
+    expect(screen.getByRole("header", { name: "Choose your computer" })).toBeTruthy();
+
+    await press("Back");
+    await settle();
+    expect(screen.queryByRole("header", { name: "Choose your computer" })).toBeNull();
+    expect(screen.getByLabelText("Choose a plan")).toBeTruthy();
+  });
+
+  it("shows the support address to copy when mail can't open", async () => {
+    world.account.free = "none";
+    jest.spyOn(Linking, "openURL").mockRejectedValue(new Error("Unable to open URL"));
+    await openGate();
+    const item = screen.getAllByLabelText("Contact support").find((element) => element.props.accessibilityRole === "menuitem");
+    fireEvent.press(item!);
+    await settle();
+
+    expect(Alert.alert).toHaveBeenCalledWith("Contact support", "Email us at support@matrix-os.com.", expect.any(Array));
+    const buttons = (Alert.alert as jest.Mock).mock.calls.at(-1)![2] as Array<{ text: string; onPress?: () => void }>;
+    buttons.find((button) => button.text === "Copy address")!.onPress!();
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith("support@matrix-os.com");
   });
 
   it("reopens with a paid plan picked when Free, picked on 3.1, is no longer on offer (3.4)", async () => {
@@ -473,6 +502,26 @@ describe("Restore purchases on 6.1 (J7)", () => {
     expect(world.platform.restores).toHaveLength(1);
     expect(world.account.starts).toEqual(["paid"]);
     expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
+  });
+
+  it("keeps the region picked on 6.1 for a restored plan that has none yet", async () => {
+    mockTimeZone = "Europe/Berlin";
+    await openPlans();
+    fireEvent.press(screen.getByLabelText(/^Builder/));
+    await press("Change region");
+    await press("Helsinki, Finland");
+    const bought = world.storeKit.boughtOutsideApp("com.matrixos.mobile.plan.builder.monthly");
+    world.platform.claimOnRestore.add(bought.transactionId);
+    world.platform.restoreAnswer = { restored: 1, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+    world.account.free = "none";
+    world.account.plan = { planSlug: "matrix_builder", regionSlug: null };
+    await press("Restore purchases");
+
+    expect(screen.getByRole("header", { name: "Choose where your computer runs" })).toBeTruthy();
+    expect(planOptions()).toEqual([
+      ["Falkenstein, Germany, closest", false],
+      ["Helsinki, Finland", true],
+    ]);
   });
 
   it("says purchases still being confirmed finish later", async () => {

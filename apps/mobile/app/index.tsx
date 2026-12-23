@@ -1,6 +1,5 @@
 import "@/lib/hermes-polyfills";
-import { Linking } from "react-native";
-import { useNavigationContainerRef, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigationContainerRef, useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -20,6 +19,7 @@ import { showGateFromRoot } from "@/lib/root-navigation";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
+import { openLink } from "@/lib/open-link";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
 // user isn't stranded on a static spinner waiting for a phase transition.
@@ -33,6 +33,8 @@ function SignedInJourneyGate() {
   // An answer that sends the user back here can arrive after the shell has
   // replaced this screen, so the way back goes through the root stack.
   const navigation = useNavigationContainerRef();
+  // Billing's See plans (7.3b) asks for 6.1 itself rather than the gate's screen.
+  const { plans } = useLocalSearchParams<{ plans?: string }>();
   const { getToken, signOut, userId } = useAuth();
   const [result, setResult] = useState<JourneyFetchResult | null>(null);
   const [working, setWorking] = useState(false);
@@ -180,7 +182,8 @@ function SignedInJourneyGate() {
       onRefresh={reload}
       onSignOut={handleSignOut}
       onDeleteAccount={() => router.push("/settings-detail/delete-account" as any)}
-      onOpenUrl={(url) => { void Linking.openURL(url); }}
+      onOpenUrl={(url) => void openLink(url)}
+      openPlansOnArrival={plans === "open"}
     />
   );
 }
