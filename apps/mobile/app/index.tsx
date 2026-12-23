@@ -1,6 +1,5 @@
 import "@/lib/hermes-polyfills";
-import { Linking } from "react-native";
-import { useNavigationContainerRef, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigationContainerRef, useRouter } from "expo-router";
 import { getClerkInstance, useAuth } from "@clerk/clerk-expo";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -10,7 +9,8 @@ import {
   getSelectedGatewayConnection,
   isHostedGatewayUrl,
 } from "@/lib/storage";
-import { JourneyGate } from "@/components/JourneyGate";
+import { JourneyWithPlans } from "@/components/purchase/JourneyWithPlans";
+import { useAppStoreSession } from "@/lib/app-store/session";
 import { StartupLoading } from "@/components/StartupScreen";
 import { SignInScreen } from "@/components/auth/SignInScreen";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart, type JourneyFetchResult } from "@/lib/journey";
@@ -19,6 +19,7 @@ import { showGateFromRoot } from "@/lib/root-navigation";
 import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
+import { openLink } from "@/lib/open-link";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
 // user isn't stranded on a static spinner waiting for a phase transition.
@@ -32,6 +33,8 @@ function SignedInJourneyGate() {
   // An answer that sends the user back here can arrive after the shell has
   // replaced this screen, so the way back goes through the root stack.
   const navigation = useNavigationContainerRef();
+  // Billing's See plans (7.3b) asks for 6.1 itself rather than the gate's screen.
+  const { plans } = useLocalSearchParams<{ plans?: string }>();
   const { getToken, signOut, userId } = useAuth();
   const [result, setResult] = useState<JourneyFetchResult | null>(null);
   const [working, setWorking] = useState(false);
@@ -42,6 +45,8 @@ function SignedInJourneyGate() {
   // answer, asking the platform several times a second.
   const getTokenRef = useRef(getToken);
   useEffect(() => { getTokenRef.current = getToken; }, [getToken]);
+  // One session for the whole gate: billing status, purchases and Restore.
+  const appStoreSession = useAppStoreSession();
   // A build start's outcome waits here for the journey's next answer, so the
   // screen and its busy button stay put until both change together.
   const pendingStartRef = useRef<{ setupError: string | null } | null>(null);
@@ -168,7 +173,8 @@ function SignedInJourneyGate() {
   // account (App Store Guideline 5.1.1(v)): the gate's ··· menu offers it once
   // the account is known. The account API needs no computer.
   return (
-    <JourneyGate
+    <JourneyWithPlans
+      session={appStoreSession}
       result={result}
       working={working}
       setupError={setupError}
@@ -176,7 +182,8 @@ function SignedInJourneyGate() {
       onRefresh={reload}
       onSignOut={handleSignOut}
       onDeleteAccount={() => router.push("/settings-detail/delete-account" as any)}
-      onOpenUrl={(url) => { void Linking.openURL(url); }}
+      onOpenUrl={(url) => void openLink(url)}
+      openPlansOnArrival={plans === "open"}
     />
   );
 }

@@ -8,6 +8,7 @@ import { ownerHandlesQuery } from './owner-handles.js';
 import type { PlatformDB } from '../db.js';
 import { eraseRetiredPreviewPairBindings } from './cleanup-preview-pairs.js';
 import { readUsageWaiverAudit } from '../ai-funded-usage-waiver-audit.js';
+import { eraseAppStoreOwner } from '../app-store/erasure.js';
 import { erasePushDeviceOwnerData } from '../push-devices/repository.js';
 import { pushDevicesView } from '../push-devices/schema.js';
 
@@ -64,6 +65,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
         ])]),
       ])).limit(1).execute();
     if (unresolved.length) throw new Error('accounting_reconciliation_required');
+    if (await hasTable(trx, 'app_store_subscriptions')) await eraseAppStoreOwner(trx, owner, new Date());
     // Known waived expense may be anonymized only after validating its durable no-owner-charge receipt.
     let waiverCursor = '';
     let hasWaivedExpense = false;

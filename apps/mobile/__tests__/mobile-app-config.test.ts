@@ -44,6 +44,13 @@ type MobileAppConfig = {
 type MobilePackageConfig = {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  expo?: {
+    autolinking?: {
+      exclude?: string[];
+      android?: { exclude?: string[] };
+      ios?: { exclude?: string[] };
+    };
+  };
 };
 
 type MobileEasConfig = {
@@ -338,5 +345,24 @@ describe("mobile dictation configuration", () => {
   it("asks for the microphone in the words the app already uses", () => {
     expect(options?.microphonePermission).toBe(expo?.ios?.infoPlist?.NSMicrophoneUsageDescription);
     expect(expo?.android?.permissions).toContain("android.permission.RECORD_AUDIO");
+  });
+});
+
+describe("mobile App Store purchases configuration", () => {
+  const autolinking = packageConfig.expo?.autolinking;
+  const expo = appConfig.expo as { android?: { permissions?: string[] } } | undefined;
+
+  it("links StoreKit through expo-iap on iOS", () => {
+    expect(packageConfig.dependencies?.["expo-iap"]).toBe("6.7.2");
+    expect(autolinking?.exclude ?? []).not.toContain("expo-iap");
+    expect(autolinking?.ios?.exclude ?? []).not.toContain("expo-iap");
+  });
+
+  it("leaves Play Billing out of the Android app, which sells nothing", () => {
+    // The Android module would merge com.android.vending.BILLING into the manifest.
+    expect(autolinking?.android?.exclude).toContain("expo-iap");
+    // A platform exclude list replaces the shared one, so it must repeat it.
+    for (const shared of autolinking?.exclude ?? []) expect(autolinking?.android?.exclude).toContain(shared);
+    expect(expo?.android?.permissions ?? []).not.toContain("com.android.vending.BILLING");
   });
 });

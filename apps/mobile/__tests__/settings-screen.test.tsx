@@ -19,14 +19,28 @@ jest.mock("@/lib/analytics", () => ({
 }));
 
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Alert } from "react-native";
 
 import SettingsScreen from "../app/(drawer)/(tabs)/settings";
 
+const clients: QueryClient[] = [];
+
+/** The hub reads App Store billing for its grace banner, so it renders inside a query client as in the app. */
+function renderSettings() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  clients.push(client);
+  render(<QueryClientProvider client={client}><SettingsScreen /></QueryClientProvider>);
+}
+
 describe("drawer settings hub", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    for (const client of clients.splice(0)) client.clear();
   });
 
   it.each([
@@ -38,7 +52,7 @@ describe("drawer settings hub", () => {
     ["Billing", "/settings-detail/billing"],
     ["Help", "/settings-detail/help"],
   ])("opens %s in the settings modal stack", (label, route) => {
-    render(<SettingsScreen />);
+    renderSettings();
 
     fireEvent.press(screen.getByLabelText(`Open ${label}`));
 
@@ -46,7 +60,7 @@ describe("drawer settings hub", () => {
   });
 
   it("lists Connect Apps with the desktop's Settings sections, before Billing", () => {
-    render(<SettingsScreen />);
+    renderSettings();
 
     expect(screen.getAllByLabelText(/^(Open .+|Sign out)$/).map((row) => row.props.accessibilityLabel)).toEqual([
       "Open System",
@@ -62,14 +76,14 @@ describe("drawer settings hub", () => {
   });
 
   it("says where the privacy policy lives so it is findable from the hub", () => {
-    render(<SettingsScreen />);
+    renderSettings();
 
     expect(screen.getByText("Docs, support, privacy, and terms")).toBeTruthy();
   });
 
   it("confirms before signing out", async () => {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
-    render(<SettingsScreen />);
+    renderSettings();
 
     fireEvent.press(screen.getByLabelText("Sign out"));
 

@@ -28,8 +28,9 @@ const GATE_ROUTE = "index";
  * An href cannot do this from inside the shell. The chat screen answers at `/`
  * too, and Expo Router resolves `/` to the route in the groups already open,
  * so `router.replace("/")` there only shows the chat screen again.
+ * `plans: "open"` opens the gate on the plans (Billing's See plans, 7.3b).
  */
-export function showGateFromRoot(navigation: RootNavigation): void {
+export function showGateFromRoot(navigation: RootNavigation, params?: { plans: "open" }): void {
   const stack = rootStack(navigation);
   if (!stack?.key) {
     console.warn("[mobile] startup gate unavailable: no root stack yet");
@@ -40,5 +41,5 @@ export function showGateFromRoot(navigation: RootNavigation): void {
   if ((stack.index ?? stack.routes.length - 1) > 0) {
     navigation.dispatch({ ...StackActions.popToTop(), target: stack.key });
   }
-  navigation.dispatch({ ...StackActions.replace(GATE_ROUTE), target: stack.key });
+  navigation.dispatch({ ...StackActions.replace(GATE_ROUTE, params), target: stack.key });
 }

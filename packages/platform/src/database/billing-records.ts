@@ -65,6 +65,9 @@ export function mapBillingEntitlement(row: BillingEntitlementsTable): BillingEnt
     effectiveFrom: row.effective_from,
     effectiveUntil: row.effective_until,
     updatedAt: row.updated_at,
+    // Present only on App Store entitlements, so Stripe, override and free records keep their shape.
+    ...(row.app_store_original_transaction_id
+      ? { appStoreOriginalTransactionId: row.app_store_original_transaction_id } : {}),
   };
 }
 
@@ -90,6 +93,7 @@ export function toBillingEntitlementRow(record: NewBillingEntitlement): BillingE
     effective_from: record.effectiveFrom,
     effective_until: record.effectiveUntil,
     updated_at: record.updatedAt,
+    app_store_original_transaction_id: record.appStoreOriginalTransactionId ?? null,
   };
 }
 

@@ -132,6 +132,7 @@ jest.mock("expo-clipboard", () => ({
 // superclass unavailable in Jest. Use Node's cryptographic implementation here.
 jest.mock("expo-crypto", () => ({
   getRandomValues: (values) => require("node:crypto").randomFillSync(values),
+  randomUUID: () => require("node:crypto").randomUUID(),
 }));
 
 class MatrixMockWebSocket {

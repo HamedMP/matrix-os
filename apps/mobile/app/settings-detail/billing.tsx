@@ -3,9 +3,13 @@ import { ActivityIndicator, Alert, Linking } from "react-native";
 import { useUnistyles } from "react-native-unistyles";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
+import { AppStoreBilling } from "@/components/purchase/AppStoreBilling";
 import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
 import { Icon } from "@/components/ui";
+import { appStoreBillingView } from "@/lib/app-store/billing";
+import { isAppStoreRuntime } from "@/lib/app-store/storekit";
 import { planDetailLine } from "@/lib/billing-plan-state";
+import { useAppStoreBilling } from "@/lib/queries/use-app-store-billing";
 import { useSettingsBilling } from "@/lib/queries/use-settings-billing";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
@@ -19,6 +23,34 @@ const PLAN_NAMES: Record<string, string> = {
 };
 
 export default function BillingSettingsScreen() {
+  return isAppStoreRuntime() ? <AppStoreBillingScreen /> : <PlanBilling />;
+}
+
+/**
+ * iOS (spec 2796): billing status v2 names who bills the plan, so App Store
+ * owners can manage it here. Until v2 answers, or when it cannot, the plan
+ * shows as below.
+ */
+function AppStoreBillingScreen() {
+  const billing = useAppStoreBilling();
+  const view = appStoreBillingView(billing.status);
+  if (view) return <AppStoreBilling view={view} billing={billing} />;
+  if (billing.isPending) return <BillingLoading />;
+  return <PlanBilling />;
+}
+
+function BillingLoading() {
+  return (
+    <SettingsPage>
+      <SettingsCardStack>
+        <SettingsRow card title="Current plan" detail="Loading…" />
+      </SettingsCardStack>
+    </SettingsPage>
+  );
+}
+
+/** The plan as billing status v1 reads it: Android, and iOS without status v2. */
+function PlanBilling() {
   const { theme } = useUnistyles();
   const { billing, isPending, isError, openPortal, isOpeningPortal } = useSettingsBilling();
   const entitlement = billing?.entitlement;

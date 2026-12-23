@@ -326,6 +326,7 @@ export function createApp(deps: {
   freeTier?: FreeTierRuntime;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
+  appStore?: import('./app-store/routes.js').AppStoreBillingOptions;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
@@ -602,7 +603,7 @@ export function createApp(deps: {
     : createUnavailableStripeBillingClient(),appEnv);
   app.use('/billing/webhooks/stripe',createAccountDeletionBillingWebhookGuard({db,stripe:billingStripe,env:appEnv}));
   app.use('/billing/*',async(c,next)=>{
-    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe')return next();
+    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe'||c.req.path==='/billing/webhooks/app-store')return next();
     const owner=await resolveBillingClerkUserId(c);
     if(!owner)return c.json({error:'Unauthorized'},401);
     try{if(!(await getAccountDeletionAdmission(db,owner,appEnv)).newWorkAllowed)return c.json({error:'Billing changes are unavailable while account deletion is pending.'},409);}
@@ -621,6 +622,7 @@ export function createApp(deps: {
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
+    ...(deps.appStore ? { appStore: deps.appStore } : {}),
   }));
 
   // Onboarding journey (spec 092): one server-owned signup-to-ready state every

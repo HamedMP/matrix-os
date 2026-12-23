@@ -26,6 +26,11 @@ import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
 import GoogleIcon from "@hugeicons/core-free-icons/GoogleIcon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import CreditCardIcon from "@hugeicons/core-free-icons/CreditCardIcon";
+import ArrowDataTransferHorizontalIcon from "@hugeicons/core-free-icons/ArrowDataTransferHorizontalIcon";
+import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
+import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
+import HourglassIcon from "@hugeicons/core-free-icons/HourglassIcon";
 import Image01Icon from "@hugeicons/core-free-icons/Image01Icon";
 import InformationCircleIcon from "@hugeicons/core-free-icons/InformationCircleIcon";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
@@ -35,6 +40,7 @@ import Mic01Icon from "@hugeicons/core-free-icons/Mic01Icon";
 import MoreHorizontalIcon from "@hugeicons/core-free-icons/MoreHorizontalIcon";
 import PauseCircleIcon from "@hugeicons/core-free-icons/PauseCircleIcon";
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
+import RotateLeft01Icon from "@hugeicons/core-free-icons/RotateLeft01Icon";
 import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import Share08Icon from "@hugeicons/core-free-icons/Share08Icon";
@@ -103,11 +109,18 @@ describe("role icons", () => {
       GlobeIcon,
       PauseIcon: PauseCircleIcon,
       WifiOffIcon: WifiOff01Icon,
+      HourglassIcon,
+      RestorePurchasesIcon: RotateLeft01Icon,
+      CreditCardIcon,
+      ChangePlanIcon: ArrowDataTransferHorizontalIcon,
+      CreditIcon: SparklesIcon,
+      SuccessIcon: CheckmarkCircle02Icon,
+      ExternalLinkIcon: ArrowUpRight01Icon,
     });
   });
 
-  it("exports nothing but the 51 roles", () => {
-    expect(Object.keys(icons)).toHaveLength(51);
+  it("exports nothing but the 58 roles", () => {
+    expect(Object.keys(icons)).toHaveLength(58);
     for (const icon of Object.values(icons)) {
       expect(Array.isArray(icon)).toBe(true);
     }

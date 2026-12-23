@@ -9,9 +9,11 @@ export type BillingRuntimeActionStatus = 'queued' | 'running' | 'completed' | 'f
 export interface BillingRuntimeActionRecord {
   id: string;
   machineId: string;
-  stripeSubscriptionId: string;
+  /** Exactly one of the two subscription references is set (spec 2796). */
+  stripeSubscriptionId: string | null;
+  appStoreOriginalTransactionId: string | null;
   action: BillingRuntimeAction;
-  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered';
+  reason: 'trial_payment_failed' | 'trial_ended_unpaid' | 'payment_recovered' | 'billing_recovered' | 'app_store_lapsed';
   status: BillingRuntimeActionStatus;
   executeAfter: string;
   attempts: number;
@@ -27,7 +29,8 @@ export interface BillingRuntimeActionRecord {
 interface BillingRuntimeActionRow {
   id: string;
   machine_id: string;
-  stripe_subscription_id: string;
+  stripe_subscription_id: string | null;
+  app_store_original_transaction_id?: string | null;
   action: string;
   reason: string;
   status: string;
@@ -47,6 +50,7 @@ function mapBillingRuntimeAction(row: BillingRuntimeActionRow): BillingRuntimeAc
     id: row.id,
     machineId: row.machine_id,
     stripeSubscriptionId: row.stripe_subscription_id,
+    appStoreOriginalTransactionId: row.app_store_original_transaction_id ?? null,
     action: row.action as BillingRuntimeAction,
     reason: row.reason as BillingRuntimeActionRecord['reason'],
     status: row.status as BillingRuntimeActionStatus,
@@ -99,6 +103,7 @@ export async function enqueueBillingRuntimeAction(
       DO UPDATE SET
         execute_after = LEAST(billing_runtime_actions.execute_after, EXCLUDED.execute_after),
         stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+        app_store_original_transaction_id = EXCLUDED.app_store_original_transaction_id,
         reason = EXCLUDED.reason,
         cancel_requested_at = NULL,
         updated_at = EXCLUDED.updated_at

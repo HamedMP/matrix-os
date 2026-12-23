@@ -29,7 +29,7 @@ user surface changes.
 2. CLI reads `gh auth token` and the PR head SHA (`gh --repo` pinned to the
    Worker's repo), and for each file asks for a ticket and immediately PUTs
    it, then comments on the PR.
-3. Reviewers see images inline and videos as links.
+3. Reviewers see images in captioned table rows sized to the comment, and videos as links.
 
 ## Security architecture
 

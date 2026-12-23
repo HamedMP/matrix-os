@@ -13,7 +13,7 @@ let mockSignedIn = true;
 // Expo Router hands out the same router and navigation container on every render.
 const mockRouter = { replace: (...args: unknown[]) => mockReplace(...args) };
 const mockNavigation = { name: "navigation container" };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation, useLocalSearchParams: () => ({}) }));
 // Where the way back to the gate lands is checked with Expo Router's own
 // navigators in index-route-navigation.test.tsx.
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));

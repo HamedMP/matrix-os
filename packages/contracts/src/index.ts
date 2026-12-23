@@ -55,6 +55,7 @@ export * from "#ai-provider";
 export * from "#billing-catalog";
 export * from "#ai-provider";
 export * from "#billing-public";
+export * from "#app-store-catalog";
 export * from "#agent-runtime-config";
 export * from "#agent-thread-contracts";
 export * from "#canonical-chat";

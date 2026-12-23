@@ -38,9 +38,19 @@ scripts/pr-evidence upload 3551 web-desktop.png electron-desktop.png journey.mp4
 
 ## What the comment looks like
 
-A `### PR evidence: <title>` heading, the tested commit, images inline, and
-videos as links on their own line (GitHub only plays its own uploads inline).
-Paste the same links into the Slack `#tech` evidence post.
+A `### PR evidence: <title>` heading, the tested commit, a short list of
+recording links (GitHub only plays its own uploads inline), then screenshots in
+table rows: phone captures three to a row, desktop captures two to a row. Click
+a screenshot to open it full size. Paste the same links into the Slack `#tech`
+evidence post.
+
+- The caption above each screenshot is its file name with dashes as spaces, so
+  name files the way a reviewer should read them, for example
+  `Web-Desktop-billing-after.png`.
+- Rows follow the order of the files on the command line. Put before and after
+  captures next to each other.
+- To write your own table (for example in the PR body), use `--no-comment` and
+  keep the `width` on each `<img>`. Plain `![]()` images fill the whole column.
 
 ## Labeling and redaction
 
