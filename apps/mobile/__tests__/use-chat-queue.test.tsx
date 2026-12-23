@@ -117,14 +117,14 @@ describe("Send while the agent works", () => {
 
     act(() => { chat.result.current.queue.send(); });
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
-    expect(chat.result.current.queue).toMatchObject({ isSending: true, canSend: false, canSteer: false });
+    expect(chat.result.current.queue).toMatchObject({ sending: "queue", canSend: false, canSteer: false });
     expect(draftOf(chat)).toBe(" And a hotel ");
     expect(gateway.sent[0]!.body).toMatchObject({ parts: [{ type: "text", text: "And a hotel" }], selection, ...turnModes });
 
     await answer.answer(accept(gateway.sent[0]!.body));
     await waitFor(() => expect(labels(chat)).toEqual(["And a hotel"]));
     expect(draftOf(chat)).toBe("");
-    expect(chat.result.current.queue).toMatchObject({ isSending: false, notice: null });
+    expect(chat.result.current.queue).toMatchObject({ sending: null, notice: null });
   });
 
   it("sends once however fast the button is tapped", async () => {
@@ -253,7 +253,7 @@ describe("Send while the agent works", () => {
     chat.rerender({ chatId: "chat_two" });
     await waitFor(() => expect(chat.result.current.detail?.record.chat.id).toBe("chat_two"));
     type(chat, "Something else");
-    expect(chat.result.current.queue).toMatchObject({ isSending: false, canSend: true });
+    expect(chat.result.current.queue).toMatchObject({ sending: null, canSend: true });
     gateway.offline = true;
     await answer.answer("no_answer");
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
@@ -492,6 +492,6 @@ it("drops everything in progress when the account changes", async () => {
   await answer.answer("no_answer");
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
 
-  expect(chat.result.current.queue).toMatchObject({ notice: null, isSending: false });
+  expect(chat.result.current.queue).toMatchObject({ notice: null, sending: null });
   expect(draftOf(chat)).toBe("And a hotel");
 });

@@ -56,6 +56,7 @@ jest.mock("@/lib/canonical-chat-session-context", () => ({
 }));
 
 jest.mock("@/lib/queries/use-mark-chat-read", () => ({ useMarkChatRead: jest.fn() }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({ detail: mockDetail, computer: mockComputer }),
 }));
@@ -93,7 +94,7 @@ describe("drawer home screen", () => {
   it("expands the exact tool command and bounded result", () => {
     mockActiveChatId = "chat_tools";
     mockDetail = { record: { chat: { id: mockActiveChatId, title: "Tools" } }, turns: [],
-      runs: [{ id: "run_tools", turnId: "cturn_tools", status: "running", selection: { model: "test" }, createdAt: "2026-09-20T00:00:00.000Z" }],
+      runs: [{ id: "run_tools", turnId: "cturn_tools", status: "running", capabilitySnapshot: { steering: "none" }, selection: { model: "test" }, createdAt: "2026-09-20T00:00:00.000Z" }],
       messages: [], activities: [
         { id: "activity_tools", runId: "run_tools", type: "agent.activity", activityId: "tool_tests", kind: "command", label: "Run command", status: "running", preview: "bun run test", previewKind: "command", detail: "Working directory: projects/demo" },
         { id: "activity_output", runId: "run_tools", type: "tool.output", toolCallId: "tool_tests", text: "12 tests passed", truncated: false },
@@ -406,9 +407,9 @@ describe("drawer home screen", () => {
       mockSendPending = true;
       render(<ChatScreen />);
       fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Ship it");
-      // The send button is Stop until the send is answered.
-      expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+      const send = screen.getByRole("button", { name: "Send message" });
+      expect(send.props.accessibilityState).toMatchObject({ disabled: true });
+      fireEvent.press(send);
 
       expect(mockSendMessage).not.toHaveBeenCalled();
       expect(screen.getByLabelText("Message Matrix").props.value).toBe("Ship it");

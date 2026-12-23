@@ -41,6 +41,7 @@ jest.mock("@clerk/clerk-expo", () => ({
 jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 jest.mock("@/lib/use-session-token-warmup", () => ({ useSessionTokenWarmup: () => jest.fn() }));
 jest.mock("@/lib/use-shell-navigation", () => ({ useOpenSidePanel: () => jest.fn() }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({ useCanonicalChatDetail: (chatId: string | null) => ({
   detail: chatId ? mockDetails[chatId] : null,
   computer: { handle: "fixture", runtimeSlot: "primary", gatewayPath: "/vm/fixture" },

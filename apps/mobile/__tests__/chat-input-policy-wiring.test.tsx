@@ -17,6 +17,7 @@ jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ isSignedIn: true, user
 jest.mock("@/lib/canonical-chat-session-context", () => ({
   useCanonicalChatSession: () => ({ activeChatId: "chat_a", selectionOverride: mockSelection, selectedProjectId: null }),
 }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({
     detail: {

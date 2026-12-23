@@ -27,6 +27,27 @@ function iconOf(label: string) {
   return screen.getByRole("button", { name: label }).findByType(Icon).props;
 }
 
+const mapPhoto: ComposerAttachment = {
+  id: `att_${"b".repeat(32)}`, uri: "file:///map.png", name: "map.png", mimeType: "image/png", kind: "image", sizeBytes: 3,
+};
+
+function speechOf(overrides: Partial<ComposerSpeech> = {}): ComposerSpeech {
+  return {
+    phase: "idle",
+    control: { active: false, disabled: false, label: "Start voice input", visible: true },
+    previewQuotaLabel: null,
+    elapsedMs: 0,
+    inputLevel: 0,
+    inputLevelSequence: 0,
+    error: null,
+    start: jest.fn(),
+    stop: jest.fn(),
+    cancel: jest.fn(),
+    retryCapabilities: jest.fn(),
+    ...overrides,
+  };
+}
+
 describe("Composer", () => {
   afterEach(cleanup);
 
@@ -306,24 +327,99 @@ describe("Composer", () => {
     expect(screen.getByRole("button", { name: "Stop" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
-  describe("dictation", () => {
-    function speechOf(overrides: Partial<ComposerSpeech> = {}): ComposerSpeech {
-      return {
-        phase: "idle",
-        control: { active: false, disabled: false, label: "Start voice input", visible: true },
-        previewQuotaLabel: null,
-        elapsedMs: 0,
-        inputLevel: 0,
-        inputLevelSequence: 0,
-        error: null,
-        start: jest.fn(),
-        stop: jest.fn(),
-        cancel: jest.fn(),
-        retryCapabilities: jest.fn(),
-        ...overrides,
-      };
-    }
+  describe("sending while a turn runs", () => {
+    const button = (name: string) => screen.queryByRole("button", { name });
 
+    it("keeps Send beside Stop, with a tap on each doing its own thing", () => {
+      const onStop = jest.fn();
+      const { onSend } = renderComposer({ running: true, onStop, draft: "And a hotel", canSend: true, duringRun: { canSteer: false } });
+
+      fireEvent.press(button("Send message")!);
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onStop).not.toHaveBeenCalled();
+      fireEvent.press(button("Stop")!);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Sends when the agent finishes")).toBeTruthy();
+    });
+
+    it("says nothing about sending until there is something to send", () => {
+      renderComposer({ running: true, onStop: jest.fn(), duringRun: { onSteer: jest.fn(), canSteer: false } });
+
+      expect(button("Send message")!.props.accessibilityState).toMatchObject({ disabled: true });
+      expect(button("Stop")).toBeTruthy();
+      expect(screen.queryByText("Sends when the agent finishes")).toBeNull();
+      expect(button("Steer now")).toBeNull();
+    });
+
+    it("offers Steer now by name where the agent takes messages, and nowhere else", () => {
+      const onSteer = jest.fn();
+      const { onSend } = renderComposer({ running: true, draft: "Only trains", canSend: true, duringRun: { onSteer, canSteer: true } });
+      fireEvent.press(button("Steer now")!);
+      expect(onSteer).toHaveBeenCalledTimes(1);
+      expect(onSend).not.toHaveBeenCalled();
+
+      cleanup();
+      renderComposer({ running: true, draft: "Only trains", canSend: true, duringRun: { canSteer: false } });
+      expect(button("Steer now")).toBeNull();
+    });
+
+    it.each(["queue", "steer"] as const)("holds both ways of sending while one is on its way: %s", (sending) => {
+      renderComposer({ running: true, draft: "Only trains", canSend: false, sending, duringRun: { onSteer: jest.fn(), canSteer: false } });
+
+      const busy = ["Send message", "Steer now"].filter((name) => button(name)!.props.accessibilityState.busy);
+      expect(busy).toEqual([sending === "queue" ? "Send message" : "Steer now"]);
+      for (const name of ["Send message", "Steer now"]) {
+        expect(button(name)!.props.accessibilityState).toMatchObject({ disabled: true });
+      }
+    });
+
+    it("waits for dictation to finish", () => {
+      renderComposer({
+        running: true, draft: "Only trains", canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
+        speech: speechOf({ phase: "transcribing" }),
+      });
+
+      expect(button("Send message")!.props.accessibilityState).toMatchObject({ disabled: true });
+      expect(button("Steer now")!.props.accessibilityState).toMatchObject({ disabled: true });
+    });
+  });
+
+  describe("editing a queued message", () => {
+    const editing = { id: "qturn_one", hasAttachments: false, canSave: true, saving: false, onSave: jest.fn(), onCancel: jest.fn() };
+
+    it("saves or cancels in place of sending, and hides what belongs to the draft", () => {
+      const onStop = jest.fn();
+      const { onSend } = renderComposer({
+        draft: "Find a hostel", editing, running: true, onStop, canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
+        addControl: <Text>Add</Text>, modelControl: <Text>Model</Text>, attachments: [mapPhoto], onRemoveAttachment: jest.fn(),
+        attachmentNotice: "The selected model cannot read photos.",
+      });
+
+      expect(screen.getByText("Editing a queued message")).toBeTruthy();
+      expect(screen.getByLabelText("Queued message").props.value).toBe("Find a hostel");
+      for (const hidden of ["Add", "Model", "The selected model cannot read photos.", "Sends when the agent finishes"]) {
+        expect(screen.queryByText(hidden)).toBeNull();
+      }
+      expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+      expect(screen.queryByLabelText(/map\.png/)).toBeNull();
+      fireEvent.press(screen.getByRole("button", { name: "Save" }));
+      fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+      expect(editing.onSave).toHaveBeenCalledTimes(1);
+      expect(editing.onCancel).toHaveBeenCalledTimes(1);
+      expect(onSend).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    });
+
+    it("says that attachments stay, and holds both buttons while saving", () => {
+      renderComposer({ draft: "Find a hostel", editing: { ...editing, hasAttachments: true, canSave: false, saving: true } });
+
+      expect(screen.getByText("Editing a queued message. Its attachments stay.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+      expect(screen.getByRole("button", { name: "Cancel" }).props.accessibilityState).toMatchObject({ disabled: true });
+    });
+  });
+
+  describe("dictation", () => {
     function trailingLabels() {
       return within(screen.getByTestId("composer-toolbar-trailing"))
         .getAllByRole("button")

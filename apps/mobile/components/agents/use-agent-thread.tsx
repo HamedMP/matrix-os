@@ -11,11 +11,11 @@ import { Linking } from "react-native";
 import { useAuth } from "@clerk/clerk-expo";
 
 import { activeChatRun, chatLoadState } from "@/components/chat/chat-screen-state";
+import { chatQueueProps, composerInput } from "@/components/chat/chat-queue-props";
 import { composerAddProps } from "@/components/chat/composer-add";
 import { useChatThread } from "@/components/chat/use-chat-thread";
 import { defaultTurnModes } from "@/lib/canonical-chat-selection";
 import { supportedAttachmentKinds } from "@/lib/chat-attachments";
-import { chatDraftKey } from "@/lib/chat-drafts";
 import { useBotChat } from "@/lib/queries/use-bot-chat";
 import { useCanonicalChatDetail } from "@/lib/queries/use-canonical-chat-detail";
 import { useMarkChatRead } from "@/lib/queries/use-mark-chat-read";
@@ -23,6 +23,7 @@ import { useChatProviderCatalog } from "@/lib/queries/use-chat-provider-catalog"
 import { useComposerSpeech } from "@/lib/speech/use-composer-speech";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 import { useChatComposer } from "@/lib/use-chat-composer";
+import { useChatQueue } from "@/lib/use-chat-queue";
 import { useSessionTokenWarmup } from "@/lib/use-session-token-warmup";
 
 import {useNativeRoutineMessages} from "./schedules/use-routine-messages";
@@ -75,10 +76,7 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
 
   const { selection, turnModes } = agentTurnSetup({ agent, fromTemplate: Boolean(botChat.snapshot), detail, catalog });
   const attachmentKinds = supportedAttachmentKinds(catalog, selection);
-  const {
-    draft, setDraft, attachments, addAttachments, removeAttachment, attachmentRoom, unreadableAttachments, attachmentNotice, matrixAttachmentScope,
-    sentAttachments, canSend, send, isSending, optimisticMessages, retrySend, editUnsent,
-  } = useChatComposer({
+  const composer = useChatComposer({
     scope: computer ? `${userId ?? ""}:${computer.handle}:${computer.runtimeSlot}` : null,
     activeChatId: chatId,
     detail,
@@ -90,9 +88,14 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
     attachmentKinds,
     // Without a chat id a send would start a new chat, which is not this
     // agent's; a chat is sent to at the revision it was read at; and the
-    // computer refuses a turn while another runs.
+    // computer refuses a turn while another runs, which the queue is for.
     disabled: readOnly || chatId === null || !detail || activeChatRun(detail) !== undefined,
   });
+  const {
+    draft, setDraft, attachments, addAttachments, removeAttachment, attachmentRoom, unreadableAttachments, attachmentNotice, matrixAttachmentScope,
+    sentAttachments, isSending, optimisticMessages, retrySend, editUnsent,
+  } = composer;
+  const queue = useChatQueue({ chatId, detail, composer, selection, turnModes, disabled: readOnly || !detail });
 
   const { messages:threadMessages, running, onStop, renderRequest, renderResults, renderComputerPhoto } = useChatThread({
     chatId,
@@ -118,12 +121,9 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
     warmSessionToken();
   }, [setDraft, warmSessionToken]);
 
-  const speech = useComposerSpeech({
-    draftKey: chatDraftKey(chatId),
-    draft,
-    onChangeDraft: handleDraftChange,
-    enabled: signedIn,
-  });
+  const { queued, composer: sendProps } = chatQueueProps(queue, { enabled: signedIn && !readOnly });
+  const { draftKey, ...input } = composerInput(queue, { chatId, draft, onChangeDraft: handleDraftChange });
+  const speech = useComposerSpeech({ draftKey, ...input, enabled: signedIn });
 
   const interactions = botChat.snapshot?.interactions ?? NO_INTERACTIONS;
 
@@ -152,13 +152,13 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
         onConnectUrl={openConsentPage}
       />
     ) : null}<NativeRoutineMessageReadNotice failed={routineMessages.failed} incomplete={routineMessages.incomplete} loading={routineMessages.loading} retry={routineMessages.retry}/></> : null,
+    /** The messages waiting for their turn. */
+    queued,
     composer: {
-      draft,
-      onChangeDraft: handleDraftChange,
+      ...input,
+      ...sendProps,
       editable: signedIn && !readOnly,
       onFocus: warmSessionToken,
-      canSend: canSend && signedIn && !readOnly,
-      onSend: send,
       running: busy,
       onStop,
       speech,

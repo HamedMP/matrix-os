@@ -1,9 +1,7 @@
 import type { CanonicalChatDetailResponse, CanonicalChatModelSelection } from "@matrix-os/contracts";
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
-import { newerChatDetail } from "@/lib/canonical-chat-content";
 import {
   editedQueueParts, hasArrived, hasSteeredMessage, lastMessageSeq, movedQueueOrder, queuedMessages, steerTarget, withQueueOrder,
   type QueuedMessage,
@@ -17,11 +15,9 @@ import {
   type ChatQueueState, type ChatQueueWork, type OutgoingMessage, type QueueAction,
 } from "@/lib/chat-queue-state";
 import { tapHaptic, warningHaptic } from "@/lib/haptics";
-import { attachmentParts, uploadAttachments } from "@/lib/queries/chat-attachment-uploads";
-import { useActiveGateway } from "@/lib/queries/use-active-gateway";
-import { canonicalChatRequestId, mobileQueryKeys } from "@/lib/requests";
+import { useQueuedChats } from "@/lib/queries/use-queued-chats";
+import { canonicalChatRequestId } from "@/lib/requests";
 import type { TurnModes, useChatComposer } from "@/lib/use-chat-composer";
-import { useLatestGetToken } from "@/lib/use-latest-get-token";
 
 const NO_MESSAGES: QueuedMessage[] = [];
 
@@ -50,10 +46,7 @@ function failureOf(error: unknown): ChatQueueFailure {
  * the person has opened another chat is told in the chat it belongs to.
  */
 export function useChatQueue({ chatId, detail, composer, selection, turnModes, disabled }: ChatQueueOptions) {
-  const queryClient = useQueryClient();
-  const getToken = useLatestGetToken();
-  const { userId, computer, computerKey, gatewayUrl } = useActiveGateway();
-  const scope = computer ? `${userId}:${computerKey}` : null;
+  const { scope, queuedChat, putAttachments } = useQueuedChats();
   const [stored, setState] = useState<ChatQueueState>({ scope, epoch: 0, chats: {} });
   const state = forScope(stored, scope);
   if (state !== stored) setState(state);
@@ -75,22 +68,6 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     void task().finally(() => underway.current.delete(name));
   }, []);
 
-  const queuedChat = useCallback((id: string): QueuedChat => {
-    if (!gatewayUrl) throw new ChatQueueError("rejected");
-    const key = mobileQueryKeys.canonicalChatDetail(userId, computerKey, id);
-    return {
-      chatId: id, gatewayUrl, token: getToken,
-      current: () => queryClient.getQueryData<CanonicalChatDetailResponse>(key),
-      show: (change) => {
-        queryClient.setQueryData<CanonicalChatDetailResponse>(key, (current) => current && change(current));
-        void queryClient.invalidateQueries({ queryKey: key });
-      },
-      received: (snapshot) => {
-        queryClient.setQueryData<CanonicalChatDetailResponse>(key, (current) => newerChatDetail(current, snapshot));
-      },
-    };
-  }, [queryClient, getToken, userId, computerKey, gatewayUrl]);
-
   // The computer takes no queued message in a chat shared with others.
   const available = !detail?.record.chat.collaboration;
   const queueable = available && chatId !== null && detail !== null;
@@ -99,7 +76,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   const { outgoing, change, order, edit } = work;
   // Whatever is tapped next, a message that may have arrived is asked about first, in the same words and under the same id.
   const unconfirmed = outgoing?.status === "unconfirmed" && sameContent(outgoing, content) ? outgoing : null;
-  const isSending = outgoing?.status === "sending";
+  const isSending = outgoing !== null && outgoing.status === "sending";
   const ready = queueable && sendable && !disabled && !isSending && edit === null;
   const throughQueue = queueable && (activeChatRun(detail) !== undefined || unconfirmed !== null);
   const target = queueable && edit === null ? steerTarget(detail) : null;
@@ -131,9 +108,8 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
         const chat = queuedChat(id);
         const parts = [
           ...(message.text ? [{ type: "text" as const, text: message.text }] : []),
-          ...attachmentParts(message.attachments, { gatewayUrl: chat.gatewayUrl, userId }),
+          ...await putAttachments(message.attachments),
         ];
-        await uploadAttachments(getToken, chat.gatewayUrl, message.attachments);
         if (message.evidence) {
           message = { ...message, evidence: { ...message.evidence, parts } };
           await steerMessage(chat, { clientRequestId: message.requestId, evidence: message.evidence!, repeated });
@@ -268,7 +244,8 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     /** Send stays beside Stop during a run. */
     sendsDuringRun: available,
     canSend,
-    isSending,
+    /** How the message on its way was sent, while it is. */
+    sending: isSending ? outgoing.kind : null,
     send: () => { if (throughQueue) deliver("queue"); else if (canSend) sendNow(); },
     /** The working run takes messages, so Steer is offered. */
     steerable: target !== null,
@@ -284,6 +261,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     editing: edit && chatId ? {
       queuedTurnId: edit.queuedTurnId,
       text: edit.text,
+      hasAttachments: messages.find((message) => message.id === edit.queuedTurnId)?.hasAttachments ?? false,
       setText: (text: string) => update(chatId, (current) => ({ edit: current.edit && { ...current.edit, text, notice: null } })),
       canSave: editedParts !== null && change === null,
       isSaving: change?.action === "edit",

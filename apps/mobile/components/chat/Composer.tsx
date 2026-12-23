@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from "react";
 import { Platform, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
-import { IconButton, SendIcon, StopIcon } from "@/components/ui";
+import { Button, IconButton, SendIcon, StopIcon } from "@/components/ui";
 import type { ComposerAttachment } from "@/lib/chat-attachments";
 import { isComposerSpeechBusy, type ComposerSpeech } from "@/lib/speech/composer-speech";
 
@@ -22,6 +22,15 @@ const SPEECH_PLACEHOLDERS: Partial<Record<ComposerSpeech["phase"], string>> = {
   transcribing: "Transcribing into an editable draft...",
 };
 
+export interface ComposerEditing {
+  id: string;
+  hasAttachments: boolean;
+  canSave: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onCancel: () => void;
+}
+
 export interface ComposerProps {
   inputRef?: Ref<TextInputInstance>;
   draft: string;
@@ -34,10 +43,20 @@ export interface ComposerProps {
   onBlur?: () => void;
   canSend: boolean;
   onSend: () => void;
-  /** A turn is running: the send button becomes a stop button. */
+  /** A turn is running: a stop button takes the send button's place, or stands beside it with `duringRun`. */
   running?: boolean;
   /** Stops the running turn. Left out while there is no run to stop yet. */
   onStop?: () => void;
+  /** Sending goes on while a turn runs: `onSend` then sends for the turn after it. */
+  duringRun?: {
+    /** Adds the message to the running turn instead. Left out where the agent takes none. */
+    onSteer?: () => void;
+    canSteer: boolean;
+  };
+  /** The message is on its way: to wait for the next turn, or into the running one. */
+  sending?: "queue" | "steer" | null;
+  /** The input holds the words of a message already queued, in place of the draft. */
+  editing?: ComposerEditing;
   /** The photos and files waiting to go with the message, in a row above the input. */
   attachments?: readonly ComposerAttachment[];
   onRemoveAttachment?: (id: string) => void;
@@ -69,6 +88,9 @@ export function Composer({
   onSend,
   running = false,
   onStop,
+  duringRun,
+  sending = null,
+  editing,
   attachments,
   onRemoveAttachment,
   attachmentNotice,
@@ -88,10 +110,15 @@ export function Composer({
   return (
     <View testID="composer" style={[styles.wrap, keyboardOpen && styles.wrapOnKeyboard]}>
       <View testID="composer-card" style={styles.card}>
-        {attachments && onRemoveAttachment ? (
+        {editing ? (
+          <Text style={styles.editingNote}>
+            {editing.hasAttachments ? "Editing a queued message. Its attachments stay." : "Editing a queued message"}
+          </Text>
+        ) : null}
+        {!editing && attachments && onRemoveAttachment ? (
           <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} />
         ) : null}
-        {attachmentNotice ? (
+        {!editing && attachmentNotice ? (
           <Text testID="composer-attachment-notice" accessibilityRole="alert" style={styles.attachmentNotice}>
             {attachmentNotice}
           </Text>
@@ -113,8 +140,10 @@ export function Composer({
         ) : null}
         {/* Return starts a new line; only the button sends. */}
         <TextInput
+          // A queued message gets an input of its own, which takes the cursor.
+          key={editing ? editing.id : "draft"}
           ref={inputRef}
-          accessibilityLabel="Message Matrix"
+          accessibilityLabel={editing ? "Queued message" : "Message Matrix"}
           multiline
           value={draft}
           onChangeText={handleChangeText}
@@ -126,12 +155,17 @@ export function Composer({
           selectionColor={Platform.OS === "ios" ? colors.success : undefined}
           cursorColor={colors.success}
           editable={editable}
-          autoFocus={autoFocus}
+          autoFocus={autoFocus || Boolean(editing)}
           style={styles.input(minHeightNudge)}
         />
+        {running && duringRun && !editing && (canSend || sending) ? (
+          <DuringRunRow {...duringRun} busy={sending === "steer"} waiting={isComposerSpeechBusy(speech)} />
+        ) : null}
         <View testID="composer-toolbar" style={styles.toolbar}>
           <View testID="composer-toolbar-leading" style={styles.leading}>
-            {speechStatus ? <SpeechToolbarStatus speech={speechStatus} /> : (
+            {speechStatus ? <SpeechToolbarStatus speech={speechStatus} /> : editing ? (
+              <Button variant="outline" label="Cancel" disabled={editing.saving} onPress={editing.onCancel} />
+            ) : (
               <>
                 {addControl}
                 {modelControl}
@@ -140,7 +174,8 @@ export function Composer({
           </View>
           <View testID="composer-toolbar-trailing" style={styles.trailing}>
             {speech ? <SpeechButton speech={speech} disabled={!editable} /> : null}
-            <PrimaryAction speech={speech} running={running} onStop={onStop} canSend={canSend} onSend={onSend} />
+            <PrimaryAction speech={speech} running={running} onStop={onStop} canSend={canSend} onSend={onSend}
+              sendsDuringRun={duringRun !== undefined} sending={sending === "queue"} editing={editing} />
           </View>
         </View>
       </View>
@@ -148,16 +183,37 @@ export function Composer({
   );
 }
 
+/** With something to send during a run: when Send would send it, and the way to send it into the run. */
+function DuringRunRow({ onSteer, canSteer, busy, waiting }: {
+  onSteer?: () => void;
+  canSteer: boolean;
+  busy: boolean;
+  waiting: boolean;
+}) {
+  return (
+    <View testID="composer-during-run" style={styles.duringRun}>
+      <Text style={styles.duringRunNote}>Sends when the agent finishes</Text>
+      {onSteer ? (
+        <Button variant="outline" label="Steer now" loading={busy} disabled={!busy && (!canSteer || waiting)} onPress={onSteer} />
+      ) : null}
+    </View>
+  );
+}
+
 /**
- * The round button at the end of the toolbar: it finishes a recording, stops a
- * running turn, or sends. The message waits while dictation is filling it.
+ * The end of the toolbar: it finishes a recording, stops a running turn, sends,
+ * or saves the queued message being edited. The message waits while dictation
+ * is filling it.
  */
-function PrimaryAction({ speech, running, onStop, canSend, onSend }: {
+function PrimaryAction({ speech, running, onStop, canSend, onSend, sendsDuringRun, sending, editing }: {
   speech: ComposerSpeech | undefined;
   running: boolean;
   onStop: (() => void) | undefined;
   canSend: boolean;
   onSend: () => void;
+  sendsDuringRun: boolean;
+  sending: boolean;
+  editing: ComposerEditing | undefined;
 }) {
   const { theme } = useUnistyles();
   const { colors, radius, size } = theme.v2;
@@ -179,27 +235,39 @@ function PrimaryAction({ speech, running, onStop, canSend, onSend }: {
       />
     );
   }
-  if (running) {
-    return (
-      <IconButton
-        {...actionButton}
-        accessibilityLabel="Stop"
-        icon={StopIcon}
-        iconSize={STOP_ICON_SIZE}
-        disabled={!onStop}
-        onPress={onStop}
-      />
-    );
-  }
+  const besideStop = sendsDuringRun || editing !== undefined;
   return (
-    <IconButton
-      {...actionButton}
-      accessibilityLabel="Send message"
-      icon={SendIcon}
-      iconSize={TOOLBAR_ICON_SIZE}
-      disabled={!canSend || isComposerSpeechBusy(speech)}
-      onPress={onSend}
-    />
+    <>
+      {running ? (
+        <IconButton
+          {...actionButton}
+          {...(besideStop ? { backgroundColor: colors.card, iconColor: colors.textDefault } : null)}
+          accessibilityLabel="Stop"
+          icon={StopIcon}
+          iconSize={STOP_ICON_SIZE}
+          disabled={!onStop}
+          onPress={onStop}
+        />
+      ) : null}
+      {editing ? (
+        <Button
+          label="Save"
+          loading={editing.saving}
+          disabled={!editing.saving && (!editing.canSave || isComposerSpeechBusy(speech))}
+          onPress={editing.onSave}
+        />
+      ) : !running || sendsDuringRun ? (
+        <IconButton
+          {...actionButton}
+          accessibilityLabel="Send message"
+          icon={SendIcon}
+          iconSize={TOOLBAR_ICON_SIZE}
+          loading={sending}
+          disabled={!canSend || isComposerSpeechBusy(speech)}
+          onPress={onSend}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -223,6 +291,24 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.v2.colors.textSubtle,
     paddingTop: theme.v2.space[8],
     paddingHorizontal: theme.v2.space[14],
+  },
+  editingNote: {
+    ...theme.v2.text.footnote,
+    color: theme.v2.colors.textSubtle,
+    paddingTop: theme.v2.space[10],
+    paddingHorizontal: theme.v2.space[14],
+  },
+  duringRun: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.v2.space[8],
+    paddingHorizontal: theme.v2.space[14],
+    paddingBottom: theme.v2.space[8],
+  },
+  duringRunNote: {
+    ...theme.v2.text.footnote,
+    flex: 1,
+    color: theme.v2.colors.textSubtle,
   },
   // The card's top and side padding, and the space above the toolbar, belong
   // to the input so that a tap anywhere in them focuses it. It is one line

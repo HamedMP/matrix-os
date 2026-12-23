@@ -24,6 +24,7 @@ import {
   type RememberedComposerChoice,
 } from "@/lib/remembered-composer-choice";
 import { useChatComposer } from "@/lib/use-chat-composer";
+import { useChatQueue } from "@/lib/use-chat-queue";
 
 import { activeChatRun } from "./chat-screen-state";
 import { newChatSelection } from "./new-chat-selection";
@@ -93,7 +94,7 @@ function useActiveChatState() {
   // An open chat is sent to at the revision it was read at, so nothing is
   // sent to it before it has been read -- nor while a run is active, which
   // the computer would refuse. Holding sends back holds Retry of a message
-  // that was not sent as well as the Send button.
+  // that was not sent. The Send button goes through the queue meanwhile.
   const chatUnread = activeChatId !== null && !detail;
   const runActive = activeChatRun(detail) !== undefined;
   const { chats } = useCanonicalChats();
@@ -142,6 +143,9 @@ function useActiveChatState() {
     // The selection is not final until the provider catalog has loaded.
     disabled: providerCatalogLoading || chatUnread || runActive,
   });
+  const queue = useChatQueue({
+    chatId: activeChatId, detail, composer, selection, turnModes, disabled: providerCatalogLoading || chatUnread,
+  });
 
   // Another screen can ask for text in the new chat's composer, as "Set up in
   // chat instead" does. It is taken once, and only by the new chat: while a
@@ -177,6 +181,8 @@ function useActiveChatState() {
     choosePermissionMode,
     attachmentKinds,
     composer,
+    /** The messages waiting for their turn, and sending while a run works. */
+    queue,
   };
 }
 
