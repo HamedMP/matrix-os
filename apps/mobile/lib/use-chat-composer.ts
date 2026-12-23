@@ -1,5 +1,5 @@
 import type { CanonicalChatDetailResponse, CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import {
   isOptimisticMessageDelivered,
@@ -192,15 +192,16 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
   };
 }
 
+/** How long an input may go on reporting words that were just taken out of it. */
+const LATE_INPUT_MS = 500;
+
 /**
  * What is left of a draft once `sent` has gone out of it: nothing, or what was
  * typed after it meanwhile. A draft whose words were changed is kept whole.
  */
 function draftAfter(draft: string, sent: string): string {
   const typed = draft.trimStart();
-  if (!sent || !typed.startsWith(sent)) return draft;
-  const added = typed.slice(sent.length);
-  return added === added.trimStart() && added ? draft : added.trimStart();
+  return sent && typed.startsWith(sent) ? typed.slice(sent.length).trimStart() : draft;
 }
 
 /** Adds a message on its way, dropping the oldest delivered ones beyond the limit. Messages not sent are kept. */
@@ -355,9 +356,15 @@ export function useChatComposer({
   const { epoch, navigation, matrixGeneration } = state;
   const draftKey = chatDraftKey(activeChatId);
   const draft = state.drafts[draftKey] ?? "";
+  // An input that a key is pressed in as its text is replaced keeps the old text, and reports it with that key.
+  const takenOut = useRef<{ draftKey: string; text: string; until: number } | null>(null);
   const setDraft = useCallback((text: string) => {
+    const taken = takenOut.current;
+    const typed = taken?.draftKey === draftKey && Date.now() < taken.until ? draftAfter(text, taken.text) : text;
+    if (taken && typed !== text) taken.until = Date.now() + LATE_INPUT_MS;
     setState((current) => {
-      const drafts = writeChatDraft(current.drafts, draftKey, text);
+      const isLate = typed.startsWith(current.drafts[draftKey] ?? "");
+      const drafts = writeChatDraft(current.drafts, draftKey, isLate ? typed : text);
       return drafts === current.drafts ? current : { ...current, drafts };
     });
   }, [draftKey]);
@@ -540,9 +547,10 @@ export function useChatComposer({
   const takeAccepted = useCallback((chatId: string, accepted: {
     text: string; attachments: readonly ComposerAttachment[]; turnRequestId: string;
   }) => {
+    const key = chatDraftKey(chatId);
+    takenOut.current = { draftKey: key, text: accepted.text, until: Date.now() + LATE_INPUT_MS };
     setState((current) => {
       if (current.epoch !== epoch) return current;
-      const key = chatDraftKey(chatId);
       const sentIds = new Set(accepted.attachments.map((attachment) => attachment.id));
       return {
         ...current,

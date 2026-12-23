@@ -141,18 +141,37 @@ describe("Send while the agent works", () => {
     expect(paths()).toEqual(["POST /queued-turns"]);
   });
 
-  it("leaves what was typed meanwhile", async () => {
+  it.each(["\nThen trains", "Then trains"])("leaves what was typed meanwhile (%j)", async (added) => {
     const chat = await openChat(chatDetail());
     const answer = later();
     gateway.on("POST", "/queued-turns", answer.script);
     type(chat, "And a hotel");
     act(() => { chat.result.current.queue.send(); });
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
-    type(chat, "And a hotel\nThen trains");
+    type(chat, `And a hotel${added}`);
 
     await answer.answer(accept(gateway.sent[0]!.body));
 
     await waitFor(() => expect(draftOf(chat)).toBe("Then trains"));
+  });
+
+  it("does not take sent words back from an input that was typed in as they went out", async () => {
+    const chat = await openChat(chatDetail());
+    gateway.on("POST", "/queued-turns", accept);
+    type(chat, "No");
+    act(() => { chat.result.current.queue.send(); });
+    await waitFor(() => expect(draftOf(chat)).toBe(""));
+
+    // The input had a key pressed before it was cleared, so it reports its old text with that key.
+    type(chat, "Not");
+    type(chat, "Noth");
+    expect(draftOf(chat)).toBe("th");
+
+    const now = Date.now();
+    jest.spyOn(Date, "now").mockReturnValue(now + 5_000);
+    type(chat, "");
+    type(chat, "Notes");
+    expect(draftOf(chat)).toBe("Notes");
   });
 
   it("sends the same request again after no answer, also once the run has ended", async () => {
@@ -366,7 +385,7 @@ describe("the queue", () => {
     act(() => { chat.result.current.queue.queued.onDelete("qturn_one"); });
 
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("This message has already started.", "error"));
-    expect(labels(chat)).toEqual(["B", "C"]);
+    await waitFor(() => expect(labels(chat)).toEqual(["B", "C"]));
   });
 
   it("moves a queued message into the run, repeating the same request after no answer", async () => {
