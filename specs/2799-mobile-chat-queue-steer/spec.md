@@ -50,7 +50,7 @@ Drag to reorder, referencing agents, chats or drives from the mobile composer, s
 ## Acceptance checks
 
 1. During a run, Send adds a row and the reply continues; the row runs next and appears once in the chat.
-2. Steer now adds the message to the current run. It is absent for an agent that cannot be steered.
+2. Steer now adds the message to the current run and scrolls to it. It is absent for an agent that cannot be steered.
 3. Edit, Move, Delete and Steer on a row work, and show on another device.
 4. With the connection cut during Send, the words stay, and sending again leaves one message on the server.
 5. A run that ends as Send is pressed still delivers the message once.

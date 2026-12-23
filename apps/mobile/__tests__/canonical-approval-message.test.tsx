@@ -225,7 +225,7 @@ it("refreshes other native cards after confirmed Undo even when Chat records are
   const items = ["first", "second"].map(id => ({ id, role: "system", text: "Use Matrix Browser", toolCalls: [], activities: [], isRunning: false, createdAt: 0,
     approval: { ...approval, approvalId: id, allowedDecisions: [...approval.allowedDecisions], browserApproval: lifecycle } })) as TranscriptMessage[];
   function Cards() {
-    const thread = useChatThread({ chatId: props.chatId, detail: null, gatewayUrl: props.gatewayUrl, refresh, optimisticMessages: [] });
+    const thread = useChatThread({ chatId: props.chatId, detail: null, gatewayUrl: props.gatewayUrl, refresh, optimisticMessages: [], steeredId: undefined });
     return <>{items.map(thread.renderRequest)}</>;
   }
   render(<Cards/>);

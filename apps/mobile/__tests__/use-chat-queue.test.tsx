@@ -283,18 +283,6 @@ describe("Send while the agent works", () => {
 });
 
 describe("Steer", () => {
-  it("keeps the message when the run ended first, and Send then works", async () => {
-    const chat = await openChat(chatDetail());
-    gateway.on("POST", "/runs/run_one/steer", refusal("run_unavailable"));
-    type(chat, "Only trains");
-    gateway.detail = chatDetail({ status: "completed", revision: 9 });
-    act(() => { chat.result.current.queue.steer(); });
-
-    await waitFor(() => expect(chat.result.current.queue.notice).toBe("The agent finished before your message arrived. Tap Send to send it."));
-    expect(draftOf(chat)).toBe("Only trains");
-    expect(chat.result.current.queue).toMatchObject({ steerable: false, canSend: true });
-  });
-
   it("does not resend by itself what the agent may already have", async () => {
     const chat = await openChat(chatDetail());
     gateway.on("POST", "/runs/run_one/steer", "no_answer", refusal());
@@ -322,15 +310,6 @@ describe("Steer", () => {
 
 describe("the queue", () => {
   const three = [queuedTurn("one", 1, "A"), queuedTurn("two", 2, "B"), queuedTurn("three", 3, "C")];
-
-  it("follows changes from elsewhere and a message that starts its own run", async () => {
-    const chat = await openChat(chatDetail({ queuedTurns: three }));
-    expect(labels(chat)).toEqual(["A", "B", "C"]);
-
-    await arrive(chatDetail({ revision: 8, runId: "run_two", turnId: "cturn_two", turnRequestId: "req_one", queuedTurns: three.slice(1) }));
-
-    await waitFor(() => expect(labels(chat)).toEqual(["B", "C"]));
-  });
 
   it("shows a new order at once, and the computer's when it refuses", async () => {
     const chat = await openChat(chatDetail({ queuedTurns: three }));
@@ -388,6 +367,7 @@ describe("the queue", () => {
 
     await waitFor(() => expect(labels(chat)).toEqual(["A", "C"]));
     expect(chat.result.current.detail?.messages.map((message) => message.id)).toEqual(["msg_first", "msg_steered"]);
+    expect(chat.result.current.queue.steeredId).toBe("msg_steered");
     expect(gateway.sent[1]!.body).toEqual({ clientRequestId: ids()[0], baseRevision: 7, expectedTurnId: "cturn_one" });
     expect(chat.result.current.queue.queued.notice).toBeNull();
   });

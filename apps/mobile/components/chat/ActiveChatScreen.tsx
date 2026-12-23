@@ -58,6 +58,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     refresh,
     optimisticMessages,
     sentAttachments,
+    steeredId: queue.steeredId,
   });
   const busy = isSending || running;
   const { queued, composer: sendProps } = chatQueueProps(queue, { enabled: isConnected });

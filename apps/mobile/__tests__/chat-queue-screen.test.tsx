@@ -37,6 +37,7 @@ jest.mock("@/lib/queries/use-chat-provider-catalog", () => ({
 }));
 
 import React from "react";
+import { FlatList } from "react-native";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -92,7 +93,8 @@ it("queues a message during a run, and lists it above the composer", async () =>
   expect(gateway.sent.map((request) => request.path)).toEqual(["/queued-turns"]);
 });
 
-it("puts a message into the run with Steer now", async () => {
+it("puts a message into the run with Steer now, and shows it in the chat", async () => {
+  const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
   await openChat(chatDetail());
   gateway.on("POST", "/runs/run_one/steer", () => {
     const message = steeredMessage("Only trains");
@@ -104,6 +106,7 @@ it("puts a message into the run with Steer now", async () => {
   await press("Steer now");
 
   await waitFor(() => expect(input().props.value).toBe(""));
+  expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
   expect(gateway.sent).toMatchObject([
     { path: "/runs/run_one/steer", body: { expectedTurnId: "cturn_one", parts: [{ type: "text", text: "Only trains" }] } },
   ]);

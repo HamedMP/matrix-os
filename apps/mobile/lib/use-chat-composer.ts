@@ -514,15 +514,12 @@ export function useChatComposer({
   const sendable = !sendUnready && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
   const canSend = sendable && !disabled;
 
-  // Reuse the idempotency keys of a failed send whose text went back to the
-  // composer when the same text is sent again in the same chat -- if the
-  // first attempt's admission succeeded server-side but its response was
-  // lost, retrying with fresh IDs would create a second chat and run (and
-  // bill) the prompt again. A new chat retried under a different project is
-  // not the same send: its creation key would bring back the chat made in
-  // the old project. Nor is the same text with other attachments: the
-  // computer would answer the retried request as the message it first
-  // admitted.
+  // A failed send whose text went back to the composer keeps its idempotency
+  // keys when the same message is sent again in the same chat: if it was
+  // admitted and only the response was lost, fresh IDs would create a second
+  // chat and run (and bill) the prompt again. Under another project, or with
+  // other attachments, it is not the same send, and the old keys would bring
+  // back the first chat or message.
   const sentBefore = useMemo(() => state.failed.find((failed) => (
     failed.chatId === activeChatId && failed.projectId === projectId && failed.text === draft.trim()
     && sameAttachments(failed.attachments, attachments)

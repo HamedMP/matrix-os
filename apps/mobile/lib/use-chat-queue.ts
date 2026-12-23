@@ -112,7 +112,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
         ];
         if (message.evidence) {
           message = { ...message, evidence: { ...message.evidence, parts } };
-          await steerMessage(chat, { clientRequestId: message.requestId, evidence: message.evidence!, repeated });
+          update(id, { steeredId: await steerMessage(chat, { clientRequestId: message.requestId, evidence: message.evidence!, repeated }) });
         } else {
           await queueMessage(chat, {
             clientRequestId: message.requestId, parts, selection: message.sentWith.selection, ...message.sentWith.turnModes,
@@ -158,12 +158,14 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   };
 
   const steerQueued = (queuedTurnId: string) => {
-    if (!target) return;
+    if (!chatId || !target) return;
     const sentAs = work.steers[queuedTurnId];
     const clientRequestId = sentAs ?? canonicalChatRequestId();
     const { [queuedTurnId]: _answered, ...others } = work.steers;
     changeQueue(queuedTurnId, "steer", {
-      run: (chat) => steerQueuedMessage(chat, { clientRequestId, queuedTurnId, target, repeated: sentAs !== undefined }),
+      run: async (chat) => update(chatId, {
+        steeredId: await steerQueuedMessage(chat, { clientRequestId, queuedTurnId, target, repeated: sentAs !== undefined }),
+      }),
       done: { steers: others },
       failed: (failure, message) => ({
         listNotice: { queuedTurnId, message },
@@ -260,6 +262,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     steerable: target !== null,
     canSteer,
     steer: () => deliver("steer"),
+    steeredId: work.steeredId,
     /** Why what is in the composer did not go out. */
     notice: notice && sameContent(notice.about, content) ? notice.message : null,
     /** The queued message being changed in the composer, in place of the draft. */

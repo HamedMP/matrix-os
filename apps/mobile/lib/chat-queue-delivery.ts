@@ -118,7 +118,7 @@ interface SteerRequest {
   repeated: boolean;
 }
 
-/** Sends one steering request. It is never sent anywhere else, and never again by itself. */
+/** Sends one steering request, never anywhere else and never again by itself. Gives the message's id in the chat when the answer had it. */
 async function steer(chat: QueuedChat, { target, repeated, request, show, isDone }: {
   target: SteerTarget;
   repeated: boolean;
@@ -126,19 +126,19 @@ async function steer(chat: QueuedChat, { target, repeated, request, show, isDone
   show: (detail: CanonicalChatDetailResponse, answer: CanonicalChatRunSteeringResponse) => CanonicalChatDetailResponse;
   /** The chat shows that the message is in it, whatever became of the answer. */
   isDone: (detail: CanonicalChatDetailResponse) => boolean;
-}): Promise<void> {
+}): Promise<string | undefined> {
   let verdict: Verdict;
   try {
     const answer = await request();
     chat.show((current) => show(current, answer));
-    return;
+    return answer.message.id;
   } catch (error: unknown) {
     if (error instanceof SteerNotDeliveredError) throw new ChatQueueError("not_delivered");
     verdict = verdictOf(error);
   }
   if (verdict === "rejected") throw new ChatQueueError("rejected");
   const detail = await readChat(chat);
-  if (detail && isDone(detail)) return;
+  if (detail && isDone(detail)) return undefined;
   if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
   if (repeated) throw new ChatQueueError("maybe_delivered");
   throw new ChatQueueError(detail && activeChatRun(detail)?.turnId !== target.turnId ? "run_ended" : "not_steerable");
@@ -147,7 +147,7 @@ async function steer(chat: QueuedChat, { target, repeated, request, show, isDone
 /** Adds a message to the run that is working. */
 export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence, repeated }: SteerRequest & { evidence: SteerEvidence }) {
   const { target, parts } = evidence;
-  await steer(chat, {
+  return steer(chat, {
     target, repeated,
     request: () => steerChatRun(chat.token, chat.gatewayUrl, chat.chatId, target.runId, { clientRequestId, expectedTurnId: target.turnId, parts }),
     show: (detail, answer) => withSteeredMessage(detail, answer),
@@ -157,7 +157,7 @@ export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence
 
 /** Moves a queued message into the run that is working. Unless the run takes it, it stays in the queue. */
 export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: SteerRequest & { queuedTurnId: string; target: SteerTarget }) {
-  await steer(chat, {
+  return steer(chat, {
     target, repeated,
     request: () => steerQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, target.runId, queuedTurnId, {
       clientRequestId, baseRevision: chat.current()?.record.chat.revision ?? 0, expectedTurnId: target.turnId,

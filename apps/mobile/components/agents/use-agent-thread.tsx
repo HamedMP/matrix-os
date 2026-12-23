@@ -104,6 +104,7 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
     refresh,
     optimisticMessages,
     sentAttachments,
+    steeredId: queue.steeredId,
   });
   const routineMessages=useNativeRoutineMessages(chatId,Boolean(showRoutineHistory||agent?.recipeRef));
   const messages=useMemo(()=>routineMessageTimeline(threadMessages,routineMessages.occurrences,

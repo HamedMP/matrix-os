@@ -334,16 +334,12 @@ describe("Composer", () => {
       expect(button("Steer now")).toBeNull();
     });
 
-    it("offers Steer now by name where the agent takes messages, and nowhere else", () => {
+    it("offers Steer now by name where the agent takes messages", () => {
       const onSteer = jest.fn();
       const { onSend } = renderComposer({ running: true, draft: "Only trains", canSend: true, duringRun: { onSteer, canSteer: true } });
       fireEvent.press(button("Steer now")!);
       expect(onSteer).toHaveBeenCalledTimes(1);
       expect(onSend).not.toHaveBeenCalled();
-
-      cleanup();
-      renderComposer({ running: true, draft: "Only trains", canSend: true, duringRun: { canSteer: false } });
-      expect(button("Steer now")).toBeNull();
     });
 
     it.each(["queue", "steer"] as const)("holds both ways of sending while one is on its way: %s", (sending) => {

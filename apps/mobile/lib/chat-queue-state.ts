@@ -45,6 +45,8 @@ export interface ChatQueueWork {
   listNotice: { queuedTurnId: string; message: string } | null;
   /** The request ids of queued messages that were steered without an answer. */
   steers: Readonly<Record<string, string>>;
+  /** The message that last joined a run from this phone. */
+  steeredId?: string | undefined;
   edit: QueueEdit | null;
 }
 

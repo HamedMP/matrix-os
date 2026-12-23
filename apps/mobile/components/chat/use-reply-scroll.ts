@@ -69,7 +69,8 @@ export function useReplyScroll(messages: TranscriptMessage[], chatId?: string | 
   const prompt = messages[promptIndex];
   const requestId = prompt?.turnRequestId;
   const promptKey = requestId ?? prompt?.id;
-  const sendingId = prompt?.delivery === "sending" ? promptKey : undefined;
+  // A message steered from here is in the chat by now. While its run works, what follows it is a reply to it all the same.
+  const sendingId = prompt?.delivery === "sending" || (prompt?.steeredHere && prompt.isRunning) ? promptKey : undefined;
   const runningReply = messages.findLast((message, index) =>
     index < anchorIndex && message.role === "assistant" && message.isRunning,
   );
