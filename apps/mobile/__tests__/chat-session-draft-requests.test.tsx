@@ -34,6 +34,8 @@ function Probe() {
     "new chat in project": () => session.startDraftChat("project_a"),
     "open chat": () => session.selectChat("chat_a"),
     "bind chat": () => session.bindDraftChatId("chat_b"),
+    "leave chat a": () => session.leaveChat("chat_a"),
+    "leave chat b": () => session.leaveChat("chat_b"),
   };
   return (
     <>
@@ -154,5 +156,25 @@ describe("the permission mode chosen on this phone", () => {
     view.rerender(<CanonicalChatSessionProvider><PermissionProbe /></CanonicalChatSessionProvider>);
 
     expect(screen.getByText("mode:none")).toBeTruthy();
+  });
+});
+
+describe("leaving a chat that was archived or deleted", () => {
+  afterEach(cleanup);
+
+  it("shows a blank draft without asking for the keyboard", () => {
+    render(<CanonicalChatSessionProvider><Probe /></CanonicalChatSessionProvider>);
+    press("open chat");
+    press("leave chat a");
+
+    expect(screen.getByText("draft:0:none")).toBeTruthy();
+  });
+
+  it("keeps the chat that was opened meanwhile", () => {
+    render(<CanonicalChatSessionProvider><Probe /></CanonicalChatSessionProvider>);
+    press("open chat");
+    press("leave chat b");
+
+    expect(screen.getByText("chat_a:0:none")).toBeTruthy();
   });
 });

@@ -30,6 +30,12 @@ interface CanonicalChatSessionContextValue {
    */
   startDraftChat: (projectId?: string | null) => void;
   /**
+   * Leaves the chat with this id, if it is the open one, for a blank draft: it
+   * was archived or deleted. Nobody asked for a new chat, so the keyboard stays
+   * down.
+   */
+  leaveChat: (id: string) => void;
+  /**
    * How many times `startDraftChat` has been called. The chat screen puts the
    * cursor in its composer when this changes: asking for a new chat is the
    * one thing that should open the keyboard without a tap on the composer.
@@ -74,6 +80,7 @@ const CanonicalChatSessionContext = createContext<CanonicalChatSessionContextVal
   activeChatId: null,
   selectChat: () => {},
   startDraftChat: () => {},
+  leaveChat: () => {},
   draftChatRequests: 0,
   bindDraftChatId: () => {},
   selectionOverride: null,
@@ -163,6 +170,10 @@ export function CanonicalChatSessionProvider({ children }: { children: ReactNode
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId, computerKey, userId, queryClient]);
 
+  // The chat open now, for an answer that arrives after another was opened.
+  const activeChatRef = useRef(activeChatId);
+  useEffect(() => { activeChatRef.current = activeChatId; }, [activeChatId]);
+
   const selectChat = useCallback((id: string) => {
     setActiveChatId(id);
     setSelectionOverride(null);
@@ -176,6 +187,14 @@ export function CanonicalChatSessionProvider({ children }: { children: ReactNode
     setPickedMode(null);
     setSelectedProjectId(projectId);
     setDraftChatRequests((count) => count + 1);
+  }, []);
+
+  const leaveChat = useCallback((id: string) => {
+    if (activeChatRef.current !== id) return;
+    setActiveChatId(null);
+    setSelectionOverride(null);
+    setPickedMode(null);
+    setSelectedProjectId(null);
   }, []);
 
   const bindDraftChatId = useCallback((id: string) => {
@@ -193,6 +212,7 @@ export function CanonicalChatSessionProvider({ children }: { children: ReactNode
       activeChatId,
       selectChat,
       startDraftChat,
+      leaveChat,
       draftChatRequests,
       bindDraftChatId,
       selectionOverride,
@@ -208,6 +228,7 @@ export function CanonicalChatSessionProvider({ children }: { children: ReactNode
       activeChatId,
       selectChat,
       startDraftChat,
+      leaveChat,
       draftChatRequests,
       bindDraftChatId,
       selectionOverride,
