@@ -235,7 +235,7 @@ export function createGoogleWorkspaceRuntime(options: {
       try {
         if (lease && performance.now() >= latestStart) throw new GoogleWorkspaceOAuthError("unavailable");
         if (lease && !provider.oauth.exchangeLinear) throw new GoogleWorkspaceOAuthError();
-        const result = lease && provider.oauth.exchangeLinear
+        const result: Awaited<ReturnType<typeof provider.oauth.exchange>> = lease && provider.oauth.exchangeLinear
           ? await provider.oauth.exchangeLinear(code, attempt.verifier, signal, async grant => {
               issued = encrypt("linear", grant, row.owner, "uncommitted");
               await store.recordLinearIssue(row.owner, lease, issued);
