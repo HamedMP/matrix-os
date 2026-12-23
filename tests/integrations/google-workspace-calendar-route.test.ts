@@ -20,7 +20,7 @@ it("uses an installed Calendar grant through consent and the selected-account ro
   const otherOwner = (await db.createUser({ clerkId: "user_other", handle: "other", displayName: "Other owner",
     email: "other@example.test", containerId: "container_other" })).id;
   const legacy = await db.connectService({ userId: owner, service: "google_calendar", pipedreamAccountId: "fixture_legacy_calendar",
-    accountLabel: "Work", scopes: [] });
+    accountLabel: "Work", accountEmail: "old-calendar@example.test", scopes: [] });
   const fetcher = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", fetcher);
   let enabled = false;
@@ -87,8 +87,29 @@ it("uses an installed Calendar grant through consent and the selected-account ro
     expect(retiredRead.status).toBe(409);
     expect(await retiredRead.json()).toEqual({ error: "Reconnect this account in Matrix to continue." });
     expect(fetcher).toHaveBeenCalledTimes(4);
-    fetcher.mockResolvedValueOnce(Response.json({ items: [] }));
+    // A gate only changes availability. It cannot transfer this label to the other Google account.
+    fetcher.mockImplementation(async () => Response.json({ items: [] }));
+    const labelOnly = async () => {
+      const patch = await app.request("/call", post({ ...write, connectionId: undefined }));
+      const list = await read();
+      expect([patch.status, list.status]).toEqual([409, 409]);
+      for (const response of [patch, list]) {
+        expect(await response.json()).toEqual({ error: "Integration account label is ambiguous" });
+      }
+    };
+    await labelOnly();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect((await app.request("/call", post(write))).status).toBe(200);
+    expect((await read(direct.id)).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    enabled = false;
+    await labelOnly();
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    enabled = true;
+    await db.updateAccountLabel(legacy.id, "Original");
     expect(await (await read()).json()).toMatchObject({ data: { items: [] } });
+    expect((await app.request("/call", post({ ...write, connectionId: undefined }))).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(8);
     expect((await db.getConnectedService(legacy.id))?.status).toBe("active");
     expect((await db.getUserById(owner))?.pipedream_external_id).toBeNull();
   } finally {
