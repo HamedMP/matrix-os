@@ -15,6 +15,10 @@ LABEL=${LABEL:-matrix-ci}
 SLOT_CPUS=${SLOT_CPUS:-8}
 SLOT_MEMORY=${SLOT_MEMORY:-28g}
 SLOT_TMP_SIZE=${SLOT_TMP_SIZE:-12g}
+# Other workloads share the host. The runner sets oom_score_adj 500 on job processes by default, so
+# earlyoom and the kernel would kill CI first; negative makes them prefer other processes. Never use
+# -1000: it would exempt a job from its own memory limit's OOM killer.
+SLOT_OOM_SCORE_ADJ=${SLOT_OOM_SCORE_ADJ:--500}
 JOB_TIMEOUT_SECONDS=${JOB_TIMEOUT_SECONDS:-7200}
 # A runner still waiting for a job after this long is deregistered and restarted, so the
 # container limit (idle wait plus JOB_TIMEOUT_SECONDS) always leaves a job its full timeout.
@@ -141,6 +145,7 @@ run_one_job() {
   # The matrix-ci-pool network's firewall allows only public IPv4 egress (firewall.sh); IPv6 is off.
   timeout --kill-after=60 $((IDLE_RECYCLE_SECONDS + JOB_TIMEOUT_SECONDS)) docker run --rm --name "$name" --network matrix-ci-pool \
     --cpuset-cpus "$(cpuset_for "$slot")" --memory "$SLOT_MEMORY" --memory-swap "$SLOT_MEMORY" \
+    --oom-score-adj "$SLOT_OOM_SCORE_ADJ" --env "PIPELINE_JOB_OOMSCOREADJ=$SLOT_OOM_SCORE_ADJ" \
     --pids-limit 8192 --shm-size 2g --cap-drop NET_RAW --sysctl net.ipv6.conf.all.disable_ipv6=1 \
     --mount type=volume,dst=/home/runner/_work --tmpfs "/tmp:rw,exec,nosuid,size=$SLOT_TMP_SIZE,mode=1777" \
     --env "RUNNER_JIT=$jit" \
