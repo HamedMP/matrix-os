@@ -1,10 +1,28 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { types } from "node:util";
 
-import { fileStat } from "../../../packages/gateway/src/file-ops";
+import { fileRename, fileStat } from "../../../packages/gateway/src/file-ops";
 import { fileSearch } from "../../../packages/gateway/src/file-search";
 import { listDirectory } from "../../../packages/gateway/src/files-tree";
+
+interface TrashModule {
+  fileDelete(home: string, path: string, options: { withUndo: boolean }): Promise<{ ok: boolean; status?: number }>;
+  trashList(home: string): Promise<{ entries: { originalPath: string }[] }>;
+  trashRestore(home: string, trashPath: string, entryId?: string): Promise<{ ok: boolean; status?: number }>;
+}
+// Required, not imported: its types need Node's, which the app is not checked with.
+const { fileDelete, trashList, trashRestore } = require("../../../packages/gateway/src/trash") as TrashModule;
+
+// Jest gives tests an `Error` of their own, so the gateway would not know a
+// missing file by the error that Node throws for it.
+Object.defineProperty(Error, Symbol.hasInstance, {
+  configurable: true,
+  value(this: unknown, value: unknown) {
+    return this === Error ? types.isNativeError(value) : Function.prototype[Symbol.hasInstance].call(this as () => void, value);
+  },
+});
 
 export const GATEWAY = "https://app.matrix-os.com/vm/alice";
 
@@ -35,8 +53,14 @@ export function fileComputer() {
     requests: [] as string[],
     /** Answers with this status instead; 0 gives no answer. */
     refuse: null as number | null,
+    /** Refuses only changes, with this status. */
+    refuseChanges: null as number | null,
+    /** Makes the next change, but its answer never arrives. */
+    loseNextAnswer: false,
     /** Holds back the answer to these searches until the promise resolves. */
     slowSearches: {} as Record<string, Promise<void>>,
+    /** Holds back every file read until the promise resolves. */
+    slowReads: undefined as Promise<void> | undefined,
     /** Requests that were called off. */
     aborted: [] as string[],
     /** Ends every search early, as the gateway does when it takes too long. */
@@ -48,10 +72,19 @@ export function fileComputer() {
     },
     remove(path: string) { rmSync(join(home, path), { recursive: true }); },
     exists: (path: string) => existsSync(join(home, path)),
+    read: (path: string) => readFileSync(join(home, path), "utf8"),
+    /** What is in the Trash, by the path it came from. */
+    trash: async () => (await trashList(home)).entries.map((entry) => entry.originalPath),
     dispose() { rmSync(root, { recursive: true, force: true }); },
   };
 
-  async function respond(url: URL): Promise<Response> {
+  async function change(route: string, body: Record<string, string>) {
+    if (route === "/api/files/rename") return fileRename(home, body.from!, body.to!);
+    if (route === "/api/files/delete") return fileDelete(home, body.path!, { withUndo: Boolean(body.withUndo) });
+    return trashRestore(home, body.trashPath!, body.entryId);
+  }
+
+  async function respond(url: URL, sent: unknown): Promise<Response> {
     const path = url.searchParams.get("path") ?? "";
     switch (url.pathname.replace(/^\/vm\/\w+/, "")) {
       case "/api/workspace/projects":
@@ -61,8 +94,20 @@ export function fileComputer() {
         return entries ? answer({ path, entries }) : answer({ error: "Invalid path" }, 400);
       }
       case "/api/files/stat": {
+        await computer.slowReads;
         const stat = await fileStat(home, path);
         return stat ? answer(stat) : answer({ error: "Not found" }, 404);
+      }
+      case "/api/files/rename":
+      case "/api/files/delete":
+      case "/api/files/trash/restore": {
+        if (computer.refuseChanges) return answer({ error: "Use the shared project route" }, computer.refuseChanges);
+        const result = await change(url.pathname.replace(/^\/vm\/\w+/, ""), JSON.parse(String(sent)));
+        if (computer.loseNextAnswer) {
+          computer.loseNextAnswer = false;
+          throw new TypeError("Network request failed");
+        }
+        return answer(result, result.ok ? 200 : result.status ?? 400);
       }
       case "/api/files/search": {
         const q = url.searchParams.get("q") ?? "";
@@ -97,7 +142,7 @@ export function fileComputer() {
     init?.signal?.addEventListener("abort", () => computer.aborted.push(request));
     if (computer.refuse === 0) throw new TypeError("Network request failed");
     if (computer.refuse) return answer({ error: "unavailable" }, computer.refuse);
-    return respond(url);
+    return respond(url, init?.body);
   });
   return computer;
 }

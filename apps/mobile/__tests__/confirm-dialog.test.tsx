@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
-import { Modal, Platform, TextInput, type TextInputInstance } from "react-native";
+import { Modal, Platform, ScrollView, TextInput, type TextInputInstance } from "react-native";
 
 import { ConfirmDialog, type ConfirmDialogProps } from "../components/ui/ConfirmDialog";
 
@@ -105,6 +105,36 @@ describe("ConfirmDialog", () => {
     expect(onChangeText).toHaveBeenCalledWith("build-2");
     fireEvent(field, "submitEditing");
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects all of the field's text as it opens, or only the part it is told to", () => {
+    const field = { accessibilityLabel: "New name", value: "plan.md", onChangeText: jest.fn() };
+    const view = renderDialog({ field });
+    expect(screen.getByLabelText("New name").props.selectTextOnFocus).toBe(true);
+    view.unmount();
+
+    renderDialog({ field: { ...field, selectTo: 4 } });
+    const input = screen.UNSAFE_getByType(TextInput);
+    // Jest's text field has no selection of its own.
+    const setSelection = jest.fn();
+    Object.assign(input.instance as object, { setSelection });
+    expect(input.props.selectTextOnFocus).toBe(false);
+    fireEvent(screen.getByLabelText("New name"), "focus");
+    expect(setSelection).toHaveBeenCalledWith(0, 4);
+  });
+
+  it("keeps the field and its error in view when large text makes the dialog taller than the screen", () => {
+    renderDialog({ field: { accessibilityLabel: "New name", value: "plan.md", onChangeText: jest.fn() }, error: "This name is taken." });
+    const content = screen.UNSAFE_getByType(ScrollView);
+    const scrollToEnd = jest.fn();
+    Object.assign(content.instance as object, { scrollToEnd });
+
+    fireEvent(content, "contentSizeChange", 320, 900);
+    expect(scrollToEnd).toHaveBeenCalledTimes(1);
+    // The keyboard took part of the screen.
+    fireEvent(content, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 200 } } });
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    expect(within(content).queryByText("Cancel")).toBeNull();
   });
 
   it("opens Android's keyboard once the dialog's own window takes input, not before", () => {

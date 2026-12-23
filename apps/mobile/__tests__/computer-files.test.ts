@@ -1,6 +1,7 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 
 import {
+  canChangeFile,
   computerFileRoute,
   isChatFileCode,
   isChatFileLink,
@@ -9,6 +10,8 @@ import {
   resolveChatFile,
   resolveDocumentLink,
 } from "@/lib/computer-files";
+
+import { canMutateBrowserEntry } from "../../../desktop/src/renderer/src/features/files/browser-entries";
 
 const MATRIX = { kind: "project", projectId: "proj_matrix" };
 const LAB_TREE = { kind: "worktree", projectId: "proj_lab", worktreeId: "wt_1" };
@@ -186,4 +189,21 @@ it("opens a file's screen under its own name", () => {
   });
   expect(computerFileRoute({ path: "a.md", projectId: "proj_lab", worktreeId: "wt_1" }).params)
     .toEqual({ name: "a.md", path: "a.md", projectId: "proj_lab", worktreeId: "wt_1" });
+});
+
+describe("canChangeFile", () => {
+  it.each([
+    "plan.md", "docs/plan.md", "data/my-app/list.json", "projects/site", "docs/system/notes.md", "docs/.env", "Agents", "system.md",
+  ])("allows %s", (path) => {
+    expect(canChangeFile(path)).toBe(true);
+    expect(canMutateBrowserEntry(path)).toBe(true);
+  });
+
+  it.each([
+    "", "system", "system/theme.json", "agents/one.md", ".env", ".trash/x", "data", "data/browser-profiles/a", "data/app-gallery-staging",
+    "data/app-gallery-staging/a", "docs\\plan.md", "docs//plan.md", "docs/a\nb.md",
+  ])("does not allow %j, like Desktop", (path) => {
+    expect(canChangeFile(path)).toBe(false);
+    expect(canMutateBrowserEntry(path)).toBe(false);
+  });
 });

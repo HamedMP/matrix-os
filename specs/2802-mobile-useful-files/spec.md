@@ -63,9 +63,10 @@ The server is the only truth: a change shows in the lists after the computer con
 | Search could not finish | "Other folders could not be searched." with Try again. Matches in the open folder stay |
 | Folder deleted elsewhere | "This folder could not be found." |
 | Name already taken, also when taken a moment ago (409) | The dialog says so and stays open |
-| Renamed or deleted elsewhere (404) | "This item no longer exists." The list is read again |
-| Rename or delete answer lost | The message says it could not be confirmed. The list is read again and shows what happened |
+| Renamed or deleted elsewhere (404) | "This file is no longer there." It leaves the list |
+| Rename or delete answer lost | The folder is read again and decides: a rename that was made counts as done, and a file still in its place can be tried again |
 | Undo refused because the place is taken (409) | "The original location is occupied or unavailable." The item stays in the Trash |
+| Undo did not reach the computer | "Could not restore from Trash." with Try again |
 | Another account or computer chosen meanwhile | The answer reaches only the lists of the account and computer it was sent for |
 
 **Known limit.** The gateway checks that a new name is free just before it renames. Two devices choosing the same name in the same instant could still collide. That needs a server change and is not part of this work.
