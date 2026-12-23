@@ -38,6 +38,8 @@ export interface AppStoreSubscriptionsTable {
   renewal_product_id: string | null;
   status: AppStoreSubscriptionStatus;
   expires_at: NullableTimestamp;
+  /** Purchase date of the transaction the state came from; with `expires_at`, it orders states. */
+  purchased_at: NullableTimestamp;
   grace_expires_at: NullableTimestamp;
   auto_renew: boolean;
   environment: AppStoreEnvironment;
@@ -81,6 +83,13 @@ export interface AppStoreNotificationsTable {
   outcome: 'applied' | 'unclaimed' | 'refused' | 'recorded' | null;
 }
 
+export interface AppStoreRequestWindowsTable {
+  clerk_user_id: string;
+  route: 'intents' | 'transactions' | 'restore';
+  window_start: Timestamp;
+  request_count: number;
+}
+
 /** The App Store tables of `PlatformDatabase`. */
 export interface AppStoreTables {
   app_store_accounts: AppStoreAccountsTable;
@@ -88,4 +97,5 @@ export interface AppStoreTables {
   app_store_subscriptions: AppStoreSubscriptionsTable;
   app_store_transactions: AppStoreTransactionsTable;
   app_store_notifications: AppStoreNotificationsTable;
+  app_store_request_windows: AppStoreRequestWindowsTable;
 }

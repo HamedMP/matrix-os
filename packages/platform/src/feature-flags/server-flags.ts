@@ -31,6 +31,10 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierInviteRequired: 'free-tier-invite-required',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
+  /** Gates new App Store purchase intents; bought plans and credit keep working (spec 2796). */
+  appStorePurchases: 'app-store-purchases',
+  /** Gates new App Store credit pack sales, on top of `app-store-purchases`; bought credit keeps working (spec 2796). */
+  appStoreCreditPurchases: 'app-store-credit-purchases',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

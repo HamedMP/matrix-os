@@ -1,6 +1,8 @@
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
+import { appStoreRefusesStripe, refuseAppStoreTestAccounts } from './app-store/double-billing.js';
+import { createAppStoreRoutes } from './app-store/routes.js';
 import { resolveNewCardTrialDays } from './billing/trial-policy.js';
 import { Hono, type Context } from 'hono';
 import { createBillingStatusHandler } from './billing-status-route.js';
@@ -162,7 +164,7 @@ export function createBillingRoutes(options: {
   /** Free plan on metal (spec 2691): an eligible owner's status reports access. Absent when the free tier is off. */
   resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
   /** App Store purchases on iOS (spec 2796). Absent means no owner may buy in the app. */
-  appStore?: import('./app-store/status.js').AppStoreStatusOptions;
+  appStore?: import('./app-store/routes.js').AppStoreBillingOptions;
   /**
    * Optional product telemetry sink. Fire-and-forget: implementations must
    * never throw into the request path. Properties are PII-free product facts
@@ -292,6 +294,8 @@ export function createBillingRoutes(options: {
     // exists. Checked again under the owner lock when the attempt is claimed.
     try {
       if (await ownerOnFreePlan(options.db, clerkUserId)) return refuseFreeOwner();
+      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, now(), options.appStore?.purchases?.config.sandboxAllowlist);
+      if (appStoreBlock) return c.json(appStoreBlock, 409);
     } catch (err: unknown) {
       logEvent('ERROR', 'billing.checkout_free_plan_check_failed', { clerkUserId, errorName: errorNameOf(err) });
       return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
@@ -653,7 +657,9 @@ export function createBillingRoutes(options: {
     resolveClerkUserId: (c) => resolveRouteClerkUserId(c, 'ai-credit history'),
   }));
 
-  app.post('/ai-credit/checkout', bodyLimit({ maxSize: BILLING_BODY_LIMIT }), createAiCreditCheckoutHandler({
+  app.post('/ai-credit/checkout', bodyLimit({ maxSize: BILLING_BODY_LIMIT }), refuseAppStoreTestAccounts(
+    options.appStore?.purchases?.config.sandboxAllowlist, (c) => resolveRouteClerkUserId(c, 'ai-credit checkout'),
+  ), createAiCreditCheckoutHandler({
     db: options.db,
     stripe: options.stripe,
     env,
@@ -705,6 +711,8 @@ export function createBillingRoutes(options: {
       if (options.stripe.apiTimeoutMs > MAX_STRIPE_API_TIMEOUT_MS) {
         throw new Error('stripe_timeout_exceeds_budget');
       }
+      const appStoreBlock = await appStoreRefusesStripe(options.db, clerkUserId, now(), options.appStore?.purchases?.config.sandboxAllowlist);
+      if (appStoreBlock) return c.json(appStoreBlock, 409);
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       if (!customer) return c.json({ error: 'Billing unavailable' }, 404);
       const session = await options.stripe.createPortalSession({
@@ -736,6 +744,16 @@ export function createBillingRoutes(options: {
     ...(options.resolveFreePlanEligibility ? { resolveFreePlanEligibility: options.resolveFreePlanEligibility } : {}),
     ...(options.appStore ? { appStore: options.appStore } : {}),
   }));
+  if (options.appStore?.purchases) {
+    app.route('/app-store', createAppStoreRoutes({
+      db: options.db, env, now, purchases: options.appStore.purchases,
+      resolveClerkUserId: (c) => resolveRouteClerkUserId(c, 'app-store'),
+      canPurchaseInApp: options.appStore.canPurchaseInApp ?? (async () => false),
+      canPurchaseCreditInApp: options.appStore.canPurchaseCreditInApp ?? (async () => false),
+      ...(options.fundedAiRepository ? { credit: options.fundedAiRepository } : {}),
+      ...(options.fundedModelProbes ? { fundedModelProbes: options.fundedModelProbes } : {}),
+    }));
+  }
 
   app.post('/webhooks/stripe', bodyLimit({ maxSize: STRIPE_WEBHOOK_BODY_LIMIT }), createStripeWebhookHandler(options, emitTelemetry));
 

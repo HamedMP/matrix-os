@@ -156,9 +156,9 @@ All routes are under `/billing` in `billing-routes.ts`. Owner routes take the ow
 | `POST /billing/checkout`, `POST /billing/portal` (existing) | Owner, web surfaces | Clerk session (existing) | existing |
 
 - The three `app-store` owner routes are the only `/billing` mutations open to the Native Mobile session. Spec 2792 limits that session to GET on every other billing route.
-- **intents**: Zod discriminated union on `kind`: `{ kind: 'plan', planSlug, regionSlug }` or `{ kind: 'credit', pack }`, with enums from the catalogs. The server checks the flag, free-owner rules, double billing and region capacity (the checks web checkout uses), then returns `{ intentId, productId, appAccountToken }`. At most 10 per owner per hour.
+- **intents**: Zod discriminated union on `kind`: `{ kind: 'plan', planSlug, regionSlug, originalTransactionId? }` or `{ kind: 'credit', pack }`, with enums from the catalogs. The server checks the flag, free-owner rules, double billing and region capacity (the checks web checkout uses), then returns `{ intentId, productId, appAccountToken }`. At most 10 per owner per hour. An owner with a live App Store plan gets `billed_by_app_store`, unless `originalTransactionId` names that plan: Change plan (J8) sends the subscription StoreKit holds on the device, which Apple changes in place, while another Apple ID would start a second subscription.
 - **transactions**: `{ signedTransaction: string (≤ 16 KB), intentId?: uuid }`. Verifies, binds, fulfills, and returns `{ status: 'active' | 'pending' | 'credited' | 'already_processed' | 'unclaimed' }`. `unclaimed` means the transaction has no `appAccountToken` and no owner yet; this route never claims it, because only Restore counts as the owner's consent.
-- **restore**: `{ signedTransactions: string[] (≤ 20) }`. Each must verify. A transaction with this owner's token is restored; one with no token is claimed under the rules in Binding. Returns `{ restored, linkedElsewhere, nothingFound }` counts only (claimed purchases count as restored).
+- **restore**: `{ signedTransactions: string[] (≤ 20) }`. Each must verify. A transaction with this owner's token is restored; one with no token is claimed under the rules in Binding. Returns `{ restored, linkedElsewhere, nothingFound, pending }` counts only (claimed purchases count as restored). Each item stands alone: one that cannot be applied now (Apple unreachable, a credit pack with no computer yet) counts as `pending`, the rest still restore, and every claim made gets its token at Apple.
 - **webhook**: `{ signedPayload: string }`. Returns 200 only after the effect commits, and 5xx on failure so Apple retries.
 
 **Error policy**: generic codes only: `unavailable`, `capacity_unavailable`, `billed_elsewhere`, `billed_by_app_store`, `free_upgrade_unavailable`, `linked_to_another_account`, `invalid_purchase`, `rate_limited`. Apple API errors, JWS details, Postgres errors and Zod issues are logged on the server and never returned. The app maps unknown codes to the generic 6.5 message.
@@ -166,11 +166,11 @@ All routes are under `/billing` in `billing-routes.ts`. Owner routes take the ow
 ## Verification and binding
 
 - `@apple/app-store-server-library` `SignedDataVerifier` checks every JWS (transaction, renewal info, notification) against Apple's root certificates, the bundle ID `com.matrixos.mobile` and the App Apple ID. Online revocation checks stay on.
-- Environments: verify as Production first. If the payload says Sandbox, verify with the Sandbox verifier. Xcode and local-testing environments are refused outside tests (Xcode StoreKit configuration purchases fail server verification by design).
+- Environments: verify as Production first. If the payload says Sandbox, verify with the Sandbox verifier. Xcode and local-testing environments are refused outside tests (Xcode StoreKit configuration purchases fail server verification by design). For simulator runs against a local platform only, `APP_STORE_ALLOW_XCODE_ENVIRONMENT=1` accepts them; it is off by default and ignored when `NODE_ENV=production`.
 - **Binding**: a purchase made in the app carries the owner's token, which must equal the signed-in owner's `app_store_accounts.app_account_token`. A token that belongs to another owner returns `linked_to_another_account`; an unknown token returns `invalid_purchase`.
 - **Purchases without a token**: Apple sends no `appAccountToken` for purchases made outside the app, for example an offer code redeemed in the App Store. Promoted purchases and win-back offers reach the app as a purchase intent and finish inside the app, so they carry the token. A tokenless purchase is claimed only when the signed-in owner taps Restore, which is their consent:
   - In one Postgres transaction under the owner lock, a verified transaction whose `original_transaction_id` has no owner yet is linked to this owner (`ON CONFLICT DO NOTHING`, so the first claim wins) and fulfilled like a new purchase. A transaction already linked to another owner returns `linked_to_another_account`.
-  - After commit, the server calls Set App Account Token (`setAppAccountToken` in `@apple/app-store-server-library`, 10 s timeout) with the owner's token. Apple then puts the token on the current and every later renewal, including upgrades and downgrades. If the call fails, the claim stands (our link is the source of truth) and the reconciler retries it.
+  - After commit, the server calls Set App Account Token (App Store Server API, 10 s timeout) with the owner's token. Apple then puts the token on the current and every later renewal, including upgrades and downgrades. If the call fails, the claim stands (our link is the source of truth) and the reconciler retries it.
   - Apple does not support the call for Family Sharing transactions, which are off for every product.
 - **Owner resolution for notifications**: by `appAccountToken`, or by the claimed `original_transaction_id` link when the token is missing. If the two disagree, the notification is recorded, not applied, and support is alerted. A notification for an `original_transaction_id` with no owner is stored as `unclaimed` and has no effect. When someone claims it, the claim fetches the current state from Apple (as every notification does) and marks those rows applied.
 - **Sandbox in production**: App Review and TestFlight buy in the sandbox, where purchases are free. Sandbox fulfilment touches test data only:
@@ -205,7 +205,8 @@ Each verified notification is a trigger. Before opening the database transaction
 - `app_store_notifications` insert with `ON CONFLICT (notification_uuid) DO NOTHING`. A conflict on a processed row returns 200 at once.
 - `transaction_id` is unique, so a purchase posted by the app and announced by a notification is fulfilled once. Each renewal has its own `transaction_id`. `original_transaction_id` identifies the subscription.
 - Each fulfillment is **one Postgres transaction** under the owner's billing advisory lock: the notification or transaction row, the subscription upsert, the `billing_entitlements` upsert, the ledger entry, and the provisioning intent. No network call runs inside it.
-- Subscription updates carry `WHERE last_signed_at <= :signedAt`, so an older state never overwrites a newer one.
+- Subscription state is ordered by the period it covers (`expires_at`, then the purchase date), never by Apple's signing time, because Apple signs old transactions again when it redelivers, restores or looks them up. A transaction the app posts only moves the state forward: it never lowers the period and ends access only by its own refund. Apple's own state (notifications, the reconciler) can end access.
+- A paid purchase that is refused (another paid source keeps the owner) stays recorded as `refused` and pages support; it is never rolled back, because Apple has charged.
 - Every write path uses `ON CONFLICT` upserts, never check-then-insert.
 
 ## Double-billing guards
@@ -259,7 +260,7 @@ Each verified notification is a trigger. Before opening the database transaction
 ## Resource management
 
 - No purchase state is held in memory. Intents expire after 24 h and are swept hourly. Notification rows, including `unclaimed` ones, are kept 400 days, then deleted. A claim after that still works, because it fetches the current state from Apple.
-- Rate limits: 10 intents per owner per hour, 20 transactions per owner per hour (both in Postgres, not in memory).
+- Rate limits: 10 intents per owner per hour, 20 transactions per owner per hour, 10 restores per owner per hour (all in Postgres, not in memory).
 - Every Apple API call has `AbortSignal.timeout(10_000)`. The reconciler handles at most 500 subscriptions per run.
 - **Data sent to Apple**: only `appAccountToken`, a random UUID with no personal data, at purchase and through Set App Account Token. No consumption data in v1 (see Non-goals).
 
