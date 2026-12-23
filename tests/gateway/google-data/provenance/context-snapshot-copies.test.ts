@@ -8,6 +8,7 @@ import { createGoogleCanonicalMessageWriteHook, canonicalMessageEntityRef } from
 import { assistantCredentialOccurrenceId, sealAssistantCredential } from '../../../../packages/gateway/src/chat/assistant-credential-crypto.js';
 import { bootstrapCollaborationDatabase } from '../../../../packages/gateway/src/collaboration/database.js';
 import { createAuthorityFixture } from '../fixture-db.js';
+import { OBSERVED_ROW_ORDER, storeQueueInRowOrder } from '../../chat-queue-positions-test-support.js';
 
 import { createGoogleContextSnapshotAdapter, runContextEntityRef, queueContextEntityRef } from '../../../../packages/gateway/src/google-data/provenance/context-snapshot-copies.js';
 const owner = { type: 'personal' as const, ownerId: 'owner_one' };
@@ -185,6 +186,19 @@ describe('trusted context pre-claim quiescence', () => {
     expect(admission).toHaveBeenCalledWith(expect.objectContaining({ ownerId: owner.ownerId, chatId: key.chatId, queuedTurnId: 'qturn_one' }), expect.any(Function));
     expect(await adapter.delete(args)).toEqual({ status: 'deleted' });
     expect((await repository.kysely.selectFrom('chat_queued_turns').select(['parts', 'status']).executeTakeFirst())!).toMatchObject({ parts: [{ type: 'text', text: 'preserve owner queue intent' }], status: 'cancelled' });
+  });
+  it('cancels one queued message for purge and moves the later ones up whatever their row order', async () => {
+    await mark(); const positions = OBSERVED_ROW_ORDER.toSorted((a, b) => a - b);
+    for (const position of positions) await enqueue(repository, `qturn_${position}`);
+    await storeQueueInRowOrder(repository.kysely, key.chatId);
+    const copy = (await inspectQueue('qturn_2'))!;
+    const adapter = createGoogleContextSnapshotAdapter(repository.kysely, { queueAdmission: { async withStoppedQueue(_target, work) { return work(); } } });
+    expect(await adapter.quiesceCopy(owner.ownerId, copy.entityRef)).toEqual({ quiesced: true, missing: false });
+    const rows = await repository.kysely.selectFrom('chat_queued_turns').select(['id', 'position', 'status']).orderBy('id').execute();
+    expect(rows).toEqual(positions.map(position => ({ id: `qturn_${position}`, position: position > 2 ? position - 1 : position,
+      status: position === 2 ? 'cancelled' : 'queued' })));
+    await contexts.beginPurge(owner.ownerId, account);
+    expect(await adapter.delete({ ownerId: owner.ownerId, entityRef: copy.entityRef, expectedHash: copy.contentHash, signal: new AbortController().signal })).toEqual({ status: 'deleted' });
   });
   it('requires actual stopped-run admission for claimed queue work before both worker copies can settle', async () => {
     const source = await mark(); await enqueue();

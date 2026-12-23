@@ -20,6 +20,7 @@ import {
   type CollaborationTestDatabase,
 } from "./collaboration-test-support.js";
 import { createQueryResultPause } from "./collaboration-capability-race-support.js";
+import { OBSERVED_ROW_ORDER, storeQueueInRowOrder } from "./chat-queue-positions-test-support.js";
 
 const OWNER_ID = "user_project_owner";
 const MEMBER_ID = "user_project_member";
@@ -531,6 +532,45 @@ describe("shared project Chat assignment", () => {
       { id: "qturn_shared_first", position: 1, status: "cancelled" },
       { id: "qturn_shared_last", position: 3, status: "cancelled" },
     ]);
+  });
+
+  it.each([
+    { where: "next to each other", shared: [2, 3] },
+    { where: "apart", shared: [1, 3, 7] },
+    { where: "first and last", shared: [1, 8] },
+  ])("keeps the owner's queued turns in order when shared turns $where are cancelled, whatever their row order", async ({ shared }) => {
+    const chatService = service();
+    const created = await chatService.create(OWNER, {
+      clientRequestId: "req_queue_row_order", projectId: PROJECT_ID,
+    });
+    const child = await fixture.db.selectFrom("collaboration_scopes").select("id")
+      .where("kind", "=", "chat").where("resource_id", "=", created.chat.id)
+      .where("deleted_at", "is", null).executeTakeFirstOrThrow();
+    const positions = OBSERVED_ROW_ORDER.toSorted((a, b) => a - b);
+    await fixture.db.insertInto("chat_queued_turns").values(positions.map((position) => ({
+      id: `qturn_${position}`, chat_id: created.chat.id, client_request_id: `req_qturn_${position}`,
+      requesting_actor_id: shared.includes(position) ? "user_collaborator" : null,
+      collaboration_scope_id: shared.includes(position) ? child.id : null, position, status: "queued" as const,
+      parts: JSON.stringify([{ type: "text", text: `message ${position}` }]), driver_kind: "claude",
+      instance_id: "default", selection: JSON.stringify({ instanceId: "claude_default", model: "claude-opus-4-6" }),
+      interaction_mode: "chat", permission_mode: "default", capability_snapshot: "{}",
+      created_at: NOW, updated_at: NOW,
+    }))).execute();
+    await storeQueueInRowOrder(fixture.db, created.chat.id);
+
+    await chatService.updateProject(OWNER, created.chat.id, {
+      baseRevision: created.chat.revision, projectId: null,
+    });
+
+    const rows = await fixture.db.selectFrom("chat_queued_turns").select(["id", "position", "status"])
+      .where("chat_id", "=", created.chat.id).orderBy("position").execute();
+    expect(rows.filter((row) => row.status === "queued")).toEqual(
+      positions.filter((position) => !shared.includes(position))
+        .map((position, index) => ({ id: `qturn_${position}`, position: index + 1, status: "queued" })),
+    );
+    expect(rows.filter((row) => row.status !== "queued")).toEqual(
+      shared.map((position) => ({ id: `qturn_${position}`, position, status: "cancelled" })),
+    );
   });
 
   it("preserves canonical Chat errors when assignment reconciliation is enabled", async () => {

@@ -1,4 +1,4 @@
-import { sql, type Kysely, type Transaction } from "kysely";
+import { sql, type Kysely, type RawBuilder, type Transaction } from "kysely";
 import type { ChatDatabase } from "./database.js";
 
 /**
@@ -12,7 +12,7 @@ import type { ChatDatabase } from "./database.js";
  */
 export async function closeQueueGap(
   executor: Kysely<ChatDatabase> | Transaction<ChatDatabase>,
-  input: { chatId: string; removedPosition: number; at: string },
+  input: { chatId: string; removedPosition: number; at: string | RawBuilder<string> },
 ): Promise<void> {
   // Stopping between the two updates without a rollback would drop waiting messages.
   if (!executor.isTransaction) throw new Error("Queue positions must change inside a transaction");
