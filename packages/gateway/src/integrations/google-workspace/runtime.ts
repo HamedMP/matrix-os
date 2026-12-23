@@ -22,6 +22,7 @@ export interface GoogleWorkspaceProvider {
   oauth: {
     readonly clientId?: string;
     exchangeLinear?: ReturnType<typeof createLinearOAuth>["exchangeLinear"];
+    refreshLinear?: ReturnType<typeof createLinearOAuth>["refreshLinear"];
     authorize(state: string, verifier: string): string;
     exchange(code: string, verifier: string, signal?: AbortSignal): Promise<{
       subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
@@ -135,13 +136,22 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
     const rotating = service === "linear";
+    const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
+    if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
+    let outcomeKnown = !refreshLinear;
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
-      const updated = await provider.oauth.refresh(credential, rotating ? undefined : signal);
+      const updated = refreshLinear ? await refreshLinear(credential, undefined, {
+        declined: () => { outcomeKnown = true; },
+        issued: async grant => {
+          await store.recordLinearRotation(owner, id, revision, encrypt("linear", grant, owner, key), linearRefs(grant));
+          outcomeKnown = true;
+        },
+      }) : await provider.oauth.refresh(credential, rotating ? undefined : signal);
       saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes,
         service === "linear" ? linearRefs(updated) : undefined);
       if (!saved && family !== "google-workspace") {
@@ -154,7 +164,9 @@ export function createGoogleWorkspaceRuntime(options: {
       }
       throw error;
     } finally {
-      if (rotating) await store.releaseRefresh(owner, service, id, revision);
+      if (rotating && outcomeKnown) await store.releaseRefresh(owner, service, id, revision);
+      // A transport error can hide a completed rotation. Preserve the durable fence.
+      if (!outcomeKnown) await store.markExpired(owner, service, id, revision);
     }
     const current = await activeGrant(owner, service, id);
     const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(family, current.encrypted, owner, key));
