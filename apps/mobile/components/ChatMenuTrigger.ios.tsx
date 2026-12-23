@@ -1,15 +1,35 @@
 import { cloneElement, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { View, type LayoutChangeEvent, type ViewInstance } from "react-native";
-import { Button, ContextMenu, Group, Host, RNHostView, ShareLink } from "@expo/ui/swift-ui";
-import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
+import { Button, ContextMenu, Group, Host, RNHostView, Section, ShareLink } from "@expo/ui/swift-ui";
+import { contentShape, disabled, shapes } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet } from "react-native-unistyles";
 
-import type { ChatMenuActionId, ChatMenuTriggerProps } from "./chat-menu-actions";
+import { menuAccessibilityProps, type ChatMenuAction, type ChatMenuActionId, type ChatMenuTriggerProps } from "./chat-menu-actions";
 
 const SYSTEM_IMAGES = {
   "copy-text": "doc.on.doc",
   "copy-chat-id": "number",
 } satisfies Record<Exclude<ChatMenuActionId, "share" | "item">, ComponentProps<typeof Button>["systemImage"]>;
+
+const isDisabled = (action: ChatMenuAction) => action.id === "item" && action.disabled === true;
+
+function menuRow(action: ChatMenuAction) {
+  // The system's own Share row: its label, and the share sheet it opens.
+  if (action.id === "share") return <ShareLink key={action.id} item={action.text} />;
+  if (action.id === "item") {
+    return (
+      <Button
+        key={action.key}
+        label={action.label}
+        systemImage={action.systemImage}
+        role={action.destructive ? "destructive" : undefined}
+        modifiers={action.disabled ? [disabled(true)] : undefined}
+        onPress={action.onSelect}
+      />
+    );
+  }
+  return <Button key={action.id} label={action.label} systemImage={SYSTEM_IMAGES[action.id]} onPress={action.onSelect} />;
+}
 
 /**
  * iOS's chat menu: the system context menu. A long press lifts what is hosted
@@ -18,6 +38,7 @@ const SYSTEM_IMAGES = {
  */
 export function ChatMenuTrigger({
   actions,
+  note,
   onOpen,
   fit,
   cornerRadius,
@@ -54,36 +75,20 @@ export function ChatMenuTrigger({
       <Host matchContents={hug ? true : { vertical: true }} ignoreSafeArea="all">
         <ContextMenu>
           <ContextMenu.Items>
-            {actions.map((action) => {
-              // The system's own Share row: its label, and the share sheet it opens.
-              if (action.id === "share") return <ShareLink key={action.id} item={action.text} />;
-              if (action.id === "item") {
-                return (
-                  <Button
-                    key={action.key}
-                    label={action.label}
-                    systemImage={action.systemImage}
-                    role={action.destructive ? "destructive" : undefined}
-                    onPress={action.onSelect}
-                  />
-                );
-              }
-              return (
-                <Button
-                  key={action.id}
-                  label={action.label}
-                  systemImage={SYSTEM_IMAGES[action.id]}
-                  onPress={action.onSelect}
-                />
-              );
-            })}
+            {note ? (
+              <>
+                {actions.filter((action) => !isDisabled(action)).map(menuRow)}
+                {/* The note heads the actions it is about. */}
+                <Section title={note}>{actions.filter(isDisabled).map(menuRow)}</Section>
+              </>
+            ) : actions.map(menuRow)}
           </ContextMenu.Items>
           <ContextMenu.Trigger>
             {/* The lifted preview takes these corners rather than the system's own. */}
             <Group modifiers={[contentShape(shapes.roundedRectangle({ cornerRadius }), "contextMenuPreview")]}>
               <RNHostView matchContents>
                 <View style={[contentWidth, inset > 0 && { padding: inset }, backgroundColor !== undefined && { backgroundColor }]}>
-                  {cloneElement(children, { onLongPress: onOpen })}
+                  {cloneElement(children, { onLongPress: onOpen, ...menuAccessibilityProps(actions) })}
                 </View>
               </RNHostView>
             </Group>

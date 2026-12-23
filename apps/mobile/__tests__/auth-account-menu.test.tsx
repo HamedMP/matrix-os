@@ -1,47 +1,17 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react-native";
-import type { ReactNode } from "react";
 
 // iOS: the system menu. Its items are drawn as pressable rows so a test can read and press them.
 jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
 jest.mock("@expo/ui/swift-ui/modifiers", () => require("./account-menu-test-utils").swiftUiModifiersMock());
 
 // Android: Compose's dropdown menu, open only while `expanded`.
-jest.mock("@expo/ui/jetpack-compose", () => {
-  const { Pressable, Text, View } = jest.requireActual<typeof import("react-native")>("react-native");
-  function DropdownMenu({ expanded, onDismissRequest, children }: { expanded?: boolean; onDismissRequest?: () => void; children: ReactNode }) {
-    return (
-      <View testID="android-menu" {...{ expanded }}>
-        {children}
-        {expanded ? <Pressable testID="android-menu-scrim" onPress={onDismissRequest} /> : null}
-      </View>
-    );
-  }
-  DropdownMenu.Trigger = ({ children }: { children: ReactNode }) => <View>{children}</View>;
-  DropdownMenu.Items = ({ children }: { children: ReactNode }) => <View testID="android-menu-items">{children}</View>;
-  function DropdownMenuItem({ onClick, elementColors, children }: { onClick?: () => void; elementColors?: { textColor?: string }; children: ReactNode }) {
-    return (
-      <Pressable accessibilityRole="menuitem" onPress={onClick} {...{ textColor: elementColors?.textColor }}>
-        {children}
-      </Pressable>
-    );
-  }
-  DropdownMenuItem.Text = ({ children }: { children: ReactNode }) => <>{children}</>;
-  const HorizontalDivider = () => <View testID="android-menu-divider" />;
-  return {
-    Host: ({ children }: { children: ReactNode }) => <View testID="compose-host">{children}</View>,
-    Box: ({ children }: { children?: ReactNode }) => <View>{children}</View>,
-    DropdownMenu,
-    DropdownMenuItem,
-    HorizontalDivider,
-    Text: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
-  };
-});
+jest.mock("@expo/ui/jetpack-compose", () => require("./account-menu-test-utils").composeMenuMock());
 
 // Jest resolves the iOS file first, as on an iPhone; the Android one is the plain .tsx file.
 import { AccountMenu as IosAccountMenu } from "../components/auth/AccountMenu";
-const { AccountMenu: AndroidAccountMenu } = jest.requireActual<typeof import("../components/auth/AccountMenu")>(
-  "../components/auth/AccountMenu.tsx",
-);
+import { ACCOUNT_MENU_LABEL, accountMenuItems, type AccountMenuProps } from "../components/auth/account-menu-actions";
+const { MoreMenu: AndroidMoreMenu } = jest.requireActual<typeof import("../components/ui/MoreMenu")>("../components/ui/MoreMenu.tsx");
+const AndroidAccountMenu = (props: AccountMenuProps) => <AndroidMoreMenu label={ACCOUNT_MENU_LABEL} items={accountMenuItems(props)} />;
 
 function callbacks() {
   return { onContactSupport: jest.fn(), onSignOut: jest.fn(), onDeleteAccount: jest.fn() };

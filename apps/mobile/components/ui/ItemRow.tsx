@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type AccessibilityActionEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { motion, space, type SpaceStep } from "@/lib/theme-v2";
@@ -25,6 +25,9 @@ export interface ItemRowProps {
   onLongPress?: () => void;
   disabled?: boolean;
   accessibilityLabel?: string;
+  /** What a screen reader offers on the row beside opening it. */
+  accessibilityActions?: { name: string; label?: string }[];
+  onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
   testID?: string;
 }
 
@@ -36,6 +39,8 @@ export function ItemRow({
   onLongPress,
   disabled = false,
   accessibilityLabel,
+  accessibilityActions,
+  onAccessibilityAction,
   testID,
   ...contentProps
 }: ItemRowProps) {
@@ -52,9 +57,11 @@ export function ItemRow({
   return (
     <PressableScale
       testID={testID}
-      accessibilityRole="button"
+      accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={onAccessibilityAction}
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
