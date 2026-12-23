@@ -12,7 +12,7 @@ import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
-import { selectWorkspaceConnection, retiredWorkspaceServices, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { selectWorkspaceConnection, retiredWorkspaceServices, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
@@ -153,7 +153,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // Pipedream but the webhook never reaches the gateway. Without this
     // retry, the agent saw "not connected" forever and looped on new connect
     // links.
-    const connections = await db.listConnectedServices(uid);
+    const listConnections = () => label && !connectionId && RECONNECT_SERVICES.includes(service)
+      ? db.listConnectedServices(uid, { includeExpiredFor: [service] }) : db.listConnectedServices(uid);
+    const connections = await listConnections();
     const workspace = await selectWorkspaceConnection(deps.googleWorkspace, uid, service, connections, label, connectionId);
     if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
     let selection = workspace.selection;
@@ -201,7 +203,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
             }),
           );
           // Re-read after the upserts and retry the lookup.
-          const refreshed = await db.listConnectedServices(uid);
+          const refreshed = await listConnections();
           const current = await selectWorkspaceConnection(deps.googleWorkspace, uid, service, refreshed, label);
           if (current.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
           selection = current.selection;
@@ -219,6 +221,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
+    if (connection?.status === "expired") return c.json(WORKSPACE_RECONNECT, 409);
     if (!connection) {
       if (label) {
         const available = connections

@@ -545,6 +545,134 @@ describe("Direct Linear through Connect Apps", () => {
     expect(grants.size).toBe(0);
   });
 
+
+  it.each(["scope", "expiry", "commit", "reused-access", "reused-refresh"] as const)(
+    "keeps the returned grant for disconnect if rotation fails at %s", async failure => {
+      const platform = fixture();
+      const saved = await connect(platform);
+      const refresh = failure === "reused-refresh" ? "refresh-token" : "rotated-refresh";
+      const grants = liveRefreshTokens(refresh);
+      fetcher.mockResolvedValueOnce(Response.json({
+        access_token: failure === "reused-access" ? "owned-token" : "rotated-access", refresh_token: refresh,
+        expires_in: failure === "expiry" ? undefined : 86400, token_type: "Bearer",
+        scope: failure === "commit" || failure === "expiry" ? "read" : [],
+      }));
+      if (failure === "commit") vi.spyOn(db.googleWorkspaceStore!, "refresh").mockRejectedValueOnce(new Error("Unavailable"));
+      await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+      const restarted = fixture();
+      expect(await db.getConnectedService(saved.id)).toMatchObject({ status: "expired", scopes: [] });
+      const { rows } = await db.raw("SELECT * FROM matrix_google_workspace_credentials WHERE connection_id=$1", [saved.id]);
+      expect(JSON.stringify(rows)).not.toMatch(/rotated-|refresh-token|owned-token/);
+      const calls = fetcher.mock.calls.length;
+      await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
+      expect(fetcher).toHaveBeenCalledTimes(calls);
+      expect((await restarted.send("/" + saved.id, "DELETE")).status).toBe(200);
+      expect(grants.size).toBe(0);
+    });
+
+  it("retires a failed rotation on reconnect and preserves the replacement across a lost commit acknowledgement", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const grants = liveRefreshTokens("rotated-refresh", "replacement-refresh");
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "rotated-access", refresh_token: "rotated-refresh",
+      token_type: "Bearer", expires_in: 86400, scope: [] }));
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    const replacement = await reconnect(fixture(), "replacement-access", "replacement-refresh");
+    expect(replacement.id).toBe(saved.id);
+    expect([...grants]).toEqual(["replacement-refresh"]);
+    const store = db.googleWorkspaceStore!;
+    const save = store.refresh.bind(store);
+    vi.spyOn(store, "refresh").mockImplementationOnce(async (...args) => {
+      await save(...args);
+      throw new Error("Acknowledgement unavailable");
+    });
+    grants.delete("replacement-refresh");
+    grants.add("latest-refresh");
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "latest-access", refresh_token: "latest-refresh",
+      token_type: "Bearer", expires_in: 86400, scope: "read" }));
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    expect(await db.getConnectedService(saved.id)).toMatchObject({ status: "active", scopes: ["read"] });
+    expect((await fixture().send("/" + saved.id, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it.each(["once", "persistent"] as const)("handles %s receipt storage failure without a second rotation", async failure => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const grants = liveRefreshTokens("rotated-refresh");
+    await db.raw("CREATE SEQUENCE rotation_write_attempt", []);
+    await db.raw(`CREATE FUNCTION reject_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.encrypted IS DISTINCT FROM OLD.encrypted AND nextval('rotation_write_attempt') <= ${failure === "once" ? 1 : 10}
+        THEN RAISE EXCEPTION 'Fixture storage unavailable'; END IF;
+        RETURN NEW;
+      END $$`, []);
+    await db.raw(`CREATE TRIGGER rotation_storage BEFORE UPDATE ON matrix_google_workspace_credentials
+      FOR EACH ROW EXECUTE FUNCTION reject_rotation()`, []);
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "rotated-access", refresh_token: "rotated-refresh",
+      token_type: "Bearer", expires_in: 86400, scope: "read" }));
+    const result = platform.runtime.refresh(owner, "linear", saved.id);
+    if (failure === "once") {
+      await result;
+      expect(await db.getConnectedService(saved.id)).toMatchObject({ status: "active", scopes: ["read"] });
+      expect((await fixture().send("/" + saved.id, "DELETE")).status).toBe(200);
+      expect(grants.size).toBe(0);
+    } else {
+      await expect(result).rejects.toThrow();
+      await db.raw("UPDATE matrix_google_workspace_credentials SET refresh_lease_until=clock_timestamp() WHERE connection_id=$1", [saved.id]);
+      await db.googleWorkspaceStore!.migrate();
+      const restarted = fixture();
+      await restarted.runtime.indexEarlierLinearGrants();
+      const calls = fetcher.mock.calls.length;
+      await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
+      await expect(restarted.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+      await expectBlockedBeforeExchange(restarted.runtime);
+      expect((await restarted.send("/" + saved.id, "DELETE")).ok).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(calls);
+      expect(await db.getConnectedService(saved.id)).not.toBeNull();
+    }
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/oauth/token"))).toHaveLength(2);
+  });
+
+  it("leaves a rejected refresh retryable for owner cleanup without inventing a grant", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const grants = liveRefreshTokens("refresh-token");
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }));
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toMatchObject({ code: "consent_required" });
+    expect((await db.getConnectedService(saved.id))?.status).toBe("expired");
+    expect((await fixture().send("/" + saved.id, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("does not report disconnection when a gateway times out after Linear rotated the grant", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const live = new Set(["refresh-token"]);
+    fetcher.mockImplementation(async (url, options) => {
+      const body = new URLSearchParams(String(options?.body));
+      if (String(url).endsWith("/oauth/token")) {
+        expect(body.get("grant_type")).toBe("refresh_token");
+        expect(live.delete(body.get("refresh_token")!)).toBe(true);
+        live.add("unknown-refresh");
+        return new Response(null, { status: 504 });
+      }
+      expect(String(url)).toBe("https://api.linear.app/oauth/revoke");
+      return live.delete(body.get("token")!) ? new Response(null) : Response.json({ error: "invalid_token" }, { status: 400 });
+    });
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    const calls = fetcher.mock.calls.length;
+    await db.raw("UPDATE matrix_google_workspace_credentials SET refresh_lease_until=clock_timestamp() WHERE connection_id=$1", [saved.id]);
+    await db.googleWorkspaceStore!.migrate();
+    const restarted = fixture();
+    expect((await restarted.send("/" + saved.id, "DELETE")).ok).toBe(false);
+    expect(live.has("unknown-refresh")).toBe(true);
+    await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
+    await expectBlockedBeforeExchange(restarted.runtime);
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+    expect((await db.getConnectedService(saved.id))?.status).toBe("expired");
+  });
+
   it("keeps separate workspace grants and serializes refresh token rotation with revocation", async () => {
     const platform = fixture();
     const account = await connect(platform);
@@ -656,5 +784,45 @@ describe("Direct Linear through Connect Apps", () => {
     enabled = true;
     expect((await send(`/${old.id}`, "DELETE")).status).toBe(200);
     expect(revokeAccount).toHaveBeenCalledExactlyOnceWith("apn_linear");
+  });
+
+  it("keeps an expired Linear workspace from transferring its saved label to a sibling", async () => {
+    const listAccounts = vi.fn(async () => []);
+    const platform = fixture({ listAccounts, getAppInfo: async () => null } as unknown as PipedreamConnectClient);
+    const first = await connect(platform);
+    await connect(platform, false, "second-workspace", undefined, {
+      access_token: "second-access", refresh_token: "second-refresh",
+    });
+    const second = (await db.listConnectedServices(owner)).find(row => row.id !== first.id)!;
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }));
+    await expect(platform.runtime.refresh(owner, "linear", first.id)).rejects.toThrow();
+    expect((await db.getConnectedService(first.id))?.status).toBe("expired");
+    const read = { service: "linear", action: "list_issues", label: fixtureLabel };
+    fetcher.mockClear().mockImplementation(async (_url, init) => Response.json(
+      String(init?.body).includes("issueCreate") ? { data: { issueCreate: { success: true } } } : issueResponse,
+    ));
+    for (const cutover of [false, true]) {
+      retired = cutover;
+      expect.soft((await platform.send("/read-call", "POST", read)).status).toBe(409);
+      expect.soft((await platform.send("/call", "POST", { service: "linear", label: fixtureLabel,
+        action: "create_issue", params: { teamId: "team", title: "Keep the saved workspace" } })).status).toBe(409);
+      expect((await platform.send("/read-call", "POST", { ...read, connectionId: first.id })).ok).toBe(false);
+    }
+    expect.soft(fetcher.mock.calls.length).toBe(0);
+    expect.soft(await (await platform.routes.request("/")).json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first.id, status: "reconnect_required" }),
+      expect.objectContaining({ id: second.id, status: "active" }),
+    ]));
+    expect((await platform.send("/read-call", "POST", { ...read, connectionId: second.id })).status).toBe(200);
+    retired = false;
+    await db.updateAccountLabel(second.id, "Second");
+    fetcher.mockClear();
+    for (const rollout of [true, false]) {
+      enabled = rollout;
+      expect.soft((await platform.send("/call", "POST", read)).status).toBe(409);
+      expect.soft((await platform.send("/read-call", "POST", read)).status).toBe(409);
+      expect.soft(listAccounts.mock.calls.length).toBe(0);
+      expect.soft(fetcher.mock.calls.length).toBe(0);
+    }
   });
 });

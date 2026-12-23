@@ -22,6 +22,11 @@ const tokenReply = z.object({
 });
 const providerError = z.object({ error: z.string().max(64) });
 
+interface RotationCheckpoint {
+  declined(): void;
+  issued(grant: GoogleWorkspaceCredentials): Promise<void>;
+}
+
 export function createLinearOAuth(options: {
   clientId: string; clientSecret: string; redirectUri: string; fetcher?: typeof fetch; now?: () => number;
 }) {
@@ -36,20 +41,23 @@ export function createLinearOAuth(options: {
       headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) }), signal);
 
   async function getToken(fields: Record<string, string>, signal: AbortSignal, previous?: GoogleWorkspaceCredentials,
-    remember?: (grant: GoogleWorkspaceCredentials) => Promise<void>) {
+    remember?: (grant: GoogleWorkspaceCredentials) => Promise<void>, declined?: () => void) {
     const response = await post(tokenEndpoint, { ...fields, client_id: clientId, client_secret: clientSecret }, signal);
     if (!response.ok) {
       if (response.status === 400) {
         const error = providerError.safeParse(await readGoogleWorkspaceJson(response, responseCap, signal));
-        if (error.success && error.data.error === "invalid_grant") throw new GoogleWorkspaceOAuthError("invalid_grant");
+        if (error.success && error.data.error === "invalid_grant") {
+          declined?.();
+          throw new GoogleWorkspaceOAuthError("invalid_grant");
+        }
       } else {
         discardGoogleWorkspaceBody(response.body);
       }
       throw new GoogleWorkspaceOAuthError();
     }
     const body = await readGoogleWorkspaceJson(response, responseCap, signal);
-    // Store only enough authority to retire a rejected exchange. Never dispatch
-    // with this expired, scope-free record. The active row is separate.
+    // Record the pair before validating the rest of the reply. A rotation can
+    // invalidate the old grant even when scopes or expiry are unusable.
     if (remember) {
       const pair = issuedPair.safeParse(body);
       if (pair.success) await remember({ clientId, accessToken: pair.data.access_token,
@@ -83,6 +91,15 @@ export function createLinearOAuth(options: {
       email: account.data.viewer.email.toLowerCase(), credentials };
   }
 
+  function refresh(previous: GoogleWorkspaceCredentials, caller?: AbortSignal, checkpoint?: RotationCheckpoint) {
+    if (!("refreshToken" in previous) || previous.clientId !== clientId) {
+      checkpoint?.declined();
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
+    return getToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, linearDeadline(caller),
+      previous, checkpoint?.issued, checkpoint?.declined);
+  }
+
   return {
     clientId,
     authorize(state: string, verifier: string) {
@@ -96,10 +113,8 @@ export function createLinearOAuth(options: {
     exchange(code: string, verifier: string, caller?: AbortSignal) {
       return exchangeLinear(code, verifier, caller);
     },
-    refresh(previous: GoogleWorkspaceCredentials, caller?: AbortSignal) {
-      if (previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
-      return getToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, linearDeadline(caller), previous);
-    },
+    refresh,
+    refreshLinear: refresh,
     async revoke(credentials: GoogleWorkspaceCredentials, caller?: AbortSignal) {
       if (credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = linearDeadline(caller);

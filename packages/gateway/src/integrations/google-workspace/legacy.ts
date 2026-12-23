@@ -1,12 +1,12 @@
 import { resolveIntegrationConnection } from "../connection-selection.js";
 import type { GoogleWorkspaceRuntime } from "./runtime.js";
-import { WORKSPACE_OAUTH_SERVICES, isWorkspaceAccountId, isWorkspaceOAuthService } from "./types.js";
+import { GOOGLE_WORKSPACE_SERVICES, WORKSPACE_OAUTH_SERVICES, isWorkspaceAccountId, isWorkspaceOAuthService } from "./types.js";
 
-export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES];
+export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES, "linear"];
 export const WORKSPACE_RECONNECT = { error: "Reconnect this account in Matrix to continue." };
 
 type LegacyPolicy = Pick<GoogleWorkspaceRuntime, "legacyRetired" | "eligible">;
-type Connection = { id: string; service: string; pipedream_account_id: string; account_label: string };
+type Connection = { id: string; service: string; pipedream_account_id: string; account_label: string; status: string };
 
 export async function retiredWorkspaceServices(runtime: LegacyPolicy | undefined, owner: string): Promise<readonly string[]> {
   if (!runtime) return [];
@@ -20,10 +20,12 @@ export async function selectWorkspaceConnection<T extends Connection>(runtime: L
   const retired = await runtime?.legacyRetired(owner, service) ?? false;
   const select = (candidates: T[]) => resolveIntegrationConnection(candidates, service, label, connectionId);
   // The same label can refer to different provider accounts throughout a rollout or rollback.
-  // Resolve ambiguity against the full active inventory before hiding disabled or retired connections.
+  // Check saved labels before hiding expired, disabled or retired connections.
   if (label && !connectionId && isWorkspaceOAuthService(service)) {
     const selection = select(rows);
     if (selection.kind === "ambiguous") return { selection, retired, reconnect: false };
+    // An expired label must not become a discovery miss when native consent is disabled.
+    if (selection.kind === "found" && selection.connection.status === "expired") return { selection, retired, reconnect: true };
   }
   if (!retired) {
     // Implicit selection can continue through the legacy grant while native consent is disabled.

@@ -26,6 +26,12 @@ The replacement transaction preserves up to eight encrypted previous grants per 
 
 Before validating scope or asking for an identity, seal the returned token pair in the owner’s exchange lease. Only revocation may consume this record. A successful connection clears it in the same transaction. A failed callback preserves any active refresh token and defers a shared access token to the connection’s removal queue. Retire a distinct grant immediately with a separate deadline.
 
+A Linear refresh reserves the connection before dispatch. Store the returned pair encrypted, expired, and without scopes before validating the response. A successful promotion under the same revision restores only validated scopes. A rejected or interrupted promotion leaves the new pair available for disconnect, owner deletion or retirement during a fresh consent. Only an explicit invalid_grant response or a local refusal before dispatch confirms no pair was issued. Keep the original credential for cleanup in those cases.
+
+If the provider outcome is unknown or storage fails before recording the pair, keep the rotation fenced after lease expiry. Reads and disconnect cannot assume the previous token is current. Pause new consents for that owner. A timeout or 5xx can hide a completed rotation. Check pending rotations along with previous grants and outstanding exchanges before rollback.
+
+To recover an unknown outcome, stop affected writers and wait for lease expiry. Verify the owner, provider workspace, user and original client. Obtain the owner's authorization to remove any remaining application grant in Linear and independently confirm its absence. Only then may an operator move the exact pending row to revoking under a matching owner, service, connection and revision. Clear the pending marker and refresh lease, advance the revision, and retain encrypted credentials and cleanup queues. Stop if the revision changed. Finish through the normal disconnect or account deletion path before new consent. Keep the fence if provider evidence is unavailable.
+
 One uncommitted pair per owner can survive a provider outage. Retry on the next consent, refresh, disconnect or account removal. Refuse another exchange while cleanup is unavailable. In-flight exchanges block owner erasure even if no connection was saved. No provider call holds a database transaction. A lost provider reply or a crash before durable receipt still requires a manual provider check.
 
 ## Rollout

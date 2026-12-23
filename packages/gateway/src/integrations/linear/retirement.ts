@@ -22,7 +22,7 @@ export async function reserveLinearExchange(tx: Transaction<PlatformDatabase>, o
   for (;;) {
     const after = cursor ? sql`AND connection_id > ${cursor}` : sql``;
     const { rows } = await sql<ExchangeGrant>`SELECT connection_id AS id, encrypted,
-      (revoking OR COALESCE(refresh_lease_until > clock_timestamp(), FALSE)
+      (revoking OR linear_rotation_pending OR COALESCE(refresh_lease_until > clock_timestamp(), FALSE)
         OR cardinality(linear_pending_revocations) >= ${maxPending}) AS blocked
       FROM matrix_google_workspace_credentials WHERE user_id=${owner} AND service='linear' ${after}
       ORDER BY connection_id LIMIT 16`.execute(tx);
@@ -68,7 +68,7 @@ export function linearRetirement(db: Kysely<PlatformDatabase>) {
     const claim = await claimOutsideLinearExchange(db, owner, tx => sql<LinearGrants>`UPDATE matrix_google_workspace_credentials w
       SET revision=${revision}, refresh_lease_until=clock_timestamp() + interval '30 seconds', revoking=${disconnect}
       WHERE connection_id=${id} AND user_id=${owner} AND service='linear' AND (NOT revoking OR ${disconnect})
-        AND cardinality(linear_pending_revocations) > 0
+        AND NOT linear_rotation_pending AND cardinality(linear_pending_revocations) > 0
         AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
         AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp())
         AND EXISTS (SELECT 1 FROM connected_services c WHERE c.id=w.connection_id AND c.user_id=w.user_id
@@ -159,6 +159,31 @@ export function linearIssuance(db: Kysely<PlatformDatabase>) {
         cursor = next;
       }
     },
+    async recordLinearRotation(owner: string, id: string, revision: string, encrypted: string, refs: LinearGrantRefs) {
+      // A new pair replaces the old one even if final validation or promotion fails.
+      // Retain only revoke authority until the same lease promotes a validated pair.
+      const save = () => db.transaction().execute(async tx => {
+        const result = await sql`UPDATE matrix_google_workspace_credentials
+          SET encrypted=${encrypted}, linear_rotation_pending=FALSE
+          WHERE connection_id=${id} AND user_id=${owner} AND service='linear' AND revision=${revision}
+            AND NOT revoking AND refresh_lease_until IS NOT NULL AND (linear_rotation_pending OR encrypted=${encrypted})
+          RETURNING connection_id`.execute(tx);
+        if (!result.rows.length) throw new Error("Integration rotation unavailable");
+        const connection = await tx.updateTable("connected_services").set({ status: "expired", scopes: [] })
+          .where("user_id", "=", owner).where("service", "=", "linear").where("id", "=", id)
+          .where("status", "in", ["active", "expired"]).where("pipedream_account_id", "=", workspaceAccountId(id, "linear"))
+          .returning("id").executeTakeFirst();
+        if (!connection) throw new Error("Integration rotation unavailable");
+        await indexLinearGrant(tx, owner, id, refs);
+      });
+      try {
+        await save();
+      } catch (error: unknown) {
+        // One retry of the same ciphertext and revision, never a second provider request.
+        console.warn("[linear] Retrying rotation receipt", error instanceof Error ? error.name : "UnknownError");
+        await save();
+      }
+    },
     async recordLinearIssue(owner: string, revision: string, issued: string) {
       const claim = await sql`UPDATE matrix_linear_exchange_leases SET issued=${issued}
         WHERE user_id=${owner} AND revision=${revision} AND issued IS NULL RETURNING revision`.execute(db);
@@ -180,7 +205,7 @@ export function linearIssuance(db: Kysely<PlatformDatabase>) {
           // A failed provider cleanup cannot reopen an explicitly disconnected
           // connection. Leave unrelated workspaces callable throughout.
           const fenced = await sql`UPDATE matrix_google_workspace_credentials w SET revoking=TRUE, revision=${randomUUID()}
-            WHERE user_id=${owner} AND service='linear' AND connection_id=${disconnectId}
+            WHERE user_id=${owner} AND service='linear' AND connection_id=${disconnectId} AND NOT linear_rotation_pending
               AND EXISTS (SELECT 1 FROM connected_services c WHERE c.id=w.connection_id AND c.user_id=w.user_id
                 AND c.service=w.service AND c.pipedream_account_id=${workspaceAccountId(disconnectId, "linear")})
             RETURNING connection_id`.execute(tx);
