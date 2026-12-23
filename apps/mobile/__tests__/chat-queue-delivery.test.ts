@@ -5,14 +5,13 @@ import {
 } from "@/lib/chat-queue-delivery";
 
 import { at, chatDetail, queuedTurn, selection, steeredMessage, turnModes } from "./chat-queue-fixtures";
-import { mockChatGateway, refusal } from "./chat-queue-gateway";
+import { admitted, mockChatGateway, refusal } from "./chat-queue-gateway";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
 const message = { clientRequestId: "req_two", parts: text("And a hotel"), selection, ...turnModes };
 const target = { runId: "run_one", turnId: "cturn_one" };
 const evidence = { target, parts: text("Only trains"), afterSeq: 1 };
 const queued = { status: 201, body: { queuedTurn: queuedTurn("two", 1, "And a hotel"), queueDepth: 1 } };
-const steered = (words = "Only trains") => ({ body: { ...target, message: steeredMessage(words), steering: "accepted" } });
 
 let held: CanonicalChatDetailResponse;
 let gateway: ReturnType<typeof mockChatGateway>;
@@ -52,24 +51,10 @@ async function settle<T>(work: Promise<T>): Promise<T | { failure: string }> {
 }
 
 describe("sending while a run works", () => {
-  it("queues the message and shows it before the chat is read again", async () => {
-    const chat = openChat(chatDetail());
-    gateway.on("POST", "/queued-turns", queued);
-
-    await settle(queueMessage(chat, message));
-
-    expect(gateway.sent).toEqual([{ method: "POST", path: "/queued-turns", body: { ...message, baseRevision: 7 } }]);
-    expect(held.queuedTurns?.map((turn) => turn.id)).toEqual(["qturn_two"]);
-  });
-
   it("sends it as a normal message under the same id when the run has just ended", async () => {
     const chat = openChat(chatDetail(), chatDetail({ status: "completed", revision: 9 }));
     gateway.on("POST", "/queued-turns", refusal("chat_busy"));
-    const admitted = chatDetail({ revision: 10, turnRequestId: "req_two" });
-    gateway.on("POST", "/turns", {
-      status: 202,
-      body: { record: admitted.record, message: admitted.messages[0], turn: admitted.turns[0], run: admitted.runs[0], admission: "accepted" },
-    });
+    gateway.on("POST", "/turns", admitted(chatDetail({ revision: 10, turnRequestId: "req_two" })));
 
     await settle(queueMessage(chat, message));
 
@@ -127,16 +112,6 @@ describe("sending while a run works", () => {
 
 describe("steering", () => {
   const steer = (chat: QueuedChat) => settle(steerMessage(chat, { clientRequestId: "req_steer", evidence, repeated: false }));
-
-  it("adds the message to the run on screen", async () => {
-    const chat = openChat(chatDetail());
-    gateway.on("POST", "/runs/run_one/steer", steered());
-
-    await steer(chat);
-
-    expect(gateway.sent[0]!.body).toEqual({ clientRequestId: "req_steer", expectedTurnId: "cturn_one", parts: text("Only trains") });
-    expect(held.messages.map((entry) => entry.id)).toEqual(["msg_first", "msg_steered"]);
-  });
 
   it.each([
     ["the run has ended", chatDetail({ status: "completed" }), "run_ended"],

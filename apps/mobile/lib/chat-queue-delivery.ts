@@ -156,10 +156,7 @@ export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence
 }
 
 /** Moves a queued message into the run that is working. Unless the run takes it, it stays in the queue. */
-export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: SteerRequest & {
-  queuedTurnId: string;
-  target: SteerTarget;
-}) {
+export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: SteerRequest & { queuedTurnId: string; target: SteerTarget }) {
   await steer(chat, {
     target, repeated,
     request: () => steerQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, target.runId, queuedTurnId, {
@@ -207,11 +204,9 @@ async function changeQueue(chat: QueuedChat, { attempt, isDone, isTooLate = () =
   }
 }
 
-export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, parts }: {
-  clientRequestId: string;
-  queuedTurnId: string;
-  parts: QueuedTurnParts;
-}): Promise<void> {
+interface ChangeRequest { clientRequestId: string; queuedTurnId: string }
+
+export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, parts }: ChangeRequest & { parts: QueuedTurnParts }): Promise<void> {
   const content = JSON.stringify(parts);
   await changeQueue(chat, {
     attempt: async (detail) => {
@@ -225,10 +220,7 @@ export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, que
   });
 }
 
-export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId }: {
-  clientRequestId: string;
-  queuedTurnId: string;
-}): Promise<void> {
+export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId }: ChangeRequest): Promise<void> {
   const queuedAs = chat.current()?.queuedTurns?.find((turn) => turn.id === queuedTurnId)?.clientRequestId;
   await changeQueue(chat, {
     attempt: async (detail) => {

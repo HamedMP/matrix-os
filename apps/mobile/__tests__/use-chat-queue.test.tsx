@@ -34,7 +34,7 @@ import { useChatComposer } from "@/lib/use-chat-composer";
 import { useChatQueue } from "@/lib/use-chat-queue";
 
 import { chatDetail, queuedTurn, selection, steeredMessage, turnModes } from "./chat-queue-fixtures";
-import { mockChatGateway, refusal, type GatewayAnswer } from "./chat-queue-gateway";
+import { admitted, mockChatGateway, refusal, type GatewayAnswer } from "./chat-queue-gateway";
 import { catalogOf, engineInstance } from "./model-test-catalog";
 import { disposeTestQueryClient } from "./query-test-cleanup";
 
@@ -111,33 +111,23 @@ afterEach(async () => {
 });
 
 describe("Send while the agent works", () => {
-  it("queues the message, and clears the composer only once the computer has it", async () => {
+  it("queues the message once however fast it is tapped, and clears the composer only once the computer has it", async () => {
     const chat = await openChat(chatDetail());
     const answer = later();
     gateway.on("POST", "/queued-turns", answer.script);
     type(chat, " And a hotel ");
     expect(chat.result.current.queue.canSend).toBe(true);
 
-    act(() => { chat.result.current.queue.send(); });
+    act(() => { chat.result.current.queue.send(); chat.result.current.queue.send(); });
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
     expect(chat.result.current.queue).toMatchObject({ sending: "queue", canSend: false, canSteer: false });
     expect(draftOf(chat)).toBe(" And a hotel ");
-    expect(gateway.sent[0]!.body).toMatchObject({ parts: [{ type: "text", text: "And a hotel" }], selection, ...turnModes });
+    expect(gateway.sent[0]!.body).toMatchObject({ baseRevision: 7, parts: [{ type: "text", text: "And a hotel" }], selection, ...turnModes });
 
     await answer.answer(accept(gateway.sent[0]!.body));
     await waitFor(() => expect(labels(chat)).toEqual(["And a hotel"]));
     expect(draftOf(chat)).toBe("");
     expect(chat.result.current.queue).toMatchObject({ sending: null, notice: null });
-  });
-
-  it("sends once however fast the button is tapped", async () => {
-    const chat = await openChat(chatDetail());
-    gateway.on("POST", "/queued-turns", accept);
-    type(chat, "And a hotel");
-
-    act(() => { chat.result.current.queue.send(); chat.result.current.queue.send(); });
-    await waitFor(() => expect(draftOf(chat)).toBe(""));
-
     expect(paths()).toEqual(["POST /queued-turns"]);
   });
 
@@ -186,10 +176,7 @@ describe("Send while the agent works", () => {
     expect(chat.result.current.composer.attachments).toEqual([photo]);
 
     await arrive(chatDetail({ status: "completed", revision: 9 }));
-    const admitted = chatDetail({ revision: 10 });
-    gateway.on("POST", "/turns", {
-      status: 202, body: { record: admitted.record, message: admitted.messages[0], turn: admitted.turns[0], run: admitted.runs[0], admission: "accepted" },
-    });
+    gateway.on("POST", "/turns", admitted(chatDetail({ revision: 10 })));
     act(() => { chat.result.current.queue.send(); });
 
     await waitFor(() => expect(draftOf(chat)).toBe(""));

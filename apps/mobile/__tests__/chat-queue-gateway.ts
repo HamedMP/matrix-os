@@ -14,6 +14,16 @@ export const refusal = (code = "chat_conflict", retryable = true): GatewayAnswer
   { status: 409, body: { error: { code, safeMessage: "Server words.", retryable } } }
 );
 
+/** The answer to a normal message that made the chat into this. */
+export const admitted = ({ record, messages, turns, runs }: CanonicalChatDetailResponse): GatewayAnswer => (
+  { status: 202, body: { record, message: messages[0], turn: turns[0], run: runs[0], admission: "accepted" } }
+);
+
+export const jsonResponse = (body: unknown, status = 200) => ({
+  ok: status >= 200 && status < 300, status, headers: { get: () => null },
+  json: async () => body, clone: () => ({ text: async () => JSON.stringify(body), json: async () => body }),
+}) as unknown as Response;
+
 /**
  * Stands in for the network: answers each change with the next scripted
  * answer for it, and each read of the chat with `gateway.detail`. A request
@@ -31,10 +41,6 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
       scripts.set(`${method} ${path}`, answers);
     },
   };
-  const respond = ({ status = 200, body }: { status?: number; body?: unknown }) => ({
-    ok: status >= 200 && status < 300, status, headers: { get: () => null },
-    json: async () => body, clone: () => ({ text: async () => JSON.stringify(body), json: async () => body }),
-  }) as unknown as Response;
 
   jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
@@ -42,7 +48,7 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
     const path = url.pathname.replace(/^.*\/api\/chats\/[^/]+/, "");
     if (method === "GET" && path === "") {
       if (gateway.offline) throw new TypeError("Network request failed");
-      return respond({ body: gateway.detail });
+      return jsonResponse(gateway.detail);
     }
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     gateway.sent.push({ method, path, body });
@@ -52,7 +58,7 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
     if (!script) throw new Error(`Unexpected request: ${method} ${path}`);
     const answer = typeof script === "function" ? await script(body) : script;
     if (answer === "no_answer") throw new TypeError("Network request failed");
-    return respond(answer);
+    return jsonResponse(answer.body, answer.status);
   });
   return gateway;
 }

@@ -156,8 +156,7 @@ export function withQueuedTurn(detail: CanonicalChatDetailResponse, turn: Canoni
 }
 
 export function withUpdatedQueuedTurn(detail: CanonicalChatDetailResponse, turn: CanonicalChatQueuedTurn): CanonicalChatDetailResponse {
-  if (!detail.queuedTurns?.some((queued) => queued.id === turn.id)) return detail;
-  return { ...detail, queuedTurns: detail.queuedTurns.map((queued) => (queued.id === turn.id ? turn : queued)) };
+  return { ...detail, queuedTurns: detail.queuedTurns?.map((queued) => (queued.id === turn.id ? turn : queued)) };
 }
 
 export function withoutQueuedTurn(detail: CanonicalChatDetailResponse, queuedTurnId: string): CanonicalChatDetailResponse {

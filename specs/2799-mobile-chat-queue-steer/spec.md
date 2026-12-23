@@ -12,7 +12,7 @@ People can send a message while the agent is still working. Until now Stop repla
 
 - **Send** queues the message for the next turn. Once there is something to send, a line above the buttons says "Sends when the agent finishes".
 - **Steer now**, on that line, puts it into the current run. It is there only when the active run reports `capabilitySnapshot.steering === "same_run"` and has no pinned context.
-- The draft and its attachments stay in the composer, with the button busy, until the computer accepts them.
+- The draft and its attachments stay in the composer, with the button busy, until the computer accepts them. What is typed meanwhile stays.
 
 **Queued messages.** Listed above the composer in the order they will run. A tap on one opens a sheet with Steer now (same rule, and not for messages that reference an agent, a chat or a company drive), Edit, Move up, Move down and Delete. What cannot be done is left out.
 
@@ -33,6 +33,7 @@ The server's queue is the only truth. The app stores no copy: the list comes fro
 | No answer, 408 or 5xx | The message stays in the composer with its request id. Sending it unchanged repeats the same request, even after the run has ended. If the chat shows that it arrived, the composer is cleared. |
 | Queue refused (409) because the run just ended | Sent as a normal message under the same id |
 | Steer refused because the run just ended or changed | Kept in the composer; the person can queue or send it |
+| The computer says the agent did not get a steered message | The app says so and keeps it |
 | Steer not confirmed, then refused on the repeat | It may have arrived. The app says so and does not resend by itself. |
 | 20 messages already queued | "The queue is full" and the message stays in the composer |
 | Edit, delete or reorder at an old revision | Streaming text moves the revision many times a second, so the change is repeated at the newest one for up to 10 seconds, then reported as failed |

@@ -162,9 +162,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.v2.space[4],
     paddingHorizontal: theme.v2.space[14],
   },
-  list: {
-    flexGrow: 0,
-  },
+  list: { flexGrow: 0 },
   row: {
     minHeight: theme.v2.size.tapTarget,
     flexDirection: "row",
@@ -172,9 +170,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.v2.space[8],
     paddingHorizontal: theme.v2.space[14],
   },
-  pressed: {
-    opacity: PRESSED_OPACITY,
-  },
+  pressed: { opacity: PRESSED_OPACITY },
   label: {
     ...theme.v2.text.label,
     flex: 1,

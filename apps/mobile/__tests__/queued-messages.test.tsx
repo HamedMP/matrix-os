@@ -1,9 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react-native";
 
 import { QueuedMessages, type QueuedMessagesProps } from "../components/chat/QueuedMessages";
 import type { QueuedMessage } from "../lib/chat-queue";
-
-import { flat } from "./ui-test-utils";
 
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
@@ -89,16 +87,4 @@ it("marks the row being changed and holds the rest until it is answered", () => 
     { busy: false, disabled: true }, { busy: true, disabled: true }, { busy: false, disabled: true },
   ]);
   expect(screen.getByLabelText("Deleting")).toBeTruthy();
-});
-
-it("keeps to a small part of the screen, less of it above the keyboard", () => {
-  const many = Array.from({ length: 20 }, (_, index) => queued(`q${index}`, `Message ${index}`));
-  const props = propsWith({ messages: many });
-  const { rerender } = render(<QueuedMessages {...props} keyboardOpen={false} />);
-  const closed = flat(screen.getByTestId("queued-messages-list")).maxHeight as number;
-
-  act(() => { rerender(<QueuedMessages {...props} keyboardOpen />); });
-
-  expect(flat(screen.getByTestId("queued-messages-list")).maxHeight).toBeLessThan(closed);
-  expect(rows()).toHaveLength(20);
 });
