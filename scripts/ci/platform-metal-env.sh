@@ -10,13 +10,18 @@ free="${MATRIX_FREE_TIER_ENABLED:-0}"
 max_runtimes="${MATRIX_FREE_TIER_MAX_RUNTIMES:-}"
 daily_spend="${MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD:-}"
 sleep_enabled="${MATRIX_FREE_TIER_SLEEP_ENABLED:-0}"
+# ENG-735: the read-only capacity summary for the operator's monitor, behind its own token.
+monitor="${MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED:-0}"
 
 fail() { echo "$1" >&2; exit 1; }
-for flag in METAL_HOSTS_ENABLED MATRIX_FREE_TIER_ENABLED MATRIX_FREE_TIER_SLEEP_ENABLED; do
+for flag in METAL_HOSTS_ENABLED MATRIX_FREE_TIER_ENABLED MATRIX_FREE_TIER_SLEEP_ENABLED MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED; do
   case "${!flag:-0}" in 0|1) ;; *) fail "$flag must be 0 or 1." ;; esac
 done
 if [ "$metal" = "0" ] && { [ "$free" = "1" ] || [ "$sleep_enabled" = "1" ]; }; then
   fail "MATRIX_FREE_TIER_ENABLED and MATRIX_FREE_TIER_SLEEP_ENABLED require METAL_HOSTS_ENABLED=1."
+fi
+if [ "$free" = "0" ] && [ "$monitor" = "1" ]; then
+  fail "MATRIX_FREE_TIER_CAPACITY_MONITOR_ENABLED requires MATRIX_FREE_TIER_ENABLED=1."
 fi
 # Every value below is spliced into a '|'-delimited gcloud list, so each one is a strict pattern.
 if [ "$metal" = "1" ]; then
@@ -58,6 +63,11 @@ if [ "$sleep_enabled" = "1" ]; then
   expected+=(MATRIX_FREE_TIER_SLEEP_ENABLED=plain:1)
 else
   expected+=(MATRIX_FREE_TIER_SLEEP_ENABLED=absent)
+fi
+if [ "$monitor" = "1" ]; then
+  expected+=(MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN=secret:free-tier-capacity-monitor-token:latest)
+else
+  expected+=(MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN=absent)
 fi
 
 case "$mode" in
@@ -131,6 +141,12 @@ try {
     if (!/^[\x21-\x7e]{32,512}$/.test(read(name))) throw new MetalConfigurationError();
   }
   if (read('METAL_HOSTD_API_TOKEN') === read('METAL_HOSTD_INGRESS_TOKEN')) throw new MetalConfigurationError();
+  // The capacity monitor's read token, when bound: same format, and never a hostd credential.
+  if (fs.existsSync(path.join(process.argv[2], 'MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN'))) {
+    const monitor = read('MATRIX_FREE_TIER_CAPACITY_MONITOR_TOKEN');
+    if (!/^[\x21-\x7e]{32,512}$/.test(monitor)) throw new MetalConfigurationError();
+    if (monitor === read('METAL_HOSTD_API_TOKEN') || monitor === read('METAL_HOSTD_INGRESS_TOKEN')) throw new MetalConfigurationError();
+  }
   const pem = read('METAL_HOSTD_CA_PEM').trim().replace(/\\n/g, '\n');
   if (!pem.includes('-----BEGIN CERTIFICATE-----')) throw new MetalConfigurationError();
   try { new X509Certificate(pem); } catch (error) { if (error instanceof Error) throw new MetalConfigurationError(); throw error; }
