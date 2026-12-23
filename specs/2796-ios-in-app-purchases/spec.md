@@ -140,7 +140,7 @@ Changes to existing tables:
 - The ENG-520 compensation rows (`billing_free_owner_compensations`, `free-tier/free-owner-compensation.ts`) gain a reason, `app_store_conflict`, keyed by the Stripe subscription. For that reason the refund target is the subscription's latest paid invoice instead of the checkout session's first invoice. Lifecycle, leasing, retries and alerts stay as they are.
 - Credit grants reuse `ai_funded_credit_ledger` with `kind = 'addon_grant'`, `entry_id = 'appstore:<transactionId>'`, `source_reference = <transactionId>`, no expiry.
 
-**Status response versioning**: released app builds parse `MatrixBillingPublicEntitlementSchema` strictly, so `GET /billing/status` adds `entitlementSourceVersion=2`, the same pattern as `trialOfferVersion`. Without it, an `app_store` entitlement is projected as `override` with `portalAvailable: false`. With it, the response adds `source: 'app_store'`, an `appStore` block (product, `autoRenew`, `expiresAt`, `inGracePeriod`) and `canPurchaseInApp`.
+**Status response versioning**: released app builds parse `MatrixBillingPublicEntitlementSchema` strictly, so `GET /billing/status` adds `entitlementSourceVersion=2`, the same pattern as `trialOfferVersion`. Without it, an `app_store` entitlement is projected as `override` with `portalAvailable: false`. With it, the response adds `source: 'app_store'`, an `appStore` block (product, `autoRenew`, `expiresAt`, `inGracePeriod`, and `machine`: the size of the computer as it runs, from its server type, null before it is built) and `canPurchaseInApp`.
 
 ## Endpoints
 
