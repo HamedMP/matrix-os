@@ -348,7 +348,7 @@ function useRestore(billing: Billing) {
     if (running) return;
     setRunning(true);
     const { session } = billing;
-    const step = afterRestore(await restoreAppStorePurchases(session, { confirmClaim: () => askToClaimPurchases(session) }));
+    const step = afterRestore(await restoreAppStorePurchases(session, { confirmClaim: askToClaimPurchases }));
     setRunning(false);
     // A no to linking changes nothing.
     if (step.kind === "stay") return;

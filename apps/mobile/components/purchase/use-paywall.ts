@@ -136,7 +136,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
   async function restore() {
     if (busy) return;
     setBusy("restore");
-    const outcome = await restoreAppStorePurchases(session, { confirmClaim: () => askToClaimPurchases(session) });
+    const outcome = await restoreAppStorePurchases(session, { confirmClaim: askToClaimPurchases });
     if (!mounted.current) return;
     const step = afterRestore(outcome);
     // A no to linking changes nothing: the screen stays as it was.

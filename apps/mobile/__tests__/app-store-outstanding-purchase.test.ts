@@ -3,9 +3,9 @@
 // until its purchase ends, gives it back only when StoreKit proves nothing was
 // bought, names it when it buys again, and sends it with a purchase Apple
 // approves later, after a restart too: a sheet still open when the app closed
-// stays held. Restore asks before it links a purchase with no account, and
-// reports a charge it could not apply. StoreKit is faked at the native module
-// and the platform at HTTP.
+// stays held. Restore asks before it links a purchase with no account, links
+// it only to the account it named, and reports a charge it could not apply.
+// StoreKit is faked at the native module and the platform at HTTP.
 import * as SecureStore from "expo-secure-store";
 
 import { giveBackUnbought, KEPT_INTENT_LIFETIME_MS, readKeptPlanIntent, readKeptPlanIntents } from "@/lib/app-store/kept-intent";
@@ -14,7 +14,7 @@ import { afterPurchase, afterRestore } from "@/lib/app-store/paywall";
 import * as purchase from "@/lib/app-store/purchase";
 import * as restore from "@/lib/app-store/restore";
 import type { AppStoreSession } from "@/lib/app-store/storekit";
-import { createAppStoreWorld, type AppStoreWorld } from "./app-store-test-world";
+import { createAppStoreWorld, sessionToken, type AppStoreWorld } from "./app-store-test-world";
 
 const PLAN = "com.matrixos.mobile.plan.builder.monthly";
 const PACK = "com.matrixos.mobile.credit.usd10";
@@ -26,7 +26,7 @@ let world: AppStoreWorld;
 const stops: Array<() => void> = [];
 
 function session(userId = "user_a"): AppStoreSession {
-  return { getToken: world.getToken, sleep: async () => undefined, account: () => ({ userId, email: "owner@example.com" }) };
+  return { getToken: async () => sessionToken(userId), sleep: async () => undefined, account: () => ({ userId, email: "owner@example.com" }) };
 }
 
 async function settle(): Promise<void> {
@@ -588,17 +588,133 @@ describe("Restore", () => {
     expect(world.storeKit.finished).toEqual([]);
   });
 
-  it("sends Restore again with consent after a yes", async () => {
+  it("sends Restore again with consent after a yes, with a token for the account it named", async () => {
     const bought = world.storeKit.boughtOutsideApp(PLAN);
     world.platform.restoreAnswer = unclaimedUntilAgreed;
+    const confirmClaim = jest.fn(async () => true);
 
-    const outcome = await restore.restoreAppStorePurchases(session(), { confirmClaim: async () => true });
+    const outcome = await restore.restoreAppStorePurchases(session(), { confirmClaim });
+
+    expect(confirmClaim).toHaveBeenCalledWith({ userId: "user_a", email: "owner@example.com" });
+    expect(world.platform.restores).toEqual([
+      { transactionIds: [bought.transactionId] },
+      { transactionIds: [bought.transactionId], claim: true },
+    ]);
+    expect(world.platform.restoreAuthorizations[1]).toBe(`Bearer ${sessionToken("user_a")}`);
+    expect(outcome).toMatchObject({ kind: "restored", restored: 1, unclaimed: 0 });
+  });
+
+  it("reads the account from a Clerk token without base64 padding, where atob wants it", async () => {
+    // Clerk's base64url has no padding; an atob as strict as the spec allows still needs it.
+    jest.spyOn(global, "atob").mockImplementation((data: string) => {
+      if (data.length % 4 !== 0) throw new DOMException("The string to be decoded is not correctly encoded.", "InvalidCharacterError");
+      return Buffer.from(data, "base64").toString("binary");
+    });
+    const bought = world.storeKit.boughtOutsideApp(PLAN);
+    world.platform.restoreAnswer = unclaimedUntilAgreed;
+    expect(sessionToken("user_a").split(".")[1]!.length % 4).not.toBe(0);
+
+    await restore.restoreAppStorePurchases(session(), { confirmClaim: async () => true });
 
     expect(world.platform.restores).toEqual([
       { transactionIds: [bought.transactionId] },
       { transactionIds: [bought.transactionId], claim: true },
     ]);
-    expect(outcome).toMatchObject({ kind: "restored", restored: 1, unclaimed: 0 });
+  });
+
+  describe("links nothing after a yes, and says Restore didn't go through,", () => {
+    /** A phone whose signed-in account can change while Restore runs. */
+    function switchable(): { session: AppStoreSession; signIn: (userId: string | null) => void } {
+      let current: string | null = "user_a";
+      return {
+        session: {
+          getToken: async () => (current ? sessionToken(current) : null),
+          sleep: async () => undefined,
+          account: () => (current ? { userId: current, email: `${current}@example.com` } : null),
+        },
+        signIn: (userId) => { current = userId; },
+      };
+    }
+
+    it.each([
+      ["the signed-in account changed while the question was open", (phone: ReturnType<typeof switchable>) => ({
+        confirmClaim: async () => { phone.signIn("user_b"); return true; },
+      })],
+      ["the account changed while the token was fetched", (phone: ReturnType<typeof switchable>) => {
+        let asked = false;
+        const fetchToken = phone.session.getToken as () => Promise<string | null>;
+        phone.session.getToken = async () => {
+          if (asked) phone.signIn("user_b");
+          return fetchToken();
+        };
+        return { confirmClaim: async () => { asked = true; return true; } };
+      }],
+      ["the token names another account than the one signed in", (phone: ReturnType<typeof switchable>) => {
+        phone.session.getToken = async () => sessionToken("user_b");
+        return { confirmClaim: async () => true };
+      }],
+      ["the account was signed out while the question was open", (phone: ReturnType<typeof switchable>) => ({
+        confirmClaim: async () => { phone.signIn(null); return true; },
+      })],
+      ["the token's account can't be read", (phone: ReturnType<typeof switchable>) => {
+        phone.session.getToken = async () => "clerk-token";
+        return { confirmClaim: async () => true };
+      }],
+    ])("when %s", async (_, arrange) => {
+      world.storeKit.boughtOutsideApp(PLAN);
+      world.platform.restoreAnswer = unclaimedUntilAgreed;
+      const phone = switchable();
+
+      const outcome = await restore.restoreAppStorePurchases(phone.session, arrange(phone));
+
+      expect(world.platform.restores).toHaveLength(1);
+      expect(world.platform.restores[0]).not.toHaveProperty("claim");
+      expect(outcome).toEqual({ kind: "failed" });
+    });
+
+    it("and Restore tried again asks naming the account now signed in", async () => {
+      world.storeKit.boughtOutsideApp(PLAN);
+      world.platform.restoreAnswer = unclaimedUntilAgreed;
+      const phone = switchable();
+      await restore.restoreAppStorePurchases(phone.session, { confirmClaim: async () => { phone.signIn("user_b"); return true; } });
+      const confirmClaim = jest.fn(async () => true);
+
+      const outcome = await restore.restoreAppStorePurchases(phone.session, { confirmClaim });
+
+      expect(confirmClaim).toHaveBeenCalledWith({ userId: "user_b", email: "user_b@example.com" });
+      expect(world.platform.restores.at(-1)).toMatchObject({ claim: true });
+      expect(world.platform.restoreAuthorizations.at(-1)).toBe(`Bearer ${sessionToken("user_b")}`);
+      expect(outcome).toMatchObject({ kind: "restored", restored: 1 });
+    });
+
+    it("when the token can't be fetched", async () => {
+      world.storeKit.boughtOutsideApp(PLAN);
+      world.platform.restoreAnswer = unclaimedUntilAgreed;
+      const phone = switchable();
+      let asked = false;
+      const fetchToken = phone.session.getToken as () => Promise<string | null>;
+      phone.session.getToken = async () => {
+        if (asked) throw new Error("token fetch failed");
+        return fetchToken();
+      };
+
+      const outcome = await restore.restoreAppStorePurchases(phone.session, { confirmClaim: async () => { asked = true; return true; } });
+
+      expect(world.platform.restores).toHaveLength(1);
+      expect(outcome).toEqual({ kind: "failed" });
+    });
+
+    it("when no account is signed in, without asking", async () => {
+      world.storeKit.boughtOutsideApp(PLAN);
+      world.platform.restoreAnswer = unclaimedUntilAgreed;
+      const confirmClaim = jest.fn(async () => true);
+
+      const outcome = await restore.restoreAppStorePurchases({ ...session(), account: () => null }, { confirmClaim });
+
+      expect(confirmClaim).not.toHaveBeenCalled();
+      expect(world.platform.restores).toHaveLength(1);
+      expect(outcome).toEqual({ kind: "failed" });
+    });
   });
 
   it("does not ask when every purchase is already this account's", async () => {

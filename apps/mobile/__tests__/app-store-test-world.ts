@@ -212,6 +212,8 @@ export class FakeAppStorePlatform {
   readonly intents: Array<Record<string, unknown>> = [];
   readonly transactions: Array<{ transactionId: string; intentId?: string }> = [];
   readonly restores: Array<{ transactionIds: string[]; claim?: boolean }> = [];
+  /** The Authorization header each Restore came with, in order. */
+  readonly restoreAuthorizations: Array<string | null> = [];
   /** Intents the app gave back. */
   readonly releases: string[] = [];
   /** `lost`: the platform gives the intent back, and the answer never reaches the app. */
@@ -327,6 +329,7 @@ export class FakeAppStorePlatform {
     }
     if (url.pathname === "/billing/app-store/restore") {
       const request = MatrixAppStoreRestoreRequestSchema.parse(body);
+      this.restoreAuthorizations.push(new Headers(init?.headers).get("authorization"));
       this.restores.push({
         transactionIds: request.signedTransactions.map((signed) => signed.replace(/^jws\./, "")),
         ...(request.claim === undefined ? {} : { claim: request.claim }),
@@ -442,6 +445,11 @@ function useKeychain(items: Map<string, string>, store: typeof SecureStore = Sec
   jest.mocked(store.getItemAsync).mockImplementation(async (key: string) => items.get(key) ?? null);
   jest.mocked(store.setItemAsync).mockImplementation(async (key: string, value: string) => { items.set(key, value); });
   jest.mocked(store.deleteItemAsync).mockImplementation(async (key: string) => { items.delete(key); });
+}
+
+/** A Clerk session token for `userId`: Clerk names the user in `sub`. The signature is never checked here. */
+export function sessionToken(userId: string): string {
+  return `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({ sub: userId })).toString("base64url")}.signature`;
 }
 
 /** A phone with StoreKit and a reachable platform. */

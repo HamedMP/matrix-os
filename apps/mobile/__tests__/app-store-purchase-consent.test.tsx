@@ -13,8 +13,10 @@ import { createPaywallWorld, type PaywallWorld } from "./app-store-paywall-world
 const mockRouter = { replace: jest.fn(), push: jest.fn() };
 const mockNavigation = {};
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationContainerRef: () => mockNavigation, useLocalSearchParams: () => ({}) }));
+/** The user the session token names: Clerk can sign another account in while Restore asks. */
+let mockTokenUser = "user_a";
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token", signOut: async () => undefined }),
+  useAuth: () => ({ isSignedIn: true, userId: "user_a", getToken: async () => (require("./app-store-test-world") as typeof import("./app-store-test-world")).sessionToken(mockTokenUser), signOut: async () => undefined }),
   getClerkInstance: () => ({ user: { id: "user_a", primaryEmailAddress: { emailAddress: "owner@example.com" } } }),
 }));
 jest.mock("@/lib/storage", () => ({
@@ -63,6 +65,7 @@ let world: PaywallWorld;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockTokenUser = "user_a";
   world = createPaywallWorld();
   jest.spyOn(console, "warn").mockImplementation(() => undefined);
   jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
@@ -257,6 +260,19 @@ describe("Restore names the account before it links a purchase that has none", (
     await lastAlert().tap("Restore");
 
     expect(world.platform.restores.map((sent) => sent.claim)).toEqual([undefined, true]);
+  });
+
+  it("says Restore didn't go through when another account signed in before the yes was sent, and links nothing", async () => {
+    await openPlans();
+    world.storeKit.boughtOutsideApp(PLAN);
+    world.platform.restoreAnswer = (claim) => counts(claim ? { restored: 1 } : { unclaimed: 1 });
+    await press("Restore purchases");
+
+    mockTokenUser = "user_b";
+    await lastAlert().tap("Restore");
+
+    expect(world.platform.restores.map((sent) => sent.claim)).toEqual([undefined]);
+    expect(Alert.alert).toHaveBeenLastCalledWith("Couldn’t restore purchases", "Check your connection, then try again.");
   });
 });
 

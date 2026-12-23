@@ -18,8 +18,10 @@ jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationCont
 // Where See plans lands is checked with Expo Router's own navigators in index-route-navigation.test.tsx.
 const mockShowGate = jest.fn();
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
+/** The user the session token names: Clerk can sign another account in while Restore asks. */
+let mockTokenUser = "user_a";
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token" }),
+  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => (require("./app-store-test-world") as typeof import("./app-store-test-world")).sessionToken(mockTokenUser) }),
   getClerkInstance: () => ({ user: { id: "user_a", primaryEmailAddress: { emailAddress: "owner@example.com" } } }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
@@ -94,6 +96,7 @@ const clients: QueryClient[] = [];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockTokenUser = "user_a";
   mockCredit.balanceMicrousd = 18_400_000;
   mockCredit.refetch.mockResolvedValue(undefined);
   world = createPaywallWorld();
@@ -381,6 +384,23 @@ describe("Billing's Restore purchases (J7)", () => {
 
     expect(world.platform.restores.map((sent) => sent.claim)).toEqual([undefined, true]);
     expect(Alert.alert).toHaveBeenLastCalledWith("Purchases restored", "Your App Store purchases are on this account.");
+  });
+
+  it("says Restore didn't go through when another account signed in before the yes was sent, and links nothing", async () => {
+    world.account.free = "eligible";
+    world.account.computer = true;
+    world.storeKit.boughtOutsideApp(matrixAppStorePlanProductId("matrix_builder")!);
+    world.platform.restoreAnswer = (claim) => counts(claim ? { restored: 1 } : { unclaimed: 1 });
+    await show(<BillingSettingsScreen />);
+    await press("Restore purchases");
+
+    mockTokenUser = "user_b";
+    const [, , buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    await act(async () => { (buttons as AlertButton[]).find((button) => button.text === "Restore")!.onPress?.(); });
+    await settle();
+
+    expect(world.platform.restores.map((sent) => sent.claim)).toEqual([undefined]);
+    expect(Alert.alert).toHaveBeenLastCalledWith("Couldn’t restore purchases", "Check your connection, then try again.");
   });
 
   it("says Apple took a payment it couldn't apply, and offers Contact support", async () => {
