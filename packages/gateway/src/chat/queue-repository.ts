@@ -5,6 +5,7 @@ import { listQueuedChatCandidates } from "./queued-chat-candidates.js";
 import {associateAdmittedDriveChat} from "./drive-project-database.js";
 import { releaseTerminalQueuedSteer } from "./queued-steer-cleanup.js";
 import { closeQueueGap } from "./queue-positions.js";
+import { isUnseenQueueChange } from "./queue-change-guard.js";
 import {admittedContextReferenceParts} from "./context-reference-parts.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import { hasPinnedTurnContext, queuedRunContext, validateQueuedAgentDriver } from "./queued-context.js";
@@ -726,9 +727,12 @@ export class ChatQueueRepository {
           cancellation: "already_cancelled" as const,
         };
       }
-      if (queued.status !== "queued" || chat.lifecycle !== "active"
-        || Number(chat.revision) !== input.baseRevision) {
-        throw new ChatConflictError(chatId, Number(chat.revision));
+      const currentRevision = Number(chat.revision);
+      // Deleting words the sender has not read would lose another device's edit.
+      if (queued.status !== "queued" || chat.lifecycle !== "active" || isUnseenQueueChange({
+        baseRevision: input.baseRevision, currentRevision, changedRevisions: [queued.edited_revision],
+      })) {
+        throw new ChatConflictError(chatId, currentRevision);
       }
       await trx.updateTable("chat_queued_turns").set({
         status: "cancelled",
@@ -736,13 +740,13 @@ export class ChatQueueRepository {
         updated_at: cancelledAt,
       }).where("id", "=", queuedTurnId).where("status", "=", "queued").executeTakeFirstOrThrow();
       await closeQueueGap(trx, { chatId, removedPosition: Number(queued.position), at: cancelledAt });
-      const revision = input.baseRevision + 1;
+      const revision = currentRevision + 1;
       const updated = await trx.updateTable("chats").set({ revision, updated_at: cancelledAt })
         .where("id", "=", chatId)
-        .where("revision", "=", input.baseRevision)
+        .where("revision", "=", currentRevision)
         .returning("id")
         .executeTakeFirst();
-      if (!updated) throw new ChatConflictError(chatId, Number(chat.revision));
+      if (!updated) throw new ChatConflictError(chatId, currentRevision);
       await this.appendOutbox(trx, owner, chatId, revision, "queue.cancelled", {
         queuedTurnId,
         position: Number(queued.position),
@@ -784,14 +788,19 @@ export class ChatQueueRepository {
       if (currentIds.every((id, index) => id === queuedTurnIds[index])) {
         return { queuedTurns: current.map(toQueuedTurn) };
       }
-      if (chat.lifecycle !== "active" || Number(chat.revision) !== input.baseRevision) {
-        throw new ChatConflictError(chatId, Number(chat.revision));
+      const currentRevision = Number(chat.revision);
+      if (chat.lifecycle !== "active" || isUnseenQueueChange({
+        baseRevision: input.baseRevision, currentRevision, changedRevisions: current.map((row) => row.ordered_revision),
+      })) {
+        throw new ChatConflictError(chatId, currentRevision);
       }
+      const revision = currentRevision + 1;
       await trx.updateTable("chat_queued_turns").set({ status: "claimed" })
         .where("chat_id", "=", chatId).where("status", "=", "queued").execute();
       for (const [index, id] of queuedTurnIds.entries()) {
         await trx.updateTable("chat_queued_turns").set({
           position: index + 1,
+          ordered_revision: revision,
           updated_at: reorderedAt,
         }).where("chat_id", "=", chatId).where("id", "=", id).where("status", "=", "claimed").execute();
       }
@@ -800,13 +809,12 @@ export class ChatQueueRepository {
         .where("id", "in", queuedTurnIds)
         .where("status", "=", "claimed")
         .execute();
-      const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({ revision, updated_at: reorderedAt })
         .where("id", "=", chatId)
-        .where("revision", "=", input.baseRevision)
+        .where("revision", "=", currentRevision)
         .returning("id")
         .executeTakeFirst();
-      if (!updated) throw new ChatConflictError(chatId, Number(chat.revision));
+      if (!updated) throw new ChatConflictError(chatId, currentRevision);
       await this.appendOutbox(trx, owner, chatId, revision, "queue.reordered", { queuedTurnIds });
       const rows = await trx.selectFrom("chat_queued_turns").selectAll()
         .where("chat_id", "=", chatId).where("status", "=", "queued").orderBy("position").execute();
@@ -849,29 +857,31 @@ export class ChatQueueRepository {
         && JSON.stringify(existingParts) === JSON.stringify(parts)) {
         return { queuedTurn: toQueuedTurn(queued) };
       }
+      const currentRevision = Number(chat.revision);
       if (hasPinnedTurnContext(queued.context_snapshot) || pendingSteer || queued.status !== "queued" || chat.lifecycle !== "active"
-        || Number(chat.revision) !== input.baseRevision) {
-        throw new ChatConflictError(chatId, Number(chat.revision));
+        || isUnseenQueueChange({ baseRevision: input.baseRevision, currentRevision, changedRevisions: [queued.edited_revision] })) {
+        throw new ChatConflictError(chatId, currentRevision);
       }
+      const revision = currentRevision + 1;
       const updated = await trx.updateTable("chat_queued_turns").set({
         parts: jsonb(parts),
         // The original HTTP receipt authorizes only its admitted parts. Any
         // replacement requires a fresh owner instruction, including HTTP edits.
         owner_http_input: false,
+        edited_revision: revision,
         updated_at: updatedAt,
       }).where("id", "=", queuedTurnId)
         .where("chat_id", "=", chatId)
         .where("status", "=", "queued")
         .returningAll()
         .executeTakeFirst();
-      if (!updated) throw new ChatConflictError(chatId, Number(chat.revision));
-      const revision = input.baseRevision + 1;
+      if (!updated) throw new ChatConflictError(chatId, currentRevision);
       const chatUpdate = await trx.updateTable("chats").set({ revision, updated_at: updatedAt })
         .where("id", "=", chatId)
-        .where("revision", "=", input.baseRevision)
+        .where("revision", "=", currentRevision)
         .returning("id")
         .executeTakeFirst();
-      if (!chatUpdate) throw new ChatConflictError(chatId, Number(chat.revision));
+      if (!chatUpdate) throw new ChatConflictError(chatId, currentRevision);
       await this.appendOutbox(trx, owner, chatId, revision, "queue.updated", {
         queuedTurnId,
         position: Number(queued.position),

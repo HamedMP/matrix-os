@@ -195,6 +195,10 @@ export interface ChatQueuedTurnsTable {
   accepted_provider_access_source_id: ColumnType<string | null, string | null | undefined, string | null>;
   accepted_provider_route_generation: ColumnType<string | null, string | null | undefined, string | null>;
   retry_of_queued_turn_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Chat revision of the last edit of this message; null when never edited. */
+  edited_revision: ColumnType<number | null, number | null | undefined, number | null>;
+  /** Chat revision of the last reorder that placed this message; null when never reordered. */
+  ordered_revision: ColumnType<number | null, number | null | undefined, number | null>;
   position: number;
   status: "queued" | "claimed" | "cancelled" | "interrupted" | "unauthorized" | "unavailable";
   parts: JsonValue;
@@ -594,6 +598,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS accepted_execution_eligibility JSONB`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS accepted_provider_access_source_id TEXT`.execute(db);
   await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS accepted_provider_route_generation TEXT`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS edited_revision BIGINT`.execute(db);
+  await sql`ALTER TABLE chat_queued_turns ADD COLUMN IF NOT EXISTS ordered_revision BIGINT`.execute(db);
   await sql`
     ALTER TABLE chat_queued_turns
     ADD COLUMN IF NOT EXISTS retry_of_queued_turn_id TEXT REFERENCES chat_queued_turns(id) ON DELETE SET NULL
