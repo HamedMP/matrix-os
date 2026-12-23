@@ -179,13 +179,14 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
     const rotating = service === "linear" || service === "discord" || (service === "github" && "refreshToken" in credential);
+    const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
+    if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
     if (provider.oauth.validateRefreshed && !rotating) throw new GoogleWorkspaceOAuthError("unavailable");
-    const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
-    let outcomeKnown = !refreshLinear;
     let saved = false;
+    let outcomeKnown = !refreshLinear;
     let updated: WorkspaceCredentials | undefined;
     const resumeIdentityCheck = row.identityPending && fresh;
     let pendingSaved = resumeIdentityCheck;
