@@ -28,4 +28,5 @@ export const BLACKBOARD_LIMITS = Object.freeze({
   maxBindings: 24,
   maxActions: 12,
   maxOverrides: 6,
+  maxPatchOps: 200,
 });
