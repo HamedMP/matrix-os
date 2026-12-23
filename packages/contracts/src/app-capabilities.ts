@@ -18,6 +18,7 @@ export const MAX_APP_KV_REQUEST_BYTES = 1_000_000;
 export const APP_BRIDGE_STORED_VALUE_PREFIX = "__matrix_os_value_v1__:";
 /** Calendar month views and full presentations can exceed the default budget. */
 const LARGE_INTEGRATION_REPLY_BYTES: Readonly<Record<string, number>> = Object.freeze({
+  "google_slides/create_presentation": 1024 * 1024,
   "google_calendar/list_events": 1024 * 1024,
   "google_slides/get_presentation": 1024 * 1024,
 });

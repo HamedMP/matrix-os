@@ -233,9 +233,10 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
         ? MAX_GMAIL_ATTACHMENT_CALL_BYTES : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
-    /** Trusted app seam: action-specific read budgets do not expand ordinary bot calls. */
+    /** Trusted app seam: action-specific budgets do not expand ordinary bot calls. */
     async callAppAction(ownerId: string, input: CallInput, signal?: AbortSignal) {
-      const maxBytes = input.read ? appIntegrationReplyBytes(input.service, input.action) : MAX_CALL_BYTES;
+      const createsDeck = input.service === "google_slides" && input.action === "create_presentation";
+      const maxBytes = input.read || createsDeck ? appIntegrationReplyBytes(input.service, input.action) : MAX_CALL_BYTES;
       return call(ownerId, input, maxBytes, signal);
     },
   };

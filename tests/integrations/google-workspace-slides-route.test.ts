@@ -112,9 +112,17 @@ it("connects Slides and dispatches all registered actions using the exact reconn
     await expect(connectedApps.call({ ...pageCall, userId: owner })).resolves.toEqual(page);
     expect(fetcher.mock.calls[3]![0]).toBe(`${slidesApi}/${presentationId}/pages/p`);
 
+    // A new deck includes Google's layouts and masters even when its slides are empty.
+    const blankDeck = { presentationId, title: "Work review", layouts: Array.from({ length: 12 }, (_, index) => ({
+      objectId: `layout-${index}`, pageElements: Array.from({ length: 100 }, (_, element) => ({
+        objectId: `placeholder-${index}-${element}`, shape: { shapeType: "TEXT_BOX", placeholder: { type: "BODY", index: element },
+          text: { textElements: [{ textRun: { content: "Click to edit master text styles", style: { fontFamily: "Arial" } } }] } },
+      })),
+    })) };
+    expect(Buffer.byteLength(JSON.stringify(blankDeck))).toBeGreaterThan(256 * 1024);
     const writes = [
       { action: "create_presentation", params: { title: "Work review" }, path: slidesApi,
-        body: { title: "Work review" }, result: presentation },
+        body: { title: "Work review" }, result: blankDeck },
       { action: "add_slide", params: { presentationId, slideId: "new_slide" }, path: `${slidesApi}/${presentationId}:batchUpdate`,
         body: { requests: [{ createSlide: { objectId: "new_slide", slideLayoutReference: { predefinedLayout: "BLANK" } } }] },
         result: { presentationId, replies: [{ createSlide: { objectId: "new_slide" } }] } },
@@ -155,7 +163,9 @@ it("connects Slides and dispatches all registered actions using the exact reconn
         });
         await expect(core.callTool(caller, approved)).rejects.toMatchObject({ code: "forbidden" });
       } else {
-        expect(await (await app.request("/call", post(request))).json()).toMatchObject({ data: result });
+        const response = await app.request("/call", post(request));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ data: result });
       }
       expect(fetcher.mock.lastCall).toEqual([path, expect.objectContaining({ method: "POST", redirect: "error", body: JSON.stringify(body) })]);
     }
