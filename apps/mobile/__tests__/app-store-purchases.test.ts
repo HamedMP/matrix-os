@@ -105,8 +105,9 @@ describe("buying a plan or a credit pack", () => {
     expect(world.storeKit.listenerCount("purchase-error")).toBe(0);
   });
 
-  it("reports a StoreKit failure as failed, with nothing charged or posted", async () => {
+  it("reports a StoreKit failure that proves nothing was bought as failed, with nothing posted", async () => {
     world.storeKit.next = "fail";
+    world.storeKit.failCode = "item-unavailable";
 
     const outcome = await app.purchase.purchaseFromAppStore({ kind: "credit", pack: "usd_5" }, { getToken: world.getToken, sleep });
 

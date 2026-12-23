@@ -42,7 +42,12 @@ export type AppStorePurchaseRequest =
  * - `refused`: the server refused (6.5, or the code's own screen). `charged`
  *   says Apple took the payment first (the server refused the transaction,
  *   not the intent), so the screen must not say nothing was charged.
- * - `cancelled`, `failed`: StoreKit ended it; nothing was charged.
+ * - `cancelled`, `failed`: it ended with nothing charged: the owner cancelled,
+ *   it stopped before Apple's sheet, or StoreKit's error proves it.
+ * - `unclear`: StoreKit's error can't tell whether Apple charged (a network or
+ *   unnamed error). A plan's intent stays held, and a charge that arrives late
+ *   is applied without the owner (the root listener, the next launch, or
+ *   Apple's notification), so the screen must not say nothing was charged.
  * - `unavailable`: not an App Store build.
  */
 export type AppStorePurchaseOutcome =
@@ -54,6 +59,7 @@ export type AppStorePurchaseOutcome =
   | { kind: "refused"; code: AppStoreFailureCode; charged: boolean }
   | { kind: "cancelled" }
   | { kind: "failed" }
+  | { kind: "unclear" }
   | { kind: "unavailable" };
 
 const CANCELLED_CODES = new Set(["user-cancelled"]);
@@ -262,7 +268,7 @@ function purchaseWithStoreKit(
       if (code && AWAITING_APPROVAL_CODES.has(code)) return pending();
       logAppStore(`purchase_failed:${code ?? "unknown"}`);
       nothingBought = code !== undefined && NOTHING_BOUGHT_CODES.has(code);
-      return finish({ kind: "failed" });
+      return finish(nothingBought ? { kind: "failed" } : { kind: "unclear" });
     };
 
     subscriptions.push(purchaseUpdatedListener(purchased));

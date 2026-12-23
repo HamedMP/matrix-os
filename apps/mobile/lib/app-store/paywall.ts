@@ -18,6 +18,8 @@ export type PaywallScreen =
 
   /** 6.5: nothing was charged. `message` replaces the generic body. */
   | { kind: "failed"; message?: string }
+  /** 6.5 when StoreKit's error can't tell whether Apple charged: a late charge is applied on its own. */
+  | { kind: "unclear" }
   /** 6.6b: the purchase belongs to another Matrix account. */
   | { kind: "linked-elsewhere" }
   /** 6.7a: the plans could not be loaded. */
@@ -73,6 +75,17 @@ export const PENDING_PURCHASE_COPY = {
 } as const;
 
 /**
+ * 6.5's words, and Billing's, when StoreKit's error can't tell whether Apple
+ * charged. The intent stays held and a late charge is applied without the
+ * owner, so neither "you haven't been charged" nor "you were charged" is true.
+ */
+export const UNCLEAR_PURCHASE_COPY = {
+  title: "We couldn’t confirm your purchase",
+  plan: "If Apple charged you, your plan will start on its own. If not, you can try again.",
+  credit: "If Apple charged you, your credit will be added on its own. If not, you can try again.",
+} as const;
+
+/**
  * 6.8: true for a plan Stripe bills and for a web checkout still open with no
  * plan yet. No link and no call to pay on the web (guideline 3.1.1).
  */
@@ -123,6 +136,8 @@ export function afterPurchase(outcome: AppStorePurchaseOutcome): PaywallStep {
       return { kind: "stay" };
     case "failed":
       return show({ kind: "failed" });
+    case "unclear":
+      return show({ kind: "unclear" });
     case "unavailable":
       return show({ kind: "purchases-off" });
     case "refused":

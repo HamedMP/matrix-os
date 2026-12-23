@@ -387,8 +387,9 @@ describe("after Apple's sheet", () => {
     expect(screen.getByRole("header", { name: "Building your computer" })).toBeTruthy();
   });
 
-  it("says nothing was charged when StoreKit fails (6.5), and tries again or goes back", async () => {
+  it("says nothing was charged when StoreKit proves it (6.5), and tries again or goes back", async () => {
     world.storeKit.next = "fail";
+    world.storeKit.failCode = "item-unavailable";
     await openPlans();
     await press("Subscribe for $19.99/month");
 

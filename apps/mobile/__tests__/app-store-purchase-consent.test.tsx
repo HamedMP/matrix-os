@@ -173,6 +173,40 @@ describe("6.1's free plan while a plan purchase may still go through", () => {
   });
 });
 
+describe("6.5 after a StoreKit error", () => {
+  it("says the purchase couldn't be confirmed when the error can't tell whether Apple charged, and keeps Free off", async () => {
+    world.storeKit.next = "fail";
+    world.storeKit.failCode = "network-error";
+    await openPlans();
+    await press(SUBSCRIBE);
+
+    expect(screen.getByRole("header", { name: "We couldn’t confirm your purchase" })).toBeTruthy();
+    expect(screen.getByText("If Apple charged you, your plan will start on its own. If not, you can try again.")).toBeTruthy();
+    expect(screen.queryByText(/haven’t been charged/)).toBeNull();
+    expect(screen.getByLabelText("Try again")).toBeTruthy();
+    await press("Back to plans");
+
+    expect(world.platform.releases).toEqual([]);
+    expect(freeCard().props.accessibilityState).toEqual(expect.objectContaining({ disabled: true, checked: false }));
+    expect(screen.getByText("Not available while your plan purchase is pending")).toBeTruthy();
+  });
+
+  it("still says nothing was charged when StoreKit proves it, and turns Free back on", async () => {
+    world.storeKit.next = "fail";
+    world.storeKit.failCode = "item-unavailable";
+    await openPlans();
+    await press(SUBSCRIBE);
+
+    expect(screen.getByRole("header", { name: "Purchase didn’t go through" })).toBeTruthy();
+    expect(screen.getByText("You haven’t been charged. Try again, or go back and pick another plan.")).toBeTruthy();
+    await press("Back to plans");
+
+    expect(world.platform.releases).toEqual([world.platform.intentId(1)]);
+    expect(freeCard().props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    expect(screen.queryByText("Not available while your plan purchase is pending")).toBeNull();
+  });
+});
+
 describe("6.1 gives back a purchase StoreKit never charged", () => {
   it("turns Free back on after a start whose answer was lost, without a relaunch", async () => {
     world.platform.intentAnswer = "lost";

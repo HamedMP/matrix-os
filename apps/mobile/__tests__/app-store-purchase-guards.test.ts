@@ -101,7 +101,7 @@ describe("a purchase always ends", () => {
 
   it.each([
     ["the purchase arrives", (token: string | null) => world.storeKit.deliver(world.storeKit.charge(PACK, token)), { kind: "completed", status: "credited" }],
-    ["the purchase fails", () => world.storeKit.emit("purchase-error", { code: "network-error", message: "Offline", productId: PACK }), { kind: "failed" }],
+    ["the purchase fails", () => world.storeKit.emit("purchase-error", { code: "network-error", message: "Offline", productId: PACK }), { kind: "unclear" }],
   ] as const)("stops the wait when %s after StoreKit returned nothing", async (_, then, expected) => {
     let token: string | null = null;
     world.storeKit.respond = (__, appAccountToken) => { token = appAccountToken; return null; };

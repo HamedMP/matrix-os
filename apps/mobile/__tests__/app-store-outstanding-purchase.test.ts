@@ -113,14 +113,15 @@ describe("the plan intent a purchase holds", () => {
   });
 
   it.each([
-    ["an item Apple won't sell", "item-unavailable", true],
-    ["a network error, which can't tell", "network-error", false],
-    ["an error StoreKit can't name", "unknown", false],
-  ])("is given back after %s only when StoreKit proves nothing was bought", async (_, code, givenBack) => {
+    ["an item Apple won't sell", "item-unavailable", "failed"],
+    ["a network error, which can't tell", "network-error", "unclear"],
+    ["an error StoreKit can't name", "unknown", "unclear"],
+  ] as const)("is given back after %s only when StoreKit proves nothing was bought", async (_, code, kind) => {
     world.storeKit.next = "fail";
     world.storeKit.failCode = code;
-    expect(await purchase.purchaseFromAppStore(BUILDER, session())).toEqual({ kind: "failed" });
+    expect(await purchase.purchaseFromAppStore(BUILDER, session())).toEqual({ kind });
 
+    const givenBack = kind === "failed";
     expect(world.platform.releases).toEqual(givenBack ? [intent(1)] : []);
     expect(world.keychain.size).toBe(givenBack ? 0 : 1);
   });

@@ -300,16 +300,33 @@ describe("7.2 Change plan (J8)", () => {
     expect(Alert.alert).not.toHaveBeenCalled();
   });
 
-  it("keeps the sheet open to try again when the purchase failed before Apple charged", async () => {
+  it("keeps the sheet open to try again when StoreKit proves nothing was charged", async () => {
     ownsPlan("matrix_starter");
     world.account.computerSize = MAX_COMPUTER;
     world.storeKit.next = "fail";
+    world.storeKit.failCode = "item-unavailable";
     await show(<BillingSettingsScreen />);
     await press("Change plan");
     await press("Upgrade for $49.99/month");
 
     expect(Alert.alert).toHaveBeenCalledWith("Purchase didn’t go through", expect.stringContaining("haven’t been charged"));
     expect(screen.getByTestId("change-plan-sheet")).toBeTruthy();
+  });
+
+  it("says a plan change couldn't be confirmed when StoreKit's error can't tell, and closes the sheet", async () => {
+    ownsPlan("matrix_starter");
+    world.account.computerSize = MAX_COMPUTER;
+    world.storeKit.next = "fail";
+    world.storeKit.failCode = "network-error";
+    await show(<BillingSettingsScreen />);
+    await press("Change plan");
+    await press("Upgrade for $49.99/month");
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "We couldn’t confirm your purchase",
+      "If Apple charged you, your plan will start on its own. If not, you can try again.",
+    );
+    expect(screen.queryByTestId("change-plan-sheet")).toBeNull();
   });
 
   it("sends the owner to support when Apple charged and the server refused", async () => {
@@ -367,6 +384,21 @@ describe("7.5 and 7.6 Buy Matrix AI credit (J10)", () => {
     expect(screen.queryByText("Matrix AI credit")).toBeNull();
     expect(screen.queryByText("$18.40 left")).toBeNull();
     expect(screen.queryByLabelText("Buy credit")).toBeNull();
+    expect(screen.queryByTestId("buy-credit-sheet")).toBeNull();
+  });
+
+  it("says a credit purchase couldn't be confirmed when StoreKit's error can't tell", async () => {
+    ownsPlan("matrix_starter");
+    world.storeKit.next = "fail";
+    world.storeKit.failCode = "network-error";
+    await show(<BillingSettingsScreen />);
+    await press("Buy credit");
+    await press("Buy for $10.00");
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "We couldn’t confirm your purchase",
+      "If Apple charged you, your credit will be added on its own. If not, you can try again.",
+    );
     expect(screen.queryByTestId("buy-credit-sheet")).toBeNull();
   });
 
