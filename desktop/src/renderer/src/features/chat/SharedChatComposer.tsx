@@ -272,7 +272,7 @@ export function SharedChatComposer({
       && `${action.label} ${action.keywords}`.toLowerCase().includes(resourceQuery))
     : [];
   const filteredNativeSkills = slashQuery !== null && canUseMacActions
-    ? (mentionActions ?? []).filter(action => action.slashCommand?.includes(slashQuery))
+    ? (mentionActions ?? []).filter(action => action.slashCommand?.includes(slashQuery) || action.legacySlashCommand?.includes(slashQuery))
     : [];
   const suggestionCount = slashMenuOpen
     ? filteredNativeSkills.length + filteredSlashEntries.length
