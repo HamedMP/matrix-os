@@ -26,6 +26,8 @@ import { restoreAppStorePurchases } from "@/lib/app-store/restore";
 import { showPlansFromBilling } from "@/lib/app-store/see-plans";
 import { useAppStoreBilling } from "@/lib/queries/use-app-store-billing";
 import { useMatrixCreditBalance } from "@/lib/queries/use-matrix-credit-balance";
+import { askToClaimPurchases } from "./ask-to-claim";
+import { showPurchaseResult } from "./show-purchase-result";
 import { BuyCreditSheet } from "./BuyCreditSheet";
 import { ChangePlanSheet } from "./ChangePlanSheet";
 
@@ -334,16 +336,25 @@ function RestoreRow({ restore }: { restore: Restore }) {
   );
 }
 
-/** Restore purchases (J7) from Billing: says what happened, then reads the plan again. */
+/**
+ * Restore purchases (J7) from Billing: asks, naming this account, before it
+ * links a purchase that has none, says what happened, then reads the plan
+ * again. A charge Apple took that this account couldn't take offers Contact
+ * support.
+ */
 function useRestore(billing: Billing) {
   const [running, setRunning] = useState(false);
   async function restore() {
     if (running) return;
     setRunning(true);
-    const step = afterRestore(await restoreAppStorePurchases(billing.session));
+    const { session } = billing;
+    const step = afterRestore(await restoreAppStorePurchases(session, { confirmClaim: askToClaimPurchases }));
     setRunning(false);
+    // A no to linking changes nothing.
+    if (step.kind === "stay") return;
     // Something was restored to this account (a plan or credit); Billing shows which once status answers.
     if (step.kind === "check-plan") Alert.alert("Purchases restored", "Your App Store purchases are on this account.");
+    else if (step.kind === "show" && step.screen.kind === "needs-support") showPurchaseResult({ kind: "support", ...purchaseAlert(step.screen) });
     else if (step.kind === "show") {
       const { title, message } = purchaseAlert(step.screen);
       Alert.alert(title, message);

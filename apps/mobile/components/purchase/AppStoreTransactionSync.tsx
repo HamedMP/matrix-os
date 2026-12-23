@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useAuth } from "@clerk/clerk-expo";
 
 import { startAppStoreTransactionListener } from "@/lib/app-store/listener";
+import { useAppStoreSession } from "@/lib/app-store/session";
 
 /**
  * Sends StoreKit's unfinished and later transactions (renewals, Ask to Buy
@@ -10,16 +11,15 @@ import { startAppStoreTransactionListener } from "@/lib/app-store/listener";
  * elsewhere).
  */
 export function AppStoreTransactionSync() {
-  const { isLoaded, isSignedIn, getToken } = useAuth();
-  // Clerk hands out a new getToken every render: read the latest through a ref.
-  const tokenRef = useRef(getToken);
-  useEffect(() => { tokenRef.current = getToken; }, [getToken]);
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const session = useAppStoreSession();
   const signedIn = Boolean(isLoaded && isSignedIn);
 
+  // Started again for each account: the plan intent it expects is that account's.
   useEffect(() => {
-    if (!signedIn) return;
-    return startAppStoreTransactionListener({ getToken: () => tokenRef.current() });
-  }, [signedIn]);
+    if (!signedIn || !userId) return;
+    return startAppStoreTransactionListener(session);
+  }, [signedIn, userId, session]);
 
   return null;
 }

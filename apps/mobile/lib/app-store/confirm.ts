@@ -28,15 +28,26 @@ export interface ConfirmOptions {
 
 /** Transactions being confirmed right now; an entry leaves when its request settles. */
 const inFlight = new Map<string, Promise<AppStoreConfirmation>>();
+/**
+ * A purchase the app started. `onConfirmed` runs once the server applied its
+ * transaction (a plan's kept intent is then forgotten).
+ */
+export interface ExpectedPurchase {
+  appAccountToken: string;
+  intentId: string;
+  onConfirmed?: () => Promise<void> | void;
+}
+
 /** Purchases the app started, by catalog product (six at most): their transaction is sent with its intent. */
-const expected = new Map<string, { appAccountToken: string; intentId: string }>();
+const expected = new Map<string, ExpectedPurchase>();
 
 /**
- * Remembers a purchase the app is about to start, so its transaction is
- * confirmed with its intent whichever listener hears it first. Returns the
- * call that forgets it.
+ * Remembers a purchase the app started, so its transaction is confirmed with
+ * its intent whichever listener hears it first: during the purchase, and
+ * after it while Apple has not finished it (Ask to Buy, a late answer, the
+ * next launch). Returns the call that forgets it.
  */
-export function expectAppStorePurchase(productId: string, intent: { appAccountToken: string; intentId: string }): () => void {
+export function expectAppStorePurchase(productId: string, intent: ExpectedPurchase): () => void {
   expected.set(productId, intent);
   return () => {
     if (expected.get(productId) === intent) expected.delete(productId);
@@ -85,6 +96,7 @@ async function confirm(purchase: PurchaseIOS, session: AppStoreSession, options:
         // The server has it; StoreKit hands it over again and the server answers already_processed.
         logAppStore("finish_failed", error);
       }
+      if (intentId && intent) await settled(purchase.productId, intent);
       return { kind: "confirmed", status };
     }
     // Too many requests this hour: waiting seconds will not help, the next launch will.
@@ -94,5 +106,15 @@ async function confirm(purchase: PurchaseIOS, session: AppStoreSession, options:
     const delay = delays[attempt];
     if (delay === undefined) return { kind: "unconfirmed", reason: "unavailable" };
     await sleep(delay);
+  }
+}
+
+/** The intent's purchase is applied: later transactions of this product (renewals) go without it. */
+async function settled(productId: string, intent: ExpectedPurchase): Promise<void> {
+  if (expected.get(productId) === intent) expected.delete(productId);
+  try {
+    await intent.onConfirmed?.();
+  } catch (error: unknown) {
+    logAppStore("intent_settle_failed", error);
   }
 }

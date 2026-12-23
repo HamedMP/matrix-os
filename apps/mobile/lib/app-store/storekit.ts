@@ -4,6 +4,12 @@ import { resolveMatrixAppStoreProduct, type MatrixAppStoreProduct } from "@matri
 
 import type { RequestToken } from "@/lib/requests/http";
 
+/** A signed-in Matrix account, as Clerk names it. */
+export interface AppStoreAccount {
+  userId: string;
+  email: string | null;
+}
+
 /** What every App Store step needs: the owner's session and a way to wait between retries. */
 export interface AppStoreSession {
   getToken: RequestToken;
@@ -13,6 +19,12 @@ export interface AppStoreSession {
    * returns at once.
    */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * The signed-in Matrix account: a plan purchase's intent is kept per
+   * account, and Restore names the email before it links a purchase that has
+   * no account. Without it nothing is kept and Restore names no address.
+   */
+  account?: () => AppStoreAccount | null;
 }
 
 /**

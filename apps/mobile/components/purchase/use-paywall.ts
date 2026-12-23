@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import type { MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
+import { firstHeldPlanIntent, giveBackUnbought, readKeptPlanIntent, readKeptPlanIntents } from "@/lib/app-store/kept-intent";
 import { afterPurchase, afterRestore, hasLiveAppStorePlan, type CheckPlanStep, type PaywallScreen, type PaywallStep, type RestoreStep } from "@/lib/app-store/paywall";
 import { deviceTimeZone, paywallPlans, planRegion, type PaywallPlan } from "@/lib/app-store/plans";
 import { loadAppStoreProducts } from "@/lib/app-store/products";
@@ -9,6 +10,7 @@ import { purchaseFromAppStore } from "@/lib/app-store/purchase";
 import { restoreAppStorePurchases } from "@/lib/app-store/restore";
 import { defaultSleep, type AppStoreSession } from "@/lib/app-store/storekit";
 import { fetchAppStoreBillingStatus } from "@/lib/requests/app-store";
+import { askToClaimPurchases } from "./ask-to-claim";
 import type { PaywallChoice } from "./PlansScreen";
 
 /** How often 6.3 and 6.4 ask whether the purchase reached the server (Ask to Buy, a late notification). */
@@ -31,9 +33,11 @@ export type PaywallView =
  * `onStartFree` when the owner picks the free plan instead.
  *
  * Invariant: nothing here starts a free computer while a plan purchase is
- * running or Apple has charged one the server has not confirmed. 6.1's
- * controls are off while a purchase runs, and 6.3 and 6.4 lead only to the
- * plan, support or (6.3, nothing charged) back to 6.1.
+ * running, waits on Apple, or Apple has charged one the server has not
+ * confirmed. 6.1's controls are off while a purchase runs; 6.3 and 6.4 lead
+ * only to the plan, support or (6.3, nothing charged) back to 6.1, where the
+ * free plan stays off while this device holds the purchase's intent
+ * (`purchaseOutstanding`). The server refuses Free then too.
  */
 export function usePaywall({ session, onPlanActive, onStartFree }: {
   session: AppStoreSession;
@@ -46,6 +50,8 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
   const [regionSlug, setRegionSlug] = useState<MatrixHostedBillingRegionSlug | null>(null);
   const [busy, setBusy] = useState<"purchase" | "restore" | null>(null);
   const [checking, setChecking] = useState(false);
+  // This device holds a plan purchase's intent: the purchase may still go through.
+  const [outstanding, setOutstanding] = useState(false);
   // The build started from this paywall: 6.3's Check again and its own checks may both see the plan.
   const started = useRef(false);
   const [timeZone] = useState(deviceTimeZone);
@@ -91,14 +97,23 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
   async function open({ freeAvailable }: { freeAvailable: boolean }) {
     started.current = false;
     setView({ step: "loading" });
-    const loaded = await loadPlans(session);
+    const [loaded, kept] = await Promise.all([loadPlans(session), readKeptPlanIntents(session)]);
     if (!mounted.current) return;
+    const held = firstHeldPlanIntent(kept);
+    setOutstanding(held !== null);
+    // A purchase StoreKit never charged is given back again, without holding up the plans.
+    if (kept.some((intent) => intent.state === "not_bought" || intent.state === "unseen")) void giveBack();
     if (loaded.kind === "screen") return setView({ step: "screen", screen: loaded.screen });
     setPlans(loaded.plans);
-    setChoice((current) => (current === "free" && freeAvailable) || loaded.plans.some((plan) => plan.planSlug === current)
+    setChoice((current) => (current === "free" && freeAvailable && !held) || loaded.plans.some((plan) => plan.planSlug === current)
       ? current
       : (loaded.plans.find((plan) => plan.planSlug === PREFERRED_PLAN) ?? loaded.plans[0]!).planSlug);
     setView({ step: "plans" });
+  }
+
+  async function giveBack() {
+    const holder = await giveBackUnbought(session);
+    if (mounted.current) setOutstanding(holder !== null);
   }
 
   /** Buys the plan chosen on 6.1, in its region. */
@@ -111,15 +126,21 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
     if (!mounted.current) return;
     // 6.1 stays busy until status says what happened, so nothing can leave it meanwhile.
     await settle(afterPurchase(outcome));
-    if (mounted.current) setBusy(null);
+    const held = await readKeptPlanIntent(session);
+    if (!mounted.current) return;
+    setOutstanding(held !== null);
+    setBusy(null);
   }
 
+  /** Restore purchases; it asks, naming this account, before it links a purchase that has none. */
   async function restore() {
     if (busy) return;
     setBusy("restore");
-    const outcome = await restoreAppStorePurchases(session);
+    const outcome = await restoreAppStorePurchases(session, { confirmClaim: askToClaimPurchases });
     if (!mounted.current) return;
-    await settle(afterRestore(outcome));
+    const step = afterRestore(outcome);
+    // A no to linking changes nothing: the screen stays as it was.
+    if (step.kind !== "stay") await settle(step);
     if (mounted.current) setBusy(null);
   }
 
@@ -159,6 +180,8 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
     timeZone,
     busy,
     checking,
+    /** A plan purchase from this device may still go through: 6.1's free plan is off. */
+    purchaseOutstanding: outstanding,
     open,
     close: () => setView({ step: "closed" }),
     /** A screen for a charge found outside a purchase (an unfinished plan transaction at launch): 6.4 or support. */
@@ -173,6 +196,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
     restore,
     checkAgain,
     setUpFree: () => {
+      if (outstanding) return;
       setView({ step: "closed" });
       latest.current.onStartFree();
     },

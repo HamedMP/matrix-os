@@ -148,7 +148,7 @@ describe("after a purchase", () => {
 });
 
 describe("after Restore", () => {
-  const counts = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+  const counts = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0, notApplied: 0, unclaimed: 0 };
 
   it("goes on with the journey once status shows a live plan, since credit packs count as restored too", () => {
     expect(afterRestore({ kind: "restored", ...counts, restored: 1, pending: 1 })).toEqual({

@@ -5,7 +5,7 @@ import { act, render } from "@testing-library/react-native";
 import { AppStoreTransactionSync } from "@/components/purchase/AppStoreTransactionSync";
 import { createAppStoreWorld, type AppStoreWorld } from "./app-store-test-world";
 
-const mockAuth = { isLoaded: true, isSignedIn: true, getToken: jest.fn(async () => "clerk-token") };
+const mockAuth = { isLoaded: true, isSignedIn: true, userId: "user_a", getToken: jest.fn(async () => "clerk-token") };
 jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => mockAuth }));
 
 let world: AppStoreWorld;

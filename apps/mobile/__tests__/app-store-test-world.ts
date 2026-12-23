@@ -2,10 +2,12 @@
 // suites. StoreKit is faked at expo-iap's native module (`ExpoIap`), so the
 // real expo-iap JavaScript runs on top; the platform is faked at `fetch`.
 // Purchase dicts and error envelopes follow expo-iap 6.7.2's native iOS side.
+import * as SecureStore from "expo-secure-store";
 import {
   MATRIX_APP_STORE_CREDIT_PRODUCTS,
   MATRIX_APP_STORE_PLAN_PRODUCTS,
   MatrixAppStoreIntentRequestSchema,
+  MatrixAppStoreReleaseRequestSchema,
   MatrixAppStoreRestoreRequestSchema,
   MatrixAppStoreTransactionRequestSchema,
   resolveMatrixAppStoreProduct,
@@ -53,8 +55,12 @@ export class FakeStoreKit {
     ...MATRIX_APP_STORE_CREDIT_PRODUCTS.map((product) => [product.productId, `$${product.amountUsd}.00`] as const),
   ]);
   next: BuyerAction = "buy";
+  /** The error StoreKit reports when `next` is "fail". */
+  failCode = "network-error";
   /** Answers requestPurchase in place of `next`: what StoreKit returns, after any events the test sends. */
   respond: ((sku: string, appAccountToken: string | null) => unknown) | null = null;
+  /** Runs as Apple's sheet opens, before StoreKit answers. */
+  onSheet: ((sku: string) => void) | null = null;
   syncs = 0;
   /** Times Apple's manage-subscriptions sheet opened. */
   manageSheets = 0;
@@ -88,14 +94,15 @@ export class FakeStoreKit {
     requestPurchase: async (payload: { type: string; request: { apple: { sku: string; appAccountToken?: string | null } } }) => {
       const { sku, appAccountToken } = payload.request.apple;
       this.requests.push({ sku, appAccountToken: appAccountToken ?? null, type: payload.type });
+      this.onSheet?.(sku);
       if (this.respond) return this.respond(sku, appAccountToken ?? null);
       switch (this.next) {
         case "cancel":
           this.emit("purchase-error", { code: "user-cancelled", message: "Cancelled", productId: sku });
           throw nativeError("user-cancelled", "Cancelled");
         case "fail":
-          this.emit("purchase-error", { code: "network-error", message: "Offline", productId: sku });
-          throw nativeError("network-error", "Offline");
+          this.emit("purchase-error", { code: this.failCode, message: "Failed", productId: sku });
+          throw nativeError(this.failCode, "Failed");
         case "no_result":
           // expo-iap's native requestPurchase may return nothing and send no event.
           this.deferred.push({ sku, appAccountToken: appAccountToken ?? null });
@@ -204,9 +211,34 @@ export class FakeStoreKit {
 export class FakeAppStorePlatform {
   readonly intents: Array<Record<string, unknown>> = [];
   readonly transactions: Array<{ transactionId: string; intentId?: string }> = [];
-  readonly restores: Array<{ transactionIds: string[] }> = [];
+  readonly restores: Array<{ transactionIds: string[]; claim?: boolean }> = [];
+  /** The Authorization header each Restore came with, in order. */
+  readonly restoreAuthorizations: Array<string | null> = [];
+  /** Intents the app gave back. */
+  readonly releases: string[] = [];
+  /** `lost`: the platform gives the intent back, and the answer never reaches the app. */
+  releaseAnswer: "released" | "network_down" | "lost" = "released";
+  /** While set, a give-back is done on the platform at once, and its answer waits for this. */
+  releaseDelay: Promise<void> | null = null;
+  /**
+   * The platform's plan intents: the one each replaced, and whether it holds
+   * the account's place. Giving one back, or refusing its charge, reopens the
+   * newest it replaced that can still be bought (spec 2796).
+   */
+  readonly ledger = new Map<string, { replaces: string | null; status: "open" | "replaced" | "released" | "fulfilled" | "refused" }>();
   readonly statusQueries: URLSearchParams[] = [];
   intentRefusal: MatrixAppStoreErrorCode | "unknown_code" | null = null;
+  /**
+   * `lost`: the platform reserves the intent, and the answer never reaches the
+   * app. `network_down`: the request never reaches the platform.
+   */
+  intentAnswer: "ok" | "lost" | "network_down" | "late" = "ok";
+  /** While set, a plan start is reserved at once, and its answer waits for this. */
+  intentDelay: Promise<void> | null = null;
+  /** A `late` start: the app timed out, and the platform reserves it only when `arriveLate` runs. */
+  private lateStart: (() => void) | null = null;
+  /** The intent ids the platform received, in order; the app makes a plan intent's id. */
+  readonly issued: string[] = [];
   /** Fields a newer server adds to its intent answer. */
   intentExtras: Record<string, unknown> = {};
   /** The answer for each posted transaction, or the default below. */
@@ -216,7 +248,8 @@ export class FakeAppStorePlatform {
       ?? this.storeKit.entitlements.get(transactionId)?.productId ?? "");
     return product?.kind === "credit" ? "credited" : "active";
   };
-  restoreAnswer: Record<string, unknown> = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
+  /** Restore's counts, or a function of the owner's consent to link purchases with no account. */
+  restoreAnswer: Record<string, unknown> | ((claim: boolean) => Record<string, unknown>) = { restored: 0, linkedElsewhere: 0, nothingFound: 0, pending: 0 };
   /** Runs inside each transactions request; a test sets it to see how many requests run at once. */
   transactionDelay: (() => Promise<void>) | null = null;
   transactionsAtOnce = 0;
@@ -227,6 +260,19 @@ export class FakeAppStorePlatform {
   private intentCounter = 0;
 
   constructor(private readonly storeKit: FakeStoreKit) {}
+
+  /** The `late` start reaches the platform after the app stopped waiting. */
+  arriveLate(): void {
+    this.lateStart?.();
+    this.lateStart = null;
+  }
+
+  /** The `n`th intent the platform received (from 1). */
+  intentId(n: number): string {
+    const id = this.issued[n - 1];
+    if (!id) throw new Error(`no intent ${n}`);
+    return id;
+  }
 
   answer(transactionId: string, ...answers: TransactionAnswer[]): void {
     this.answers.set(transactionId, answers);
@@ -241,14 +287,31 @@ export class FakeAppStorePlatform {
     }
     if (url.pathname === "/billing/app-store/intents") {
       const request = MatrixAppStoreIntentRequestSchema.parse(body);
+      if (this.intentAnswer === "network_down") throw new TypeError("Network request failed");
+      if (this.intentAnswer === "late" && request.kind === "plan" && request.intentId) {
+        const intentId = request.intentId;
+        this.lateStart = () => {
+          this.intents.push(request);
+          this.issued.push(intentId);
+          this.reserve(intentId, request);
+        };
+        throw new TypeError("Network request failed");
+      }
       this.intents.push(request);
       if (this.intentRefusal) return json(this.intentRefusal === "rate_limited" ? 429 : 409, { error: "Purchase unavailable", code: this.intentRefusal });
       const productId = request.kind === "plan"
         ? MATRIX_APP_STORE_PLAN_PRODUCTS.find((product) => product.planSlug === request.planSlug)!.productId
         : MATRIX_APP_STORE_CREDIT_PRODUCTS.find((product) => product.pack === request.pack)!.productId;
       this.intentCounter += 1;
+      const intentId = request.kind === "plan" && request.intentId
+        ? request.intentId
+        : `00000000-0000-4000-8000-${String(this.intentCounter).padStart(12, "0")}`;
+      this.issued.push(intentId);
+      if (request.kind === "plan") this.reserve(intentId, request);
+      if (this.intentDelay) await this.intentDelay;
+      if (this.intentAnswer === "lost") throw new TypeError("Network request failed");
       return json(201, {
-        intentId: `00000000-0000-4000-8000-${String(this.intentCounter).padStart(12, "0")}`,
+        intentId,
         productId,
         appAccountToken: OWNER_TOKEN,
         ...this.intentExtras,
@@ -266,11 +329,61 @@ export class FakeAppStorePlatform {
     }
     if (url.pathname === "/billing/app-store/restore") {
       const request = MatrixAppStoreRestoreRequestSchema.parse(body);
-      this.restores.push({ transactionIds: request.signedTransactions.map((signed) => signed.replace(/^jws\./, "")) });
-      return json(200, this.restoreAnswer);
+      this.restoreAuthorizations.push(new Headers(init?.headers).get("authorization"));
+      this.restores.push({
+        transactionIds: request.signedTransactions.map((signed) => signed.replace(/^jws\./, "")),
+        ...(request.claim === undefined ? {} : { claim: request.claim }),
+      });
+      return json(200, typeof this.restoreAnswer === "function" ? this.restoreAnswer(request.claim === true) : this.restoreAnswer);
+    }
+    if (url.pathname === "/billing/app-store/intents/release") {
+      const { intentId } = MatrixAppStoreReleaseRequestSchema.parse(body);
+      if (this.releaseAnswer === "network_down") throw new TypeError("Network request failed");
+      this.releases.push(intentId);
+      const answer = this.giveBack(intentId);
+      if (this.releaseDelay) await this.releaseDelay;
+      if (this.releaseAnswer === "lost") throw new TypeError("Network request failed");
+      return json(200, answer);
     }
     return json(404, { error: "Not found" });
   };
+
+  private reserve(intentId: string, request: { replacesIntentId?: string; notBoughtIntentIds?: string[] }): void {
+    for (const id of request.notBoughtIntentIds ?? []) this.giveBack(id);
+    // Lax: the platform refuses another device (spec 2796); this fake lets every request in.
+    for (const entry of this.ledger.values()) if (entry.status === "open") entry.status = "replaced";
+    this.ledger.set(intentId, { replaces: request.replacesIntentId ?? null, status: "open" });
+  }
+
+  private giveBack(intentId: string): { released: boolean; reopenedIntentId: string | null } {
+    const entry = this.ledger.get(intentId);
+    if (entry?.status !== "open") return { released: false, reopenedIntentId: null };
+    entry.status = "released";
+    return { released: true, reopenedIntentId: this.reopen(entry.replaces) };
+  }
+
+  private reopen(replaced: string | null): string | null {
+    for (let id = replaced; id; ) {
+      const entry = this.ledger.get(id);
+      if (entry?.status === "released") { id = entry.replaces; continue; }
+      if (entry?.status !== "replaced") return null;
+      entry.status = "open";
+      return id;
+    }
+    return null;
+  }
+
+  /** The platform's side of a transaction sent with its intent. */
+  private settleIntent(intentId: string | undefined, answer: TransactionAnswer): void {
+    const entry = intentId ? this.ledger.get(intentId) : undefined;
+    if (!entry) return;
+    if (answer === "active" || answer === "already_processed") entry.status = "fulfilled";
+    if (typeof answer === "object" && "refuse" in answer && ["billed_elsewhere", "linked_to_another_account", "invalid_purchase"].includes(answer.refuse)) {
+      const wasOpen = entry.status === "open";
+      entry.status = "refused";
+      if (wasOpen) this.reopen(entry.replaces);
+    }
+  }
 
   private transaction(body: unknown): Response {
     const request = MatrixAppStoreTransactionRequestSchema.parse(body);
@@ -281,6 +394,7 @@ export class FakeAppStorePlatform {
       ? "already_processed"
       : queued && queued.length > 0 ? (queued.length > 1 ? queued.shift()! : queued[0]!) : this.defaultAnswer(transactionId);
     if (answer === "network_down") throw new TypeError("Network request failed");
+    this.settleIntent(request.intentId, answer);
     if (typeof answer === "string") return json(200, { status: answer });
     if ("http" in answer) return new Response(answer.body ?? JSON.stringify({ error: "Server error" }), { status: answer.http });
     if ("answer" in answer) return json(200, answer.answer);
@@ -326,9 +440,23 @@ function installNativeModule(): void {
   }]));
 }
 
+/** Backs expo-secure-store (mocked in jest.setup.js) with `items`: the phone's keychain. */
+function useKeychain(items: Map<string, string>, store: typeof SecureStore = SecureStore): void {
+  jest.mocked(store.getItemAsync).mockImplementation(async (key: string) => items.get(key) ?? null);
+  jest.mocked(store.setItemAsync).mockImplementation(async (key: string, value: string) => { items.set(key, value); });
+  jest.mocked(store.deleteItemAsync).mockImplementation(async (key: string) => { items.delete(key); });
+}
+
+/** A Clerk session token for `userId`: Clerk names the user in `sub`. The signature is never checked here. */
+export function sessionToken(userId: string): string {
+  return `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({ sub: userId })).toString("base64url")}.signature`;
+}
+
 /** A phone with StoreKit and a reachable platform. */
 export function createAppStoreWorld() {
   installNativeModule();
+  const keychain = new Map<string, string>();
+  useKeychain(keychain);
   const storeKit = new FakeStoreKit();
   current = storeKit;
   const platform = new FakeAppStorePlatform(storeKit);
@@ -337,6 +465,9 @@ export function createAppStoreWorld() {
     storeKit,
     platform,
     fetchMock,
+    keychain,
+    /** Backs another module registry's expo-secure-store (the app after a restart) with the same keychain. */
+    useKeychain: (store: typeof SecureStore) => useKeychain(keychain, store),
     getToken: async () => "clerk-token",
     ownerToken: OWNER_TOKEN,
     dispose() {

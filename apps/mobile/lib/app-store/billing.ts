@@ -10,7 +10,15 @@ import {
 
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 
-import { appStorePlanState, BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, type PaywallScreen } from "./paywall";
+import {
+  appStorePlanState,
+  BILLED_ON_WEB_COPY,
+  LINKED_ELSEWHERE_COPY,
+  PENDING_PURCHASE_COPY,
+  PURCHASE_IN_PROGRESS_MESSAGE,
+  UNCLEAR_PURCHASE_COPY,
+  type PaywallScreen,
+} from "./paywall";
 import { machineSpec, paywallPlans, type PaywallPlan } from "./plans";
 import type { AppStoreProducts } from "./products";
 import type { AppStorePurchaseOutcome } from "./purchase";
@@ -174,7 +182,8 @@ export function creditPackLabel(pack: MatrixAppStoreCreditPack): string {
  * What Billing says after a purchase from 7.2 or 7.5:
  * - `stay`: Apple's sheet was cancelled; nothing to say.
  * - `keep-open`: nothing was charged; the sheet stays open.
- * - `close`: the sheet closes and Billing reads status again.
+ * - `close`: the sheet closes and Billing reads status again (a charge, or
+ *   one StoreKit can't rule out).
  * - `support`: Apple charged and the server refused; the alert offers Contact support.
  */
 export type BillingPurchaseResult =
@@ -212,6 +221,9 @@ export function billingPurchaseResult(
       return { kind: "close", ...purchaseAlert({ kind: "needs-restore" }) };
     case "failed":
       return { kind: "keep-open", ...NOT_CHARGED };
+    // Apple may have charged: the sheet closes and Billing reads status again.
+    case "unclear":
+      return { kind: "close", title: UNCLEAR_PURCHASE_COPY.title, message: UNCLEAR_PURCHASE_COPY[purchase.kind] };
     case "unavailable":
       return { kind: "keep-open", ...purchaseAlert({ kind: "purchases-off" }) };
     case "refused":
@@ -242,6 +254,8 @@ function billingRefusal(code: string): { title: string; message: string } {
       return { title: NOT_CHARGED.title, message: "The App Store purchase couldn’t start. You haven’t been charged. Try again later." };
     case "free_upgrade_unavailable":
       return { title: NOT_CHARGED.title, message: FREE_PLAN_COPY.morePlans };
+    case "purchase_in_progress":
+      return { title: NOT_CHARGED.title, message: PURCHASE_IN_PROGRESS_MESSAGE };
     default:
       return NOT_CHARGED;
   }
@@ -256,6 +270,8 @@ export function purchaseAlert(screen: PaywallScreen): { title: string; message: 
       return { title: "Confirming your purchase", message: "Your payment went through. It shows here in a few minutes." };
     case "failed":
       return { title: "Purchase didn’t go through", message: screen.message ?? "You haven’t been charged. Try again." };
+    case "unclear":
+      return { title: UNCLEAR_PURCHASE_COPY.title, message: UNCLEAR_PURCHASE_COPY.plan };
     case "linked-elsewhere":
       return { title: LINKED_ELSEWHERE_COPY.title, message: LINKED_ELSEWHERE_COPY.body };
     case "plans-unavailable":

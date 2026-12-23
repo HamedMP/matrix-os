@@ -4,7 +4,7 @@ import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
 import { Button } from "@/components/ui/Button";
 import { AlertIcon, GlobeIcon, HourglassIcon, LockIcon, RestorePurchasesIcon, WifiOffIcon } from "@/components/ui/icons";
 import { openAppStoreSubscriptions } from "@/lib/app-store/manage";
-import { BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, type PaywallScreen } from "@/lib/app-store/paywall";
+import { BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, UNCLEAR_PURCHASE_COPY, type PaywallScreen } from "@/lib/app-store/paywall";
 import { isAppStoreRuntime } from "@/lib/app-store/storekit";
 
 export interface PaywallStatusActions {
@@ -90,6 +90,23 @@ const SCREENS: Renderers = {
       tone="danger"
       title="Purchase didn’t go through"
       body={message ?? "You haven’t been charged. Try again, or go back and pick another plan."}
+      menu={actions.menu}
+      actions={
+        <>
+          <Primary label="Try again" onPress={actions.onTryAgain} />
+          <Secondary label="Back to plans" onPress={actions.onBackToPlans} />
+        </>
+      }
+    />
+  ),
+  unclear: (_screen, actions) => (
+    // StoreKit's error can't tell whether Apple charged: a late charge starts the plan on its own.
+    <AuthStatusScreen
+      testID="paywall-unclear"
+      icon={AlertIcon}
+      tone="danger"
+      title={UNCLEAR_PURCHASE_COPY.title}
+      body={UNCLEAR_PURCHASE_COPY.plan}
       menu={actions.menu}
       actions={
         <>

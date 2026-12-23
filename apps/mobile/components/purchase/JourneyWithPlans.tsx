@@ -206,6 +206,7 @@ function PaywallFlow({ paywall, freeAvailable, onReload, onSignOut, onContactSup
       <PlansScreen
         plans={paywall.plans}
         freeAvailable={freeAvailable}
+        freeBlocked={paywall.purchaseOutstanding}
         choice={paywall.choice}
         regionSlug={paywall.regionSlug}
         timeZone={paywall.timeZone}

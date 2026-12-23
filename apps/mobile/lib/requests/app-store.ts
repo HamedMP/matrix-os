@@ -4,6 +4,7 @@ import {
   MATRIX_APP_STORE_TRANSACTION_STATUSES,
   MatrixAppStoreIntentAnswerSchema,
   MatrixAppStoreRefusalSchema,
+  MatrixAppStoreReleaseAnswerSchema,
   MatrixAppStoreRestoreAnswerSchema,
   MatrixAppStoreTransactionAnswerSchema,
   MatrixBillingStatusV2Schema,
@@ -24,7 +25,8 @@ import { fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken }
 
 /** A refusal code the app knows, or `unknown` for one it does not (the generic 6.5 message). */
 export type AppStoreFailureCode = MatrixAppStoreErrorCode | "unknown";
-export type AppStoreAnswer<T> = { ok: true; value: T } | { ok: false; code: AppStoreFailureCode };
+/** `unanswered`: no refusal came back (offline, timed out, a proxy error), so the platform may have acted. */
+export type AppStoreAnswer<T> = { ok: true; value: T } | { ok: false; code: AppStoreFailureCode; unanswered?: true };
 /** A transaction status this build knows, or `unknown` for one a newer server added. */
 export type AppStoreTransactionStatus = MatrixAppStoreTransactionStatus | "unknown";
 
@@ -77,6 +79,19 @@ export async function restoreAppStoreTransactions(
 }
 
 /**
+ * Gives back the plan intent this device holds, once StoreKit proved nothing
+ * was bought with it, so another purchase or the free plan can start. `false`
+ * when it was no longer outstanding (fulfilled, replaced or expired).
+ */
+export async function releaseAppStoreIntent(
+  token: RequestToken,
+  intentId: string,
+): Promise<AppStoreAnswer<{ released: boolean; reopenedIntentId: string | null }>> {
+  const answer = await postAppStore(token, "intents/release", { intentId }, MatrixAppStoreReleaseAnswerSchema);
+  return answer.ok ? { ok: true, value: { released: answer.value.released, reopenedIntentId: answer.value.reopenedIntentId } } : answer;
+}
+
+/**
  * 6.1's region step, for an App Store plan that reached the server without one
  * (bought on another device, or after its intent expired). The first region
  * chosen stands, so a second call is harmless.
@@ -96,7 +111,7 @@ export async function chooseAppStoreRegion(token: RequestToken, regionSlug: Matr
  */
 async function postAppStore<T>(
   token: RequestToken,
-  route: "intents" | "transactions" | "restore" | "region",
+  route: "intents" | "intents/release" | "transactions" | "restore" | "region",
   body: unknown,
   schema: { parse(value: unknown): T },
 ): Promise<AppStoreAnswer<T>> {
@@ -114,13 +129,13 @@ async function postAppStore<T>(
       async (response): Promise<AppStoreAnswer<T>> => {
         if (response.ok) return { ok: true, value: schema.parse(await response.json()) };
         const refusal = MatrixAppStoreRefusalSchema.safeParse(await response.json());
-        if (!refusal.success) return { ok: false, code: "unavailable" };
+        if (!refusal.success) return { ok: false, code: "unavailable", unanswered: true };
         return { ok: false, code: KNOWN_CODES.has(refusal.data.code) ? refusal.data.code as MatrixAppStoreErrorCode : "unknown" };
       },
     );
   } catch (error: unknown) {
     // No answer, a status outside REFUSAL_STATUSES (a 500, a 502 from a proxy) or a body this build cannot read.
     console.warn("[mobile] app store request unanswered", error instanceof Error ? error.name : "unknown");
-    return { ok: false, code: "unavailable" };
+    return { ok: false, code: "unavailable", unanswered: true };
   }
 }

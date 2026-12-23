@@ -9,6 +9,7 @@ import { FreePlanIncludes } from "@/components/journey/FreePlanIncludes";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { AndroidBackIcon, BackIcon, GlobeIcon } from "@/components/ui/icons";
+import { FREE_WHILE_PURCHASE_PENDING } from "@/lib/app-store/paywall";
 import { machineLine, planRegion, priceLabel, purchaseDisclosure, regionChoices, subscribeLabel, type PaywallPlan, type PaywallRegionChoice } from "@/lib/app-store/plans";
 import { ChoiceCard } from "./ChoiceCard";
 import { PurchaseDisclosure } from "./PurchaseDisclosure";
@@ -21,6 +22,8 @@ export interface PlansScreenProps {
   plans: PaywallPlan[];
   /** The free plan is a choice only from 3.1, where it can still be set up. */
   freeAvailable: boolean;
+  /** A plan purchase from this device may still go through: the free plan shows, turned off, and says why. */
+  freeBlocked?: boolean;
   choice: PaywallChoice;
   /** The region chosen so far; each plan runs in the nearest one it is sold in. */
   regionSlug: MatrixHostedBillingRegionSlug | null;
@@ -41,7 +44,7 @@ const WIDE_COLUMN = 640;
 
 /** 6.1 "Choose your computer" (6.9 on iPad, 6.10a in dark mode). */
 export function PlansScreen(props: PlansScreenProps) {
-  const { plans, freeAvailable, choice, timeZone, busy, menu } = props;
+  const { plans, freeAvailable, freeBlocked = false, choice, timeZone, busy, menu } = props;
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
   const { width } = useWindowDimensions();
@@ -62,18 +65,7 @@ export function PlansScreen(props: PlansScreenProps) {
           </View>
 
           <View accessibilityRole="radiogroup" style={styles.options}>
-            {freeAvailable ? (
-              <ChoiceCard
-                testID="paywall-plan-free"
-                title="Free"
-                trailing="$0"
-                selected={choice === "free"}
-                disabled={busy !== null}
-                onSelect={() => props.onChoose("free")}
-              >
-                <FreePlanIncludes />
-              </ChoiceCard>
-            ) : null}
+            {freeAvailable ? <FreePlanCard chosen={choice === "free"} blocked={freeBlocked} busy={busy !== null} onChoose={() => props.onChoose("free")} /> : null}
             <View style={[styles.paidPlans, wide && styles.paidPlansRow]}>
               {plans.map((candidate) => (
                 <View key={candidate.planSlug} style={wide ? styles.paidPlanWide : undefined}>
@@ -93,7 +85,7 @@ export function PlansScreen(props: PlansScreenProps) {
 
           {where ? <RegionRow region={where} canChange={choices.length > 1} disabled={busy !== null} onChange={() => setPicking(true)} /> : null}
 
-          <PlanActions plan={plan} busy={busy} onBuy={props.onBuy} onSetUpFree={props.onSetUpFree} onRestore={props.onRestore} />
+          <PlanActions plan={plan} busy={busy} freeBlocked={freeBlocked} onBuy={props.onBuy} onSetUpFree={props.onSetUpFree} onRestore={props.onRestore} />
         </View>
       </ScrollView>
 
@@ -125,6 +117,23 @@ export function PlansScreen(props: PlansScreenProps) {
   );
 }
 
+/** 6.1's free plan; turned off, with the reason, while a plan purchase from this device may still go through. */
+function FreePlanCard({ chosen, blocked, busy, onChoose }: { chosen: boolean; blocked: boolean; busy: boolean; onChoose: () => void }) {
+  return (
+    <ChoiceCard
+      testID="paywall-plan-free"
+      title="Free"
+      trailing="$0"
+      detail={blocked ? FREE_WHILE_PURCHASE_PENDING : undefined}
+      selected={chosen && !blocked}
+      disabled={busy || blocked}
+      onSelect={onChoose}
+    >
+      <FreePlanIncludes />
+    </ChoiceCard>
+  );
+}
+
 /** "Runs in …" under the plans, with Change when the plan is sold in more than one region. */
 function RegionRow({ region, canChange, disabled, onChange }: { region: PaywallRegionChoice; canChange: boolean; disabled: boolean; onChange: () => void }) {
   const { theme } = useUnistyles();
@@ -151,9 +160,10 @@ function RegionRow({ region, canChange, disabled, onChange }: { region: PaywallR
 }
 
 /** Subscribe (or Set up for Free), Restore purchases and the 3.1.2 disclosure. Nothing starts while one runs. */
-function PlanActions({ plan, busy, onBuy, onSetUpFree, onRestore }: {
+function PlanActions({ plan, busy, freeBlocked, onBuy, onSetUpFree, onRestore }: {
   plan: PaywallPlan | null;
   busy: PlansScreenProps["busy"];
+  freeBlocked: boolean;
   onBuy: () => void;
   onSetUpFree: () => void;
   onRestore: () => void;
@@ -171,7 +181,7 @@ function PlanActions({ plan, busy, onBuy, onSetUpFree, onRestore }: {
           onPress={onBuy}
         />
       ) : (
-        <Button label="Set up" testID="paywall-set-up-free" size="large" fullWidth disabled={busy !== null} onPress={onSetUpFree} />
+        <Button label="Set up" testID="paywall-set-up-free" size="large" fullWidth disabled={busy !== null || freeBlocked} onPress={onSetUpFree} />
       )}
       <Button
         label="Restore purchases"

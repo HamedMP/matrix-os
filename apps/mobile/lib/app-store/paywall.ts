@@ -18,6 +18,8 @@ export type PaywallScreen =
 
   /** 6.5: nothing was charged. `message` replaces the generic body. */
   | { kind: "failed"; message?: string }
+  /** 6.5 when StoreKit's error can't tell whether Apple charged: a late charge is applied on its own. */
+  | { kind: "unclear" }
   /** 6.6b: the purchase belongs to another Matrix account. */
   | { kind: "linked-elsewhere" }
   /** 6.7a: the plans could not be loaded. */
@@ -56,6 +58,8 @@ export type PaywallStep =
   | { kind: "show"; screen: PaywallScreen };
 
 export type RestoreStep =
+  /** Nothing changed (the owner said no to linking a purchase): the screen stays as it was. */
+  | { kind: "stay" }
   | CheckPlanStep
   | { kind: "show"; screen: PaywallScreen }
   | PaywallAlert;
@@ -68,6 +72,17 @@ export type RestoreStep =
 export const PENDING_PURCHASE_COPY = {
   title: "Purchase pending",
   body: "The App Store hasn’t finished this purchase yet. If it needs approval, from a family organizer or your bank, it goes through once it’s approved.",
+} as const;
+
+/**
+ * 6.5's words, and Billing's, when StoreKit's error can't tell whether Apple
+ * charged. The intent stays held and a late charge is applied without the
+ * owner, so neither "you haven't been charged" nor "you were charged" is true.
+ */
+export const UNCLEAR_PURCHASE_COPY = {
+  title: "We couldn’t confirm your purchase",
+  plan: "If Apple charged you, your plan will start on its own. If not, you can try again.",
+  credit: "If Apple charged you, your credit will be added on its own. If not, you can try again.",
 } as const;
 
 /**
@@ -88,7 +103,15 @@ export const BILLED_ON_WEB_COPY = {
   body: "Plans for this account can’t be bought or changed in this app.",
 } as const;
 
+/** Another device, or this one before a reinstall, holds the account's one plan purchase (intent-reservation.ts). */
+export const PURCHASE_IN_PROGRESS_MESSAGE =
+  "Another plan purchase for this account is still in progress, maybe on another device. You haven’t been charged. Try again once it finishes.";
+
+/** 6.1's Free card while this device's plan purchase is outstanding: the server refuses Free until it ends. */
+export const FREE_WHILE_PURCHASE_PENDING = "Not available while your plan purchase is pending";
+
 const REFUSAL_MESSAGES: Partial<Record<string, string>> = {
+  purchase_in_progress: PURCHASE_IN_PROGRESS_MESSAGE,
   capacity_unavailable: "That region is full right now. Pick another region, or try again later.",
   rate_limited: "You’ve tried a few times. Wait a few minutes, then try again.",
   free_upgrade_unavailable: FREE_PLAN_COPY.morePlans,
@@ -113,6 +136,8 @@ export function afterPurchase(outcome: AppStorePurchaseOutcome): PaywallStep {
       return { kind: "stay" };
     case "failed":
       return show({ kind: "failed" });
+    case "unclear":
+      return show({ kind: "unclear" });
     case "unavailable":
       return show({ kind: "purchases-off" });
     case "refused":
@@ -136,9 +161,13 @@ function afterRefusal(code: string, charged: boolean): PaywallStep {
 export function afterRestore(outcome: AppStoreRestoreOutcome): RestoreStep {
   switch (outcome.kind) {
     case "restored":
+      // Apple took a payment this account couldn't take: that comes before anything restored.
+      if (outcome.notApplied > 0) return show({ kind: "needs-support" });
       // The server counts credit packs and purchases it holds as restored too.
       if (outcome.restored > 0) return checkPlan(alert("No plan to restore", "This Apple Account has no active Matrix plan for this account."));
       if (outcome.linkedElsewhere > 0) return show({ kind: "linked-elsewhere" });
+      // The owner said no to linking a purchase that has no account: nothing changed.
+      if (outcome.unclaimed > 0) return { kind: "stay" };
       if (outcome.pending > 0) {
         return alert("Still confirming", "Some purchases are still being confirmed. They finish on their own the next time you open Matrix.");
       }
