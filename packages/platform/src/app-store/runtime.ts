@@ -12,6 +12,7 @@ import { loadAppStoreConfig } from './config.js';
 import { runAppStoreJobIfDue } from './job-schedule.js';
 import { reconcileAppStoreSubscriptions, runDailyAppStoreJob, type AppStoreWorkerContext } from './reconciler.js';
 import type { AppStoreBillingOptions } from './routes.js';
+import { removeEndedSandboxComputers } from './sandbox-cleanup.js';
 import { sweepAppStoreRows } from './store.js';
 import { createAppStoreVerifier } from './verifier.js';
 
@@ -34,9 +35,10 @@ export interface AppStoreRuntime {
 /**
  * Builds App Store purchases once at startup (spec 2796): config and the API
  * key (either one invalid throws and fails startup), the verifier over Apple's
- * root, the API client, the per-owner rollout switch, the hourly sweeper and
- * reconciler, the daily job, and (with Stripe configured) the Stripe conflict
- * sweep. Workers restart more often than a day, so when a job is due is read
+ * root, the API client, the per-owner rollout switch, the hourly sweeper (it
+ * also removes ended sandbox computers) and reconciler, the daily job, and
+ * (with Stripe configured) the Stripe conflict sweep. Workers restart more
+ * often than a day, so when a job is due is read
  * from Postgres (`runAppStoreJobIfDue`), checked soon after startup and every
  * few minutes; a check never overlaps the one before it.
  */
@@ -46,8 +48,11 @@ export async function createAppStoreRuntime(options: {
   featureFlags: ServerFeatureFlags | undefined;
   backgroundWorkersEnabled: boolean;
   credit?: Pick<AiFundedPolicyRepository, 'grantCreditInTransaction'>;
-  /** The resize primitive, for a taken-over computer whose Apple plan is larger. */
-  customerVps?: Pick<CustomerVpsService, 'resize'>;
+  /**
+   * The resize primitive, for a taken-over computer whose Apple plan is larger,
+   * and the delete path, for a sandbox computer whose test subscription ended.
+   */
+  customerVps?: Pick<CustomerVpsService, 'resize' | 'delete'>;
   /** Stripe for the conflict sweep; by default a client for STRIPE_SECRET_KEY, and no sweep without one. */
   stripe?: Pick<StripeBillingClient, 'settleAppStoreConflict'>;
 }): Promise<AppStoreRuntime> {
@@ -74,12 +79,20 @@ export async function createAppStoreRuntime(options: {
   const timers: Array<ReturnType<typeof setTimeout>> = [];
   let stopped = false;
   if (options.backgroundWorkersEnabled) {
+    const customerVps = options.customerVps;
     const worker: AppStoreWorkerContext = {
       db: options.db, env: options.env, now: () => new Date(), purchases: { config, verifier, apiClient },
       ...(options.credit ? { credit: options.credit } : {}),
     };
     const jobs = [
-      { name: 'sweep' as const, periodMs: HOUR_MS, run: () => sweepAppStoreRows(options.db, new Date()) },
+      {
+        name: 'sweep' as const,
+        periodMs: HOUR_MS,
+        run: async () => {
+          await sweepAppStoreRows(options.db, new Date());
+          if (customerVps) await removeEndedSandboxComputers({ db: options.db, env: options.env, config, customerVps }, new Date());
+        },
+      },
       { name: 'reconcile' as const, periodMs: HOUR_MS, run: () => reconcileAppStoreSubscriptions(worker) },
       { name: 'daily' as const, periodMs: DAY_MS, run: () => runDailyAppStoreJob(worker) },
     ];

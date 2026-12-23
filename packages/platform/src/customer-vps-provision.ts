@@ -1,5 +1,6 @@
 import { isPreviewPairBundle } from "@matrix-os/contracts/preview-pair";
 import { withAccountDeletionAdmission } from './account-deletion/admission.js';
+import { appStoreBuildPlacement, tagAppStoreMachine } from './app-store/builds.js';
 /** Customer VPS provisioning requests, split from customer-vps.ts. */
 import type { PlatformDB, UserMachineProvisioningClass, UserMachineRecord } from './db.js';
 import {
@@ -305,10 +306,16 @@ export function createCustomerVpsProvisioner(
           throw billingUpgradeRequired();
         }
       }
-      const location = ('location' in request ? request.location : undefined) ?? deps.config.location;
+      // An App Store plan's computer goes where the owner chose when buying (spec 2796).
+      const appStoreBuild = transactionBillingContext?.entitlement.source === 'app_store'
+        ? await appStoreBuildPlacement(trx, transactionBillingContext.entitlement, currentTime)
+        : null;
+      const location = appStoreBuild?.location
+        ?? ('location' in request ? request.location : undefined) ?? deps.config.location;
       const serverType = provisioningClass === 'preview'
         ? resolvePreviewServerType(deps.config, location)
         : transactionPrebillingIntent?.serverType
+          ?? appStoreBuild?.serverType
           ?? transactionBillingContext?.serverType
           ?? deps.config.serverType;
       const developerTools = provisioningClass === 'customer' && !hasExplicitDeveloperTools
@@ -339,6 +346,9 @@ export function createCustomerVpsProvisioner(
         activationState: transactionPrebillingIntent ? 'awaiting_billing' : 'authorized',
         prebillingIntentId: transactionPrebillingIntent?.id ?? null,
       });
+      if (appStoreBuild) {
+        await tagAppStoreMachine(trx, { machineId, clerkUserId: request.clerkUserId, placement: appStoreBuild, now: currentTime });
+      }
       await enqueueProvisioningJob(trx, {
         jobId,
         machineId,

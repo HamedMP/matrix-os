@@ -219,6 +219,23 @@ export async function migrateAppStore(db: PlatformMigrationExecutor): Promise<vo
     ON app_store_stripe_conflicts (clerk_user_id) WHERE clerk_user_id IS NOT NULL
   `.execute(db);
 
+  // The computer each App Store subscription built, tagged with the subscription's
+  // environment, so the hourly sweep removes a sandbox computer 24 h after its
+  // test subscription ended (sandbox-cleanup.ts). Rows go with the account.
+  await sql`
+    CREATE TABLE IF NOT EXISTS app_store_machines (
+      machine_id TEXT PRIMARY KEY CHECK (length(machine_id) BETWEEN 1 AND 255),
+      clerk_user_id TEXT NOT NULL CHECK (length(clerk_user_id) BETWEEN 1 AND 255),
+      original_transaction_id TEXT NOT NULL CHECK (original_transaction_id ~ '^[0-9]{1,32}$'),
+      environment TEXT NOT NULL CHECK (environment IN ('Production', 'Sandbox', 'Xcode', 'LocalTesting')),
+      created_at TIMESTAMPTZ NOT NULL
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_app_store_machines_sandbox
+    ON app_store_machines (clerk_user_id, created_at) WHERE environment = 'Sandbox'
+  `.execute(db);
+
   // The entitlement names the App Store subscription it comes from.
   await sql`ALTER TABLE billing_entitlements ADD COLUMN IF NOT EXISTS app_store_original_transaction_id TEXT`.execute(db);
   await sql`

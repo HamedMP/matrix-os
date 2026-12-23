@@ -11,6 +11,7 @@ export type CustomerVpsFailureCode =
   | 'invalid_state'
   | 'already_registered'
   | 'billing_required'
+  | 'region_required'
   | 'not_found'
   | 'registration_rejected'
   | 'registration_timeout'
