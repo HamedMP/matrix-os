@@ -35,7 +35,8 @@ it("uses a Matrix Sheets grant across Settings, reads, Core writes, and installe
     email: "owner@example.test", containerId: "container_sheets" })).id;
   const anotherOwner = (await db.createUser({ clerkId: "user_other", handle: "other-owner", displayName: "Other owner",
     email: "other@example.test", containerId: "container_other" })).id;
-  const legacy = await db.connectService({ userId: owner, service, pipedreamAccountId: "fixture_legacy_sheets", accountLabel: "Work", scopes: [] });
+  const legacy = await db.connectService({ userId: owner, service, pipedreamAccountId: "fixture_legacy_sheets",
+    accountLabel: "Work", accountEmail: "previous@example.test", scopes: [] });
   const fetcher = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", fetcher);
   let enabled = false;
@@ -165,12 +166,29 @@ it("uses a Matrix Sheets grant across Settings, reads, Core writes, and installe
     expect((await app.request("/call", post({ ...selection, action: "update_values", params: { spreadsheetId, range: "A1", values: [[1, 2]] } }))).status).toBe(400);
     expect(fetcher).toHaveBeenCalledTimes(6);
 
-    retired = true;
     const revokeAccount = vi.fn(async () => undefined);
-    const proxyGet = vi.fn();
+    const proxyGet = vi.fn(async () => sheetValues);
+    const proxyPost = vi.fn(async () => spreadsheet);
     const listAccounts = vi.fn(async () => [{ id: "late_legacy", app: service }]);
-    const pipedream = { revokeAccount, proxyGet, listAccounts, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
+    const pipedream = { revokeAccount, proxyGet, proxyPost, listAccounts, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
     const withLegacy = createIntegrationRoutes({ ...dependencies, pipedream });
+    const create = { ...selection, action: "create_spreadsheet", params: { title: "New budget" } };
+    // A rollout gate must never transfer a saved label to a different Google account.
+    const callsBefore = fetcher.mock.calls.length;
+    await fetcher.withImplementation(async (_, init) => Response.json(init?.method === "POST" ? spreadsheet : sheetValues), async () => {
+      for (const phase of ["rollback", "retirement"]) {
+        enabled = phase === "retirement";
+        retired = enabled;
+        const readByLabel = await withLegacy.request("/read-call", post({ ...read, connectionId: undefined }));
+        const write = await withLegacy.request("/call", post({ ...create, connectionId: undefined }));
+        expect([readByLabel.status, write.status], phase).toEqual([409, 409]);
+        for (const response of [readByLabel, write]) {
+          expect(await response.json()).toEqual({ error: "Integration account label is ambiguous" });
+        }
+      }
+    });
+    expect(fetcher).toHaveBeenCalledTimes(callsBefore);
+    expect(proxyPost).not.toHaveBeenCalled();
     expect((await withLegacy.request("/read-call", post({ ...read, connectionId: legacy.id }))).status).toBe(409);
     expect(await (await withLegacy.request("/sync", post())).json()).toMatchObject({ synced: 0 });
     expect(listAccounts).toHaveBeenCalledOnce();
