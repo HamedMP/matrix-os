@@ -72,6 +72,22 @@ describe("Pipedream Connect SDK Wrapper", () => {
       expect(mockRawAccessToken).not.toHaveBeenCalled();
     });
 
+  it.each(["matrix_outlook_"])(
+    "rejects %s references at the paid SDK boundary, including actions and revocation", async prefix => {
+      const client = await createPipedreamClient(TEST_CONFIG);
+      const accountId = prefix + "123e4567-e89b-12d3-a456-426614174000";
+      await expect(client.proxyGet({ externalUserId: "owner", accountId, url: "https://example.com/read" }))
+        .rejects.toThrow("Integration unavailable");
+      await expect(client.runAction({ externalUserId: "owner", componentKey: "test-read",
+        configuredProps: { app: { authProvisionId: accountId } } })).rejects.toThrow("Integration unavailable");
+      await expect(client.revokeAccount(accountId)).rejects.toThrow("Integration unavailable");
+      expect(mockProxyGet).not.toHaveBeenCalled();
+      expect(mockRunAction).not.toHaveBeenCalled();
+      expect(mockAccountsDelete).not.toHaveBeenCalled();
+      expect(mockRawAccessToken).not.toHaveBeenCalled();
+    },
+  );
+
   it("never sends native account revocation to Pipedream", async () => {
     const client = await createPipedreamClient(TEST_CONFIG);
     await expect(client.revokeAccount("gmail_123e4567-e89b-12d3-a456-426614174000")).rejects.toThrow("Integration unavailable");

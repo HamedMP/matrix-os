@@ -1,5 +1,6 @@
 import { isOutlookService } from "./outlook/oauth.js";
-import { isNativeOutlookConnection } from "./outlook/store.js";
+import { outlookAccess, outlookInventory } from "./outlook/policy.js";
+import { isNativeOutlookConnection, skipRetiredOutlookAccount } from "./outlook/store.js";
 import { OutlookError } from "./outlook/http.js";
 import { selectedOutlookCall } from "./outlook/selected-call.js";
 import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
@@ -26,14 +27,13 @@ export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRout
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
-  consumePendingLabel(key: string): string | undefined;
-  applyExplicitReconnectLabel(row: { id: string; inserted: boolean }, explicitLabel: string | undefined): Promise<void>;
+  reservePendingLabel(service: string, key: string): () => string | undefined;
   resolveAccountEmail(pipedream: PipedreamConnectClient, externalUserId: string, accountId: string, service: string): Promise<string | undefined>;
   emit: IntegrationBroadcast;
 }
 /** General call orchestration, extracted without changing preset/account-sync behavior. */
 export function createIntegrationCallHandler(deps: IntegrationCallHandlerDependencies) {
-  const { db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, consumePendingLabel, applyExplicitReconnectLabel, resolveAccountEmail, emit } = deps;
+  const { db, pipedream, requireUser, mcpPresetBroker, getOrCreateExternalId, reservePendingLabel, resolveAccountEmail, emit } = deps;
   return async (c: Context): Promise<Response> => {
     const uid = await requireUser(c);
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
@@ -152,28 +152,28 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // retry, the agent saw "not connected" forever and looped on new connect
     // links.
     const connections = await db.listConnectedServices(uid);
-    let selection = resolveIntegrationConnection(connections, service, label);
+    let selection = resolveIntegrationConnection(connections, service, label, connectionId);
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
     // A bot's saved grant names a specific row. Never sync/reselect a missing
     // row, because the same label may now belong to a different account.
     if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
 
-    if (!connection && pipedream && !(deps.outlook && isOutlookService(service)) && deps.pipedreamAvailable !== false) {
+    if (!connection && pipedream && !(await outlookAccess(deps.outlook?.policy, uid, service)).legacyRetired && deps.pipedreamAvailable !== false) {
       try {
         const extId = await getOrCreateExternalId(uid);
         const pdAccounts = await pipedream.listAccounts(extId);
         const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
+        const access = await outlookInventory(deps.outlook?.policy, uid, pdAccounts.map(acc => acc.app));
         const newAccounts = pdAccounts.flatMap(acc => {
           const matchedService = getServiceByPipedreamApp(acc.app);
-          return !existingPdIds.has(acc.id) && matchedService && !(deps.outlook && isOutlookService(matchedService.id)) ? [{ ...acc, serviceId: matchedService.id }] : [];
+          return !existingPdIds.has(acc.id) && matchedService && !access(matchedService.id).legacyRetired
+            ? [{ ...acc, serviceId: matchedService.id }] : [];
         });
         if (newAccounts.length > 0) {
           await Promise.all(
             newAccounts.map(async (acc) => {
-              const pendingKey = `${extId}:${acc.app}`;
-              const explicitLabel = consumePendingLabel(pendingKey);
-              const lbl = explicitLabel ?? acc.serviceId;
+              const claimLabel = reservePendingLabel(acc.serviceId, `${extId}:${acc.app}`);
               // Do not fetch Gmail profile data before canonical account admission.
               const resolvedEmail = acc.email
                 ?? (acc.serviceId === "gmail" && deps.googleCollection ? undefined : await resolveAccountEmail(pipedream, extId, acc.id, acc.serviceId));
@@ -181,19 +181,18 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
                 userId: uid,
                 service: acc.serviceId,
                 pipedreamAccountId: acc.id,
-                accountLabel: lbl,
+                accountLabel: acc.serviceId,
                 accountEmail: resolvedEmail,
                 scopes: [],
-              });
-              await applyExplicitReconnectLabel(row, explicitLabel);
-              if (row.inserted) {
-                emit({ type: "integration:connected", service: row.service, accountLabel: lbl });
+              }, claimLabel).catch(skipRetiredOutlookAccount);
+              if (row?.inserted) {
+                emit({ type: "integration:connected", service: row.service, accountLabel: row.account_label });
               }
             }),
           );
           // Re-read after the upserts and retry the lookup.
           const refreshed = await db.listConnectedServices(uid);
-          selection = resolveIntegrationConnection(refreshed, service, label);
+          selection = resolveIntegrationConnection(refreshed, service, label, connectionId);
           if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
           connection = selection.kind === "found" ? selection.connection : undefined;
         }
@@ -230,10 +229,11 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
 
     try {
-      if (deps.outlook?.legacyRetired && isOutlookService(service) && !isNativeOutlookConnection(connection)) {
+      const access = await outlookAccess(deps.outlook?.policy, uid, service);
+      if (access.legacyRetired && !isNativeOutlookConnection(connection)) {
         throw new OutlookError("consent_required");
       }
-      const native = selectedOutlookCall({ outlook: deps.outlookGraph, userId: uid, connection, action, params,
+      const native = selectedOutlookCall({ outlook: access.enabled ? deps.outlookGraph : undefined, userId: uid, connection, action, params,
         signal: actionDef.risk === "read" ? c.req.raw.signal : undefined });
       if (native) {
         const { data } = await native;

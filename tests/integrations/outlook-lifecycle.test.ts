@@ -37,7 +37,7 @@ describe("Outlook consent lifecycle", () => {
     const verifyLegacy = vi.fn(async () => graphAccountId);
     const manager = createOutlookLifecycle({
       db, store: db.outlook, oauth, encryptionKey: Buffer.alloc(32, 8), redirectUri,
-      now: () => now, verifyLegacy,
+      now: () => now, verifyLegacy, isEnabled: async () => true,
     });
     return { oauth, manager, verifyLegacy };
   }

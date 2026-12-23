@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import type { PlatformDb } from '../platform-db.js';
 import type { PipedreamConnectClient } from './pipedream.js';
+import { skipRetiredOutlookAccount } from './outlook/store.js';
 import { getServiceByPipedreamApp } from './registry.js';
 import type { IntegrationBroadcast } from './routes.js';
 
@@ -21,10 +22,9 @@ const bodySchema=z.object({external_user_id:z.string().min(1).max(256),account_i
 export function registerConnectedIntegrationWebhook(app:Hono,options:{
   db:PlatformDb;pipedream:PipedreamConnectClient;webhookSecret:string;emit:IntegrationBroadcast;
   verifiedConnectedWebhook?:VerifiedConnectedWebhookAdmission;
-  ignoreService?: (service: string) => boolean;
-  consumePendingLabel(key:string):string|undefined;
+  isLegacyRetired?(owner:string,service:string):Promise<boolean>;
+  reservePendingLabel(service:string,key:string):()=>string|undefined;
   resolveAccountEmail(externalUserId:string,accountId:string,service:string):Promise<string|undefined>;
-  applyExplicitReconnectLabel(row:Awaited<ReturnType<PlatformDb['connectService']>>,label:string|undefined):Promise<void>;
 }):void {
   app.post('/webhook/connected',bodyLimit({maxSize:65536}),async c=>{
     const raw=await c.req.text();
@@ -47,15 +47,13 @@ export function registerConnectedIntegrationWebhook(app:Hono,options:{
       const user=await options.db.getUserByPipedreamExternalId(external_user_id);
       if(!user && !options.verifiedConnectedWebhook)return c.json({error:'Unknown user'},400);
       const persist=async()=>{
-        if(options.ignoreService?.(service.id))return;
         if(!user)throw Error('Integration owner unavailable');
-        const explicitLabel=options.consumePendingLabel(`${external_user_id}:${appName}`);
-        const resolvedLabel=explicitLabel??label??service.id;
+        if(await options.isLegacyRetired?.(user.id,service.id))return;
+        const claimLabel=options.reservePendingLabel(service.id,`${external_user_id}:${appName}`);
         const resolvedEmail=email??await options.resolveAccountEmail(external_user_id,account_id,service.id);
         const row=await options.db.connectService({userId:user.id,service:service.id,pipedreamAccountId:account_id,
-          accountLabel:resolvedLabel,accountEmail:resolvedEmail,scopes:scopes??[]});
-        await options.applyExplicitReconnectLabel(row,explicitLabel);
-        if(row.inserted)options.emit({type:'integration:connected',service:service.id,accountLabel:resolvedLabel});
+          accountLabel:label??service.id,accountEmail:resolvedEmail,scopes:scopes??[]},claimLabel).catch(skipRetiredOutlookAccount);
+        if(row?.inserted)options.emit({type:'integration:connected',service:service.id,accountLabel:row.account_label});
       };
       if(options.verifiedConnectedWebhook)await options.verifiedConnectedWebhook({externalUserId:external_user_id,accountId:account_id,
         user:user?{id:user.id,clerkId:user.clerk_id}:null},persist);

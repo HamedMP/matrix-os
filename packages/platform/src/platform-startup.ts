@@ -1,4 +1,4 @@
-import { outlookCallbackAdmission, resolveOutlookIntegrationConfig, type GatewayOutlookRuntimeModule, type PlatformOutlookRuntime } from './outlook-integration.js';
+import { outlookCallbackAdmission, outlookOwnerFlags, resolveOutlookIntegrationConfig, type GatewayOutlookRuntimeModule, type PlatformOutlookRuntime } from './outlook-integration.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -79,7 +79,7 @@ import { createPreviewDriveIntegration } from './preview-drive-integration.js';
 import { createPreviewDriveStore } from './preview-drive-store.js';
 import type { PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createCustomMcpProjection } from './custom-mcp-projection.js';
-import { createPlatformCoreMcp, type GatewayCoreConnectedAppsModule, type GatewayCoreToolsModule } from './mcp-usage/startup.js';
+import { createPlatformCoreMcp, type CoreConnectedAppDependencies, type GatewayCoreConnectedAppsModule, type GatewayCoreToolsModule } from './mcp-usage/startup.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { createPlatformOrgMcp } from './org-mcp/startup.js';
 import { createOrgMcpPresetGate } from './org-mcp/preset-gate.js';
@@ -258,7 +258,6 @@ interface GatewayPipedreamConfig {
 
 interface GatewayPipedreamModule {
   createPipedreamClient(config: GatewayPipedreamConfig): Promise<NonNullable<AccountDeletionAdapterOptions['pipedream']>>;
-  createUnavailablePipedreamClient(): NonNullable<AccountDeletionAdapterOptions['pipedream']>;
 }
 
 interface GatewayIntegrationRoutesModule {
@@ -715,8 +714,8 @@ async function startPlatformServerWithCleanup(
   let internalCustomMcpRoutes: Hono | undefined;
   let internalCustomMcpApprovalRoutes: Hono | undefined;
   let externalCoreMcp: ExternalCoreMcp | undefined;
-  // Spec 2691: Connect Apps reach Matrix Core through the same platform-owned Pipedream client.
-  let coreConnectedAppDeps: { db: unknown; pipedream: unknown; outlookGraph?: unknown; outlookLegacyRetired?: boolean } | undefined;
+  // Matrix Core uses the same installed Connect Apps clients and owner policy.
+  let coreConnectedAppDeps: CoreConnectedAppDependencies | undefined;
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
@@ -728,7 +727,7 @@ async function startPlatformServerWithCleanup(
   if (integrationConfig || outlookConfig || process.env.CUSTOM_MCP_ENABLED === "true") {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
-      { createPipedreamClient, createUnavailablePipedreamClient },
+      { createPipedreamClient },
       { createPlatformDb: createGatewayPlatformDb },
       { getService, getAction },
     ] = await Promise.all([
@@ -766,6 +765,7 @@ async function startPlatformServerWithCleanup(
       const outlookModule = await importRuntimeModule<GatewayOutlookRuntimeModule>('../../gateway/dist/integrations/outlook/runtime.js');
       outlook = await outlookModule.createOutlookRuntime({
         ...outlookConfig,
+        ...outlookOwnerFlags({ users: trustedPlatformDb, flags: serverFlags }),
         db: trustedPlatformDb,
         pipedream: deletionPipedream,
         maintenance: true,
@@ -773,13 +773,12 @@ async function startPlatformServerWithCleanup(
       });
     }
     const integrationProviders = { outlook, outlookGraph: outlook?.graph, pipedreamAvailable: Boolean(integrationConfig) };
-    if (legacyPipedream) {
+    if (legacyPipedream || outlook) {
       coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
-    }
-    if (outlook) {
-      coreConnectedAppDeps ??= { db: trustedPlatformDb, pipedream: createUnavailablePipedreamClient() };
-      coreConnectedAppDeps.outlookGraph = outlook.graph;
-      coreConnectedAppDeps.outlookLegacyRetired = outlook.legacyRetired;
+      if (outlook) {
+        coreConnectedAppDeps.outlookGraph = outlook.graph;
+        coreConnectedAppDeps.outlookPolicy = outlook.policy;
+      }
     }
     const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
       ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;

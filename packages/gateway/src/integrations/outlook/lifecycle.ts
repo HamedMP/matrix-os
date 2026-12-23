@@ -38,6 +38,7 @@ export function createOutlookLifecycle(options: {
   encryptionKey: Buffer;
   redirectUri: string;
   now?: () => number;
+  isEnabled?: (userId: string, service: OutlookService) => Promise<boolean>;
   verifyLegacy?: (userId: string, connection: ConnectedServicesTable, signal: AbortSignal) => Promise<string>;
   admit?: <T>(userId: string, complete: () => Promise<T>) => Promise<T>;
 }) {
@@ -45,6 +46,10 @@ export function createOutlookLifecycle(options: {
   const now = options.now ?? Date.now;
   const authorizeUrl = new URL(OUTLOOK_OAUTH_AUTHORIZE, options.redirectUri);
   if (encryptionKey.length !== 32 || authorizeUrl.protocol !== "https:") throw new OutlookError("unavailable");
+
+  async function requireEnabled(userId: string, service: OutlookService) {
+    if (await options.isEnabled?.(userId, service) !== true) throw new OutlookError("unavailable");
+  }
 
   async function requireConnection(userId: string, service: OutlookService, connectionId: string) {
     const connection = await db.getConnectedService(connectionId);
@@ -69,6 +74,7 @@ export function createOutlookLifecycle(options: {
 
   return {
     async start(input: { userId: string; service: OutlookService; label?: string; redirectUri?: string; connectionId?: string }) {
+      await requireEnabled(input.userId, input.service);
       const connection = input.connectionId ? await requireConnection(input.userId, input.service, input.connectionId) : undefined;
       const { state, verifier } = createOutlookPKCE();
       const hash = outlookStateHash(state);
@@ -92,6 +98,7 @@ export function createOutlookLifecycle(options: {
       const attempt = await store.getAttempt(hash, userId, new Date(now()));
       if (!attempt) throw new OutlookError("consent_required");
       const payload = statePayload.parse(decryptCustomMcpCredential(attempt.encryptedPayload, encryptionKey, stateBinding(userId, hash)));
+      await requireEnabled(userId, payload.service);
       return {
         url: oauth.authorize(payload.service, { state, verifier: payload.verifier }),
         browserProof: encryptCustomMcpOAuthState({ kind: "matrix-outlook", userId, hash }, encryptionKey),
@@ -109,6 +116,7 @@ export function createOutlookLifecycle(options: {
       if (!code) return null;
 
       const { service, replace } = payload;
+      await requireEnabled(attempt.userId, service);
       const timeout = AbortSignal.timeout(15_000);
       const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
       const { account, credentials } = await oauth.exchange(service, code, payload.verifier, signal);
@@ -123,16 +131,20 @@ export function createOutlookLifecycle(options: {
         if (graphAccountId !== account.id) throw new OutlookError("account_mismatch");
         verifiedReplacement = { connectionId: existing.id, expectedProviderRef: replace.providerRef, graphAccountId };
       }
-      const link = () => store.link({
-        userId: attempt.userId, service, account, label: payload.label,
-        scopes: ["User.Read", service === "microsoft_outlook" ? "Mail.ReadWrite" : "Calendars.ReadWrite"],
-        encrypt: connectionId => sealGrant(attempt.userId, connectionId, credentials), replace: verifiedReplacement,
-      });
+      const link = async () => {
+        await requireEnabled(attempt.userId, service);
+        return store.link({
+          userId: attempt.userId, service, account, label: payload.label,
+          scopes: ["User.Read", service === "microsoft_outlook" ? "Mail.ReadWrite" : "Calendars.ReadWrite"],
+          encrypt: connectionId => sealGrant(attempt.userId, connectionId, credentials), replace: verifiedReplacement,
+        });
+      };
       const connection = options.admit ? await options.admit(attempt.userId, link) : await link();
       return { connection, redirectUri: payload.redirectUri };
     },
 
     async accessToken(userId: string, service: OutlookService, connectionId: string, input?: { forceRefresh?: boolean; signal?: AbortSignal }) {
+      await requireEnabled(userId, service);
       const current = await decryptGrant(userId, service, connectionId);
       if (!input?.forceRefresh && current.credentials.expiresAt > now() + 30_000) return current.credentials.accessToken;
       const next = await oauth.refresh(service, current.credentials.refreshToken, input?.signal);

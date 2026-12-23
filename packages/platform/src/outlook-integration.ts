@@ -1,6 +1,7 @@
 import { z } from 'zod/v4';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import type { PlatformDB } from './db.js';
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 
 const callbackPath = '/api/integrations/outlook/oauth/callback';
 const authorizePath = '/api/integrations/outlook/oauth/authorize';
@@ -47,15 +48,45 @@ export function resolveOutlookIntegrationConfig(env: NodeJS.ProcessEnv) {
   return parsed.data;
 }
 
+type OutlookService = 'microsoft_outlook' | 'microsoft_outlook_calendar';
+
+const outlookFlags = {
+  microsoft_outlook: {
+    consent: PLATFORM_FEATURE_FLAGS.outlookMailOAuth,
+    retire: PLATFORM_FEATURE_FLAGS.outlookMailPipedreamRetired,
+  },
+  microsoft_outlook_calendar: {
+    consent: PLATFORM_FEATURE_FLAGS.outlookCalendarOAuth,
+    retire: PLATFORM_FEATURE_FLAGS.outlookCalendarPipedreamRetired,
+  },
+};
+
+export function outlookOwnerFlags(options: {
+  users: { getUserById(id: string): Promise<{ clerk_id: string } | null> };
+  flags: ServerFeatureFlags;
+}) {
+  const enabled = async (id: string, service: OutlookService, kind: 'consent' | 'retire') => {
+    const owner = await options.users.getUserById(id);
+    if (!owner) return false;
+    return resolveRuntimeSwitch(options.flags, {
+      flag: outlookFlags[service][kind], whenUnknown: false, whenUnconfigured: false,
+    }, { distinctId: owner.clerk_id });
+  };
+  return {
+    isEnabled: (id: string, service: OutlookService) => enabled(id, service, 'consent'),
+    isLegacyRetired: (id: string, service: OutlookService) => enabled(id, service, 'retire'),
+  };
+}
+
 export type PlatformOutlookRuntime = {
   graph: unknown;
-  legacyRetired: boolean;
+  policy: unknown;
   close(): Promise<void>;
 };
 
 type OutlookIntegrationConfig = NonNullable<ReturnType<typeof resolveOutlookIntegrationConfig>>;
 export interface GatewayOutlookRuntimeModule {
-  createOutlookRuntime(options: OutlookIntegrationConfig & {
+  createOutlookRuntime(options: OutlookIntegrationConfig & ReturnType<typeof outlookOwnerFlags> & {
     db: unknown;
     pipedream?: unknown;
     maintenance: boolean;

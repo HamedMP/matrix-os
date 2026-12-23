@@ -3,7 +3,8 @@ import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integ
 import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
 import { createNativeGmailStore } from "./integrations/native-gmail/store.js";
 import type { NativeGmailStore } from "./integrations/native-gmail/types.js";
-import { createOutlookStore, type OutlookStore } from "./integrations/outlook/store.js";
+import { admitLegacyOutlookImport, createOutlookStore, type OutlookStore } from "./integrations/outlook/store.js";
+import { isOutlookService } from "./integrations/outlook/oauth.js";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { CompiledQuery, Kysely, PostgresDialect, sql, type InsertObject } from "kysely";
 import pg from "pg";
@@ -196,6 +197,7 @@ export type CustomMcpServerBrokerRow = CustomMcpServersTable;
 export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApprovalStore {
   googleData?: GooglePlatformServices;
   nativeGmailStore?: NativeGmailStore;
+  outlook?: OutlookStore;
   pipedreamGmailAttempts?: PipedreamAttemptStore;
   migrate(): Promise<void>;
 
@@ -206,11 +208,12 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
   getUserByPipedreamExternalId(externalId: string): Promise<UsersTable | null>;
   updatePipedreamExternalId(userId: string, externalId: string): Promise<void>;
 
-  connectService(input: ConnectServiceInput): Promise<ConnectedServicesTable & { inserted: boolean }>;
+  connectService(input: ConnectServiceInput, claimLabel?: () => string | undefined): Promise<ConnectedServicesTable & { inserted: boolean }>;
   listConnectedServices(userId: string): Promise<ConnectedServicesTable[]>;
   getConnectedService(id: string): Promise<ConnectedServicesTable | null>;
   disconnectService(id: string): Promise<void>;
-  updateServiceStatus(id: string, status: ServiceStatus): Promise<void>;
+  refreshLegacyService(expected: ConnectedServicesTable): Promise<boolean>;
+  updateServiceStatus(id: string, status: Exclude<ServiceStatus, "active">): Promise<void>;
   updateAccountEmail(id: string, email: string): Promise<void>;
   updateAccountLabel(id: string, label: string): Promise<void>;
   touchServiceUsage(id: string): Promise<void>;
@@ -578,7 +581,7 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         .execute();
     },
 
-    async connectService(input: ConnectServiceInput): Promise<ConnectedServicesTable & { inserted: boolean }> {
+    async connectService(input: ConnectServiceInput, claimLabel?: () => string | undefined): Promise<ConnectedServicesTable & { inserted: boolean }> {
       // Postgres exposes a system column `xmax` that's 0 on a fresh INSERT
       // and the txid of the updater on UPDATE (including ON CONFLICT DO
       // UPDATE). Returning the insert-vs-update flag lets callers distinguish
@@ -595,18 +598,26 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       // text -- `xmax::text::bigint = 0` -- bypasses the freeze bookkeeping
       // because the text representation of a frozen row's xmax is "0" for
       // visibility purposes, matching the expected insert-vs-update semantics.
-      const result = await sql<ConnectedServicesTable & { inserted: boolean }>`
+      // Claim an explicit label after admission. Update it in the same statement
+      // so a delayed reconnect cannot rename a subsequent same-ID handoff.
+      const upsert = (label?: string) => sql<ConnectedServicesTable & { inserted: boolean }>`
         INSERT INTO connected_services
           (user_id, service, pipedream_account_id, account_label, account_email, scopes)
         VALUES
           (${input.userId}, ${input.service}, ${input.pipedreamAccountId},
-           ${input.accountLabel}, ${input.accountEmail ?? null}, ${input.scopes})
+           ${label ?? input.accountLabel}, ${input.accountEmail ?? null}, ${input.scopes})
         ON CONFLICT (user_id, pipedream_account_id) DO UPDATE SET
+          account_label = COALESCE(${label ?? null}, connected_services.account_label),
           account_email = EXCLUDED.account_email,
           scopes        = EXCLUDED.scopes,
           status        = 'active'
         RETURNING *, (xmax::text::bigint = 0) AS inserted
-      `.execute(kysely);
+      `;
+      const result = isOutlookService(input.service)
+        ? await kysely.transaction().execute(async tx => {
+          await admitLegacyOutlookImport(tx, input.userId, input.pipedreamAccountId);
+          return upsert(claimLabel?.()).execute(tx);
+        }) : await upsert(claimLabel?.()).execute(kysely);
       const row = result.rows[0];
       if (!row) {
         throw new Error("connectService upsert returned no row");
@@ -640,9 +651,22 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       });
     },
 
-    async updateServiceStatus(id: string, status: ServiceStatus): Promise<void> {
+    async refreshLegacyService(expected: ConnectedServicesTable): Promise<boolean> {
+      // Rollout policy can yield while the owner disconnects or replaces this account.
+      const result = await kysely.updateTable("connected_services")
+        .set({ status: "active" })
+        .where("id", "=", expected.id)
+        .where("user_id", "=", expected.user_id)
+        .where("service", "=", expected.service)
+        .where("pipedream_account_id", "=", expected.pipedream_account_id)
+        .where("status", "!=", "revoked")
+        .executeTakeFirst();
+      return result.numUpdatedRows === 1n;
+    },
+
+    async updateServiceStatus(id: string, status: Exclude<ServiceStatus, "active">): Promise<void> {
       await kysely.transaction().execute(async tx=>{
-        if(status!=='active')await revokeGoogleConnectedAccount(tx,id);
+        await revokeGoogleConnectedAccount(tx,id);
         await tx.updateTable('connected_services').set({status}).where('id','=',id).execute();
       });
     },

@@ -1,4 +1,5 @@
 import { isOutlookService } from "./outlook/oauth.js";
+import { outlookAccess, type OutlookPolicy } from "./outlook/policy.js";
 import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { selectedOutlookCall } from "./outlook/selected-call.js";
@@ -43,7 +44,7 @@ export function createIntegrationReadCallRoutes(options: {
   googleCollection?: GoogleCollectionAdmission;
   pipedream?: PipedreamConnectClient;
   outlookGraph?: OutlookGraph;
-  outlookLegacyRetired?: boolean;
+  outlookPolicy?: OutlookPolicy;
   resolveUserId: (c: Context) => Promise<string | null>;
   presetBroker?: PostHogRestAccountLookup & {
     listConnections(userId: string): Promise<Array<{
@@ -142,7 +143,7 @@ export function createIntegrationReadCallRoutes(options: {
 
     const pipedream = options.pipedream;
     if (!pipedream && !(options.outlookGraph && isOutlookService(service))) return c.json({ error: "Integration unavailable" }, 503);
-    const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
+    const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label, exactConnectionId);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
     if (accountBinding && (
@@ -153,13 +154,14 @@ export function createIntegrationReadCallRoutes(options: {
     if (connectionId && selected.connection.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
     try {
-      const native = selectedOutlookCall({ outlook: options.outlookGraph, userId: uid,
+      const access = await outlookAccess(options.outlookPolicy, uid, service);
+      const native = selectedOutlookCall({ outlook: access.enabled ? options.outlookGraph : undefined, userId: uid,
         connection: selected.connection, action, params, signal: c.req.raw.signal });
       if (native) {
         const { data } = await native;
         return integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, risk: actionDef.risk });
       }
-      if (options.outlookLegacyRetired && isOutlookService(service)) throw new OutlookError("consent_required");
+      if (access.legacyRetired) throw new OutlookError("consent_required");
       if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
       const user = await options.db.getUserById(uid);
       if (!user?.pipedream_external_id) return c.json({ error: "Integration unavailable" }, 503);

@@ -11,9 +11,16 @@ export interface GatewayCoreToolsModule {
   CoreToolService: new (options: { broker: unknown; approvals?: unknown; usage?: { record(row: McpUsageEventRow): void }; orgPolicy?: unknown; apps?: unknown }) => unknown;
 }
 
-/** The gateway Connect Apps adapter (spec 2691); Pipedream stays platform-owned and is passed in. */
+/** Matrix Core uses the active platform-owned providers for Connect Apps. */
+export interface CoreConnectedAppDependencies {
+  db: unknown;
+  pipedream?: unknown;
+  outlookGraph?: unknown;
+  outlookPolicy?: unknown;
+}
+
 export interface GatewayCoreConnectedAppsModule {
-  createCoreConnectedApps(options: { db: unknown; pipedream: unknown; outlookGraph?: unknown; outlookLegacyRetired?: boolean }): unknown;
+  createCoreConnectedApps(options: CoreConnectedAppDependencies): unknown;
 }
 
 interface CoreServiceSlugs { serviceSlugs(userId: string): Promise<Map<string, string>> }
@@ -28,7 +35,7 @@ export async function createPlatformCoreMcp(options: {
   /** Rollup/retention run on one worker class only; every instance writes rows. */
   maintenance: boolean;
   /** Settings -> Connect Apps in Core. */
-  connectedApps?: { module: GatewayCoreConnectedAppsModule; db: unknown; pipedream: unknown; outlookGraph?: unknown; outlookLegacyRetired?: boolean };
+  connectedApps?: { module: GatewayCoreConnectedAppsModule } & CoreConnectedAppDependencies;
 }): Promise<{ core: unknown; serviceSlugs(userId: string): Promise<Map<string, string>>; shutdown(): Promise<void> }> {
   await bootstrapMcpUsageDatabase(options.db);
   const repository = createMcpUsageRepository(options.db);
@@ -36,8 +43,11 @@ export async function createPlatformCoreMcp(options: {
   writer.start();
   const maintenance = options.maintenance ? startMcpUsageMaintenance({ repository }) : undefined;
   const apps = options.connectedApps?.module.createCoreConnectedApps({
-    db: options.connectedApps.db, pipedream: options.connectedApps.pipedream,
-    outlookGraph: options.connectedApps.outlookGraph, outlookLegacyRetired: options.connectedApps.outlookLegacyRetired });
+    db: options.connectedApps.db,
+    ...(options.connectedApps.pipedream ? { pipedream: options.connectedApps.pipedream } : {}),
+    outlookGraph: options.connectedApps.outlookGraph,
+    outlookPolicy: options.connectedApps.outlookPolicy,
+  });
   const core = new options.coreModule.CoreToolService({ broker: options.broker, approvals: options.approvals, usage: writer,
     ...(options.orgPolicy ? { orgPolicy: options.orgPolicy } : {}), ...(apps ? { apps } : {}) });
   let closing: Promise<void> | undefined;

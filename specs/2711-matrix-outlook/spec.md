@@ -8,6 +8,8 @@ Move Matrix's Outlook Mail and Outlook Calendar connections to a Matrix-owned Mi
 
 ## User journey
 
+In Web Desktop and Web Canvas, an owner who closes or declines Outlook sign-in can choose **Stop waiting** in Connect Apps and immediately try again. This stops the local wait for that attempt. It does not disconnect an account, revoke a grant or cancel a request already sent to Microsoft. Verify both Mail and Calendar. The saved connection must still work, and a delayed poll from the first attempt must not complete a later one.
+
 A user can connect Outlook Mail or Outlook Calendar from Connect Apps, complete Microsoft consent in the browser, and return to Matrix. Settings shows the verified Microsoft account and existing account label. The selected account works in Chat, Matrix Core MCP, agents, and existing app bindings. Users can refresh or disconnect it from the same surface.
 
 A user with a Pipedream-backed Outlook connection can reconnect it in place. The old connection stays usable until Matrix confirms that the new authorization belongs to the same Microsoft account and can perform the required actions. A cancelled, expired, failed, or wrong-account attempt preserves the existing binding. After a successful handoff, release the old Pipedream account with retryable cleanup. A user who prefers to leave can disconnect the legacy connection.
@@ -51,9 +53,11 @@ Calendar imports accept a bounded, advancing Graph offset for the same collectio
 ## Rollout
 
 1. Register a Matrix-owned Entra web application for organizational and personal Microsoft accounts. Register the exact platform callback URI and configure its client ID and pinned Secret Manager versions for the client secret and dedicated encryption key.
-2. Release the compatible browser and native clients, then set `MATRIX_OUTLOOK_ENABLED=true` in a reviewed environment. The web and Electron builds trust their configured Matrix browser origin (`NEXT_PUBLIC_MATRIX_APP_URL` and `VITE_MATRIX_APP_ORIGIN`, respectively), which must match the callback origin. Both default to `https://app.matrix-os.com`. Verify onboarding and Settings sign-in for both Microsoft account types, including managed-tenant consent, scoped reads, approved writes, disconnect and legacy reconnect.
+2. Release the compatible browser and native clients, then install the client with `MATRIX_OUTLOOK_ENABLED=true` in a reviewed environment. Enable the [consent flag](../../docs/dev/feature-flags.md#outlook-mail-and-calendar-rollout) separately for each service and QA owner. The web and Electron builds trust their configured Matrix browser origin (`NEXT_PUBLIC_MATRIX_APP_URL` and `VITE_MATRIX_APP_ORIGIN`, respectively), which must match the callback origin. Both default to `https://app.matrix-os.com`. Verify onboarding and Settings sign-in for both Microsoft account types, including managed-tenant consent, scoped reads, approved writes, disconnect and legacy reconnect.
 3. Keep eligible legacy connections available while owners reconnect. Use the same-account check for each in-place cutover. Watch for outstanding provider cleanup before moving to retirement.
-4. Set `MATRIX_OUTLOOK_LEGACY_RETIRED=true` after migration. New Outlook authorization, reads, writes and refresh then use Matrix grants. Previously linked legacy accounts can still be disconnected or reauthorized. Monitor auth failures and keep the migration journal until outstanding cleanup completes.
+4. After migration, install retirement support with `MATRIX_OUTLOOK_LEGACY_RETIRED=true` and enable the matching retirement flag for migrated owners who have the consent flag. New Outlook authorization, reads, writes and refresh then use Matrix grants. Previously linked legacy accounts can still be disconnected or reauthorized. Monitor auth failures and keep the migration journal until outstanding cleanup completes.
+
+5. To pause a service, disable its consent flag. Preserve Matrix grants for later re-enablement and keep owner disconnect available. The durable retirement journal continues to reject old provider IDs during rollback.
 
 ## GitHub Stack Plan
 

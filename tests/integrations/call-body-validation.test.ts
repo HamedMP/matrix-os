@@ -5,8 +5,8 @@ import { createIntegrationCallHandler } from "../../packages/gateway/src/integra
 it("rejects malformed integration calls without exposing schema issues or invoking a provider", async () => {
   const getOrCreateExternalId = vi.fn();
   const handler = createIntegrationCallHandler({ db: {} as never, pipedream: {} as never,
-    requireUser: async () => "owner", getOrCreateExternalId, consumePendingLabel: vi.fn(),
-    applyExplicitReconnectLabel: vi.fn(), resolveAccountEmail: vi.fn(), emit: vi.fn() });
+    requireUser: async () => "owner", getOrCreateExternalId, reservePendingLabel: vi.fn(),
+    resolveAccountEmail: vi.fn(), emit: vi.fn() });
   const app = new Hono().post("/call", handler);
   const response = await app.request("/call", {method: "POST", headers: {"content-type": "application/json"},
     body: JSON.stringify({service: [], action: 12, params: "private"})});
