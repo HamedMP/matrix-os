@@ -132,10 +132,13 @@ describe("Google Drive Connect Apps without Pipedream", () => {
   });
 
   it("keeps a saved Drive label ambiguous when retiring one of its accounts", async () => {
-    await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_previous",
+    await db.updatePipedreamExternalId(owner, "drive-owner");
+    const old = await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_previous",
       accountLabel: "Work", accountEmail: "previous@example.test", scopes: [] });
     let retire = false;
-    const { routes, workspace } = fixture({ retire: () => retire });
+    const proxyGet = vi.fn(async () => ({ files: [] }));
+    const legacy = { proxyGet, listAccounts: vi.fn(async () => []), getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
+    const { routes, workspace } = fixture({ legacy, retire: () => retire });
     const state = new URL(await workspace.start(owner, "google_drive", "Work")).searchParams.get("state")!;
     const { proof } = await workspace.authorize(owner, state);
     fetcher.mockResolvedValueOnce(Response.json({ access_token: "drive-token", refresh_token: "refresh-token",
@@ -148,7 +151,27 @@ describe("Google Drive Connect Apps without Pipedream", () => {
       body: JSON.stringify({ service: "google_drive", action: "list_files", params: {}, label: "Work", connectionId }),
     });
     expect((await list()).status).toBe(409);
+    const share = (connectionId: string) => routes.request("/call", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "google_drive", action: "share_file", label: "Work", connectionId,
+        params: { fileId: "doc", email: "recipient@example.test", role: "reader" } }),
+    });
+    expect.soft((await list(connection.id)).status, "pinned /read-call").toBe(200);
+    expect.soft((await share(connection.id)).status, "pinned /call").toBe(200);
+    expect.soft(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("authorization")))
+      .toEqual(["Bearer drive-token", "Bearer drive-token"]);
+    expect(proxyGet).not.toHaveBeenCalled();
+    fetcher.mockClear();
+    enabled = false;
+    expect.soft((await list()).status, "rollback ambiguous label").toBe(409);
+    expect.soft((await list(old.id)).status, "rollback legacy").toBe(200);
+    expect.soft((await list(connection.id)).ok, "rollback Matrix").toBe(false);
+    expect.soft((await share(connection.id)).ok, "rollback write").toBe(false);
+    expect.soft(proxyGet).toHaveBeenCalledTimes(1);
+    expect(fetcher).not.toHaveBeenCalled();
+    enabled = true;
     retire = true;
+    expect((await list(old.id)).status).toBe(409);
     const blocked = await list();
     expect(blocked.status).toBe(409);
     expect(await blocked.json()).toEqual({ error: "Integration account label is ambiguous" });

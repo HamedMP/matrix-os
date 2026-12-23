@@ -1,6 +1,6 @@
 import { resolveIntegrationConnection } from "../connection-selection.js";
 import type { GoogleWorkspaceRuntime } from "./runtime.js";
-import { GOOGLE_WORKSPACE_SERVICES, isWorkspaceAccountId } from "./types.js";
+import { GOOGLE_WORKSPACE_SERVICES, isGoogleWorkspaceService, isWorkspaceAccountId } from "./types.js";
 
 export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES];
 export const WORKSPACE_RECONNECT = { error: "Reconnect this account in Matrix to continue." };
@@ -18,6 +18,12 @@ export async function filterRetiredWorkspaceConnections<T extends Connection>(ru
   owner: string, service: string, rows: T[], label?: string, connectionId?: string,
 ) {
   const retired = await runtime?.legacyRetired(owner, service) ?? false;
+  // A verified ID disambiguates same-label Matrix and legacy accounts before retirement filtering.
+  if (connectionId && isGoogleWorkspaceService(service)) {
+    const pinned = rows.find(row => row.id === connectionId && row.service === service
+      && (label === undefined || row.account_label === label));
+    if (pinned) rows = [pinned];
+  }
   if (!retired) return { rows, retired, reconnect: false };
   if (label && !connectionId && resolveIntegrationConnection(rows, service, label).kind === "ambiguous") {
     return { rows, retired, reconnect: false };
