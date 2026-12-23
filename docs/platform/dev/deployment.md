@@ -194,6 +194,43 @@ from newly deployed revisions. Existing customer VPSes must be reprovisioned or
 updated through the normal host configuration flow before they receive a new
 relay origin and scoped runtime token.
 
+## App Store Purchases
+
+iOS In-App Purchases (spec 2796) are off unless the GitHub environment variable
+`APP_STORE_PURCHASES_ENABLED` is exactly `true`. While it is off, the
+`Platform Cloud Run` workflow binds nothing for them. To turn them on, create
+these Secret Manager secrets in the platform project, grant the Cloud Run
+runtime service account `roles/secretmanager.secretAccessor` on each (or an
+unconditional project-level grant), and set the pinned version of each as a
+GitHub environment variable:
+
+| Secret Manager secret | Contents | GitHub environment variable |
+| --- | --- | --- |
+| `app-store-server-api-key` | the In-App Purchase key's `.p8` file | `APP_STORE_SERVER_API_KEY_VERSION` |
+| `app-store-server-key-id` | its 10-character key ID | `APP_STORE_SERVER_KEY_ID_VERSION` |
+| `app-store-issuer-id` | the App Store Connect issuer ID | `APP_STORE_ISSUER_ID_VERSION` |
+| `app-store-sandbox-allowlist` | comma-separated Clerk user IDs of the dedicated test accounts (App Review and team) | `APP_STORE_SANDBOX_ALLOWLIST_VERSION` |
+
+Set `APP_STORE_PURCHASES_ENABLED=true` last. Keep the key ID, issuer ID and
+allowlist in Secret Manager, never in GitHub variables: the repository is
+public and the job's environment is printed in its logs. Store the key ID and
+issuer ID without a trailing newline (`printf '%s' … | gcloud secrets versions
+add … --data-file=-`), because startup rejects one.
+
+Before the image is built, the workflow stops with the name (never the value)
+of any secret whose version is missing, not enabled, unreadable by the runtime
+identity, or not a value the platform accepts at startup. It binds the switch
+and the four secrets on the tagged candidate, and verifies them on the
+candidate, the production-role revision and the dedicated worker, which runs
+the App Store reconciler and sweeps. `APP_STORE_ALLOW_XCODE_ENVIRONMENT` is for
+local platforms only and is never deployed.
+
+To rotate a secret, add a new version, update its version variable, and
+redeploy. Sales are rolled out with the PostHog flags `app-store-purchases` and
+`app-store-credit-purchases`. To stop new purchases, turn the flag off, not this
+switch: with the switch off, the platform also stops verifying renewals,
+refunds and Apple's notifications.
+
 ## Updating Platform Auth and Device-Login Pages
 
 `app.matrix-os.com` sign-in, sign-up, billing handoff, provisioning handoff, and
