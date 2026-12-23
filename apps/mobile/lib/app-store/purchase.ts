@@ -89,11 +89,6 @@ const IN_PROGRESS_CODE = "purchase-in-progress";
 /** The purchase on screen; StoreKit runs one at a time. */
 let running: { key: string; outcome: Promise<AppStorePurchaseOutcome> } | null = null;
 
-/** Whether a purchase is on screen in this launch: the launch check then leaves its intent alone. */
-export function isAppStorePurchaseRunning(): boolean {
-  return running !== null;
-}
-
 /**
  * Buys a plan or a credit pack: the server's checks first (the intent), then
  * Apple's purchase sheet with the owner's appAccountToken, then the server's

@@ -31,7 +31,8 @@ const KeptPlanIntentSchema = z.object({
   triedAt: z.number().int().nonnegative().optional(),
   /**
    * - `open`: Apple's sheet had not answered yet. Still open at the next launch,
-   *   the app closed before StoreKit answered.
+   *   the app closed before StoreKit answered, and its purchase may still
+   *   arrive, so it is held like `held`.
    * - `held`: its purchase may still arrive: pending approval, no answer, an
    *   error that can't tell, a charge not yet applied.
    * - `not_bought`: StoreKit never charged it (the start got no answer, or
@@ -253,20 +254,16 @@ export async function releaseKeptPlanIntent(
 }
 
 /**
- * Gives back, newest first, the kept intents StoreKit never charged, and any
- * `also` names, until one gets no answer or one whose purchase may still
- * arrive comes next. Returns what this device then holds first: 6.1 keeps the
- * free plan off while there is one.
+ * Gives back, newest first, the kept intents StoreKit never charged, until one
+ * gets no answer or one whose purchase may still arrive comes next. Returns
+ * what this device then holds first: 6.1 keeps the free plan off while there
+ * is one.
  */
-export async function giveBackUnbought(
-  session: AppStoreSession,
-  also: (intent: KeptPlanIntent) => boolean = () => false,
-  now = Date.now(),
-): Promise<KeptPlanIntent | null> {
+export async function giveBackUnbought(session: AppStoreSession, now = Date.now()): Promise<KeptPlanIntent | null> {
   const tried = new Set<string>();
   for (let tries = 0; tries < MAX_KEPT_INTENTS; tries += 1) {
     // Picked under the queue, so a start this launch still waits on is never taken for a leftover one.
-    const next = await serial(async () => nextToGiveBack(await readKept(session, now), tried, also, now));
+    const next = await serial(async () => nextToGiveBack(await readKept(session, now), tried, now));
     if (!next) break;
     tried.add(next.intentId);
     const { answered, holder } = await releaseKeptPlanIntent(session, next.intentId, now);
@@ -284,7 +281,6 @@ export async function giveBackUnbought(
 function nextToGiveBack(
   kept: readonly KeptPlanIntent[],
   tried: ReadonlySet<string>,
-  also: (intent: KeptPlanIntent) => boolean,
   now: number,
 ): KeptPlanIntent | null {
   for (const intent of kept) {
@@ -294,7 +290,7 @@ function nextToGiveBack(
       if (now - (intent.triedAt ?? intent.keptAt) >= UNSEEN_RETRY_MS) return intent;
       continue;
     }
-    return intent.state === "not_bought" || also(intent) ? intent : null;
+    return intent.state === "not_bought" ? intent : null;
   }
   return null;
 }

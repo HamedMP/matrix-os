@@ -2,12 +2,13 @@
 // double-billing guards). The device keeps that intent per Matrix account
 // until its purchase ends, gives it back only when StoreKit proves nothing was
 // bought, names it when it buys again, and sends it with a purchase Apple
-// approves later, after a restart too. Restore asks before it links a
-// purchase with no account, and reports a charge it could not apply. StoreKit
-// is faked at the native module and the platform at HTTP.
+// approves later, after a restart too: a sheet still open when the app closed
+// stays held. Restore asks before it links a purchase with no account, and
+// reports a charge it could not apply. StoreKit is faked at the native module
+// and the platform at HTTP.
 import * as SecureStore from "expo-secure-store";
 
-import { giveBackUnbought, readKeptPlanIntent, readKeptPlanIntents } from "@/lib/app-store/kept-intent";
+import { giveBackUnbought, KEPT_INTENT_LIFETIME_MS, readKeptPlanIntent, readKeptPlanIntents } from "@/lib/app-store/kept-intent";
 import * as listener from "@/lib/app-store/listener";
 import { afterPurchase, afterRestore } from "@/lib/app-store/paywall";
 import * as purchase from "@/lib/app-store/purchase";
@@ -58,6 +59,8 @@ async function closedDuringSheet(as = session()): Promise<void> {
   void app.purchaseFromAppStore(BUILDER, as);
   await settle();
   world.storeKit.respond = null;
+  // The app is closed: StoreKit no longer calls into it.
+  world.storeKit.listeners.clear();
 }
 
 /** The `n`th intent the platform received; the app makes the ids. */
@@ -484,14 +487,45 @@ describe("a purchase Apple finishes later", () => {
 });
 
 describe("the next launch", () => {
-  it("gives back the intent of a sheet still open when the app closed, when StoreKit holds nothing unfinished", async () => {
+  it("keeps the intent of a sheet still open when the app closed, though StoreKit holds nothing unfinished, so Free stays off", async () => {
     await closedDuringSheet();
     expect(await held()).toBe(intent(1));
 
     await launch(relaunched());
 
-    expect(world.platform.releases).toEqual([intent(1)]);
-    expect(world.keychain.size).toBe(0);
+    expect(world.platform.releases).toEqual([]);
+    expect(world.platform.ledger.get(intent(1))?.status).toBe("open");
+    expect(await held()).toBe(intent(1));
+  });
+
+  it("sends that sheet's purchase with its intent when Apple approves it after the relaunch, then forgets the intent", async () => {
+    await closedDuringSheet();
+    await launch(relaunched());
+
+    world.storeKit.deliver(world.storeKit.charge(PLAN, world.ownerToken));
+    await settle();
+
+    expect(world.platform.transactions).toEqual([{ transactionId: expect.any(String), intentId: intent(1) }]);
+    expect(world.platform.releases).toEqual([]);
+    expect(await held()).toBeNull();
+  });
+
+  it("lets the same phone buy a plan while that intent waits, naming it", async () => {
+    await closedDuringSheet();
+    await launch(relaunched());
+
+    world.storeKit.next = "buy";
+    expect(await purchase.purchaseFromAppStore(STARTER, session())).toMatchObject({ kind: "completed" });
+
+    expect(world.platform.intents[1]).toMatchObject({ planSlug: "matrix_starter", replacesIntentId: intent(1) });
+    expect(world.platform.releases).toEqual([]);
+  });
+
+  it("lets that intent lapse after its day, as the platform's hold does", async () => {
+    await closedDuringSheet();
+    await launch(relaunched());
+
+    expect(await readKeptPlanIntent(session(), Date.now() + KEPT_INTENT_LIFETIME_MS)).toBeNull();
   });
 
   it.each([
