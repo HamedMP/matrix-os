@@ -62,7 +62,7 @@ export function registerAppStoreIntentRoute(app: Hono, ctx: AppStoreRouteContext
         // One App Store plan per owner. Another Apple ID on the device would start a
         // second subscription that Apple charges and we cannot refund, so only a change
         // of the subscription they already have goes ahead.
-        const appStorePlan = await liveAppStorePlan(ctx.db, owner, now);
+        const appStorePlan = await liveAppStorePlan(ctx.db, owner);
         if (appStorePlan && appStorePlan.originalTransactionId !== body.originalTransactionId) {
           return appStoreRefusal(c, 'billed_by_app_store');
         }

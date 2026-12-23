@@ -11,9 +11,11 @@ import { getBillingEntitlement, upsertBillingEntitlement, type PlatformDB } from
 import { ownerOnFreePlan } from '../free-tier/free-checkout-guard.js';
 import { logEvent } from '../structured-log.js';
 import type { AppleSubscriptionState } from './apple-state.js';
+import { LIVE_PAID_STATUSES } from './entitlement-source.js';
 import { syncAppStoreComputer } from './runtime-actions.js';
 import type { SupportPages } from './support-pages.js';
-import type { AppStoreSubscriptionStatus } from './tables.js';
+import { takeOverStripeComputer } from './takeover.js';
+import type { AppStoreEnvironment, AppStoreSubscriptionStatus } from './tables.js';
 import { AppStorePurchaseError, type VerifiedAppStoreTransaction } from './verifier.js';
 
 /**
@@ -29,6 +31,7 @@ export interface StoredAppStoreSubscription {
   status: AppStoreSubscriptionStatus;
   expires_at: Date | null;
   grace_expires_at: Date | null;
+  environment: AppStoreEnvironment;
 }
 
 /** The owner an Apple purchase is linked to: undefined when none, null for a deleted account's tombstone. */
@@ -153,7 +156,7 @@ export async function storeAppStoreSubscription(trx: PlatformDB, input: {
         OR (${storedPeriod} = ${newPeriod} AND app_store_subscriptions.last_signed_at <= excluded.last_signed_at))`,
   ]))).returning('original_transaction_id').executeTakeFirst();
   const stored = await trx.executor.selectFrom('app_store_subscriptions')
-    .select(['original_transaction_id', 'clerk_user_id', 'plan_slug', 'status', 'expires_at', 'grace_expires_at'])
+    .select(['original_transaction_id', 'clerk_user_id', 'plan_slug', 'status', 'expires_at', 'grace_expires_at', 'environment'])
     .where('original_transaction_id', '=', transaction.originalTransactionId).executeTakeFirstOrThrow();
   return { ...stored, applied: Boolean(applied) };
 }
@@ -240,8 +243,12 @@ export type AppStoreEntitlementResult = 'active' | 'pending' | 'already_processe
 /**
  * Writes the entitlement the stored subscription grants. The entitlement
  * guard decides which paid source bills the owner; this reads back what it
- * kept. A free computer is never switched here until free-to-paid upgrade
- * ships (ENG-606): support is paged instead.
+ * kept. A Stripe plan that still bills the owner (its status is live, even
+ * when its payment failed and it grants no access) is taken over
+ * (takeover.ts) by a Production purchase only: a sandbox purchase is test
+ * data and never cancels or refunds a real Stripe plan. Another App Store
+ * subscription keeps the owner. A free computer is never switched here until
+ * free-to-paid upgrade ships (ENG-606): support is paged instead.
  */
 export async function applyAppStoreEntitlement(trx: PlatformDB, input: {
   clerkUserId: string;
@@ -275,7 +282,15 @@ export async function applyAppStoreEntitlement(trx: PlatformDB, input: {
   }
   // An ended subscription only ever updates its own entitlement.
   if (!grantsAccess) return 'already_processed';
-  if (written && getRuntimeAccessDecision(written, now).runtimeProxyAllowed) {
+  if (written && (LIVE_PAID_STATUSES as readonly string[]).includes(written.status)) {
+    if (written.source === 'stripe' && subscription.environment !== 'Production') {
+      logEvent('WARNING', 'app_store.sandbox_takeover_refused', { clerkUserId, originalTransactionId: subscription.original_transaction_id });
+      return 'billed_elsewhere';
+    }
+    // Stripe ran this computer first; Apple's charge cannot be refused, so the App Store takes it over.
+    if (written.source === 'stripe' && await takeOverStripeComputer(trx, {
+      clerkUserId, entitlement, stored: written, runtimeCatalog: input.runtimeCatalog, now,
+    })) return 'active';
     logEvent('ERROR', 'app_store.paid_source_conflict', {
       clerkUserId, source: written.source, originalTransactionId: subscription.original_transaction_id, alert: 'support',
     });
@@ -321,6 +336,9 @@ export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
   const result = await applyAppStoreEntitlement(trx, {
     clerkUserId, subscription, runtimeCatalog: input.runtimeCatalog, freeOwner, pages: input.pages, now,
   });
-  if (result === 'billed_elsewhere') return 'refused';
-  return subscription.applied ? 'applied' : 'stale';
+  if (result !== 'billed_elsewhere') return subscription.applied ? 'applied' : 'stale';
+  // Apple charged for a plan that does not run the computer: on record as refused, for support.
+  await trx.executor.updateTable('app_store_transactions').set({ outcome: 'refused', updated_at: now })
+    .where('transaction_id', '=', state.transaction.transactionId).where('outcome', '=', 'fulfilled').execute();
+  return 'refused';
 }
