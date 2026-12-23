@@ -2,6 +2,7 @@ import "@/lib/hermes-polyfills";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { TextInputInstance } from "react-native";
 
+import { useOpenChatMenu } from "@/components/chat-management/manage-menu";
 import { ModelPicker } from "@/components/ModelPicker";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import { chatDraftKey } from "@/lib/chat-drafts";
@@ -38,7 +39,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   const openSidePanel = useOpenSidePanel();
   const { startDraftChat, draftChatRequests } = useCanonicalChatSession();
   const {
-    routineOriginEligible,
+    routineOriginEligible, ownChat,
     connected: isConnected, activeChatId, detail, refresh, chatReadFailed, reloadChat, chatUnread, chats, gatewayUrl,
     catalog, directBot, providerCatalogChecking, selection, chooseSelection, permissionMode, choosePermissionMode,
     attachmentKinds, composer,
@@ -109,12 +110,15 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     else startDraftChat();
   }, [onNewChat, startDraftChat]);
 
+  const manage = useOpenChatMenu(detail?.record, activeChatId, ownChat);
+
   return (
     <ChatScreenView
       title={chatScreenTitle(activeChatId, detail, chats)}
       onOpenSidePanel={openSidePanel}
       onBack={onBack}
       onNewChat={activeChatId ? handleNewChat : undefined}
+      manage={manage}
       showHome={activeChatId === null && messages.length === 0}
       suggestions={CHAT_SUGGESTIONS}
       onSuggestionPress={handleSuggestionPress}

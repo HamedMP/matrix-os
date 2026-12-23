@@ -4,7 +4,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
 import { BackIcon, NewChatIcon, SidePanelIcon, TopBar, TopBarButton } from "@/components/ui";
+import { MoreMenu } from "@/components/ui/MoreMenu";
 import type { ReactNode } from "react";
+import { View } from "react-native";
+import type { ChatManageMenu } from "@/components/chat-menu-actions";
 import type { TranscriptMessage } from "@/lib/canonical-chat-transcript";
 import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 
@@ -30,6 +33,8 @@ export interface ChatScreenViewProps
   onBack?: () => void;
   /** Starts a new chat. Offered only while a chat is open. */
   onNewChat?: () => void;
+  /** What the person can do with the open chat. No menu when left out. */
+  manage?: ChatManageMenu;
   /** Nothing has been said yet: the greeting and suggestions take the messages' place. */
   showHome: boolean;
   suggestions: readonly string[];
@@ -55,6 +60,7 @@ export function ChatScreenView({
   onOpenSidePanel,
   onBack,
   onNewChat,
+  manage,
   showHome,
   suggestions,
   onSuggestionPress,
@@ -96,7 +102,16 @@ export function ChatScreenView({
           />
         )}
         trailing={onNewChat ? (
-          <TopBarButton icon={NewChatIcon} accessibilityLabel="New chat" onPress={onNewChat} />
+          <View style={styles.trailing}>
+            {manage ? (
+              <MoreMenu
+                label="Chat options"
+                items={manage.actions}
+                note={manage.note}
+              />
+            ) : null}
+            <TopBarButton icon={NewChatIcon} accessibilityLabel="New chat" onPress={onNewChat} />
+          </View>
         ) : null}
       />
       {showHome ? (
@@ -121,6 +136,9 @@ const styles = StyleSheet.create((theme) => ({
   screen: {
     flex: 1,
     backgroundColor: theme.v2.colors.background,
+  },
+  trailing: {
+    flexDirection: "row",
   },
   home: {
     flex: 1,

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, type TextInputInstance } from "react-native";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 
+import { useManageChatMenu } from "@/components/chat-management/manage-menu";
 import { composerAddProps } from "@/components/chat/composer-add";
 import { ModelPicker } from "@/components/ModelPicker";
 import { ProjectOptionsSheet, type ProjectOptionsPage } from "@/components/projects/ProjectOptionsSheet";
@@ -56,6 +57,12 @@ export default function ProjectRoute() {
   const chats = useProjectChats(project?.id ?? null);
   const shown = useMemo(() => (project ? projectRow(project) : null), [project]);
   const chatRows = useMemo(() => projectChatRows(chats.chats), [chats.chats]);
+
+  const manageMenu = useManageChatMenu();
+  const chatMenu = (chatId: string) => {
+    const record = chats.chats.find(({ chat }) => chat.id === chatId);
+    return record && manageMenu(record);
+  };
 
   // A chat opens above the project, so back returns to its chats.
   const showChat = (chatId: string) => {
@@ -179,6 +186,7 @@ export default function ProjectRoute() {
             selectChat(chatId);
             showChat(chatId);
           },
+          menuFor: chatMenu,
         }}
         composer={{
           inputRef: composerInput,

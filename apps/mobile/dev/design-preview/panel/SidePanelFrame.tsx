@@ -21,6 +21,7 @@ export function SidePanelFrame() {
         onSelectChat={noop}
         onOpenProjects={noop}
         onOpenShared={noop}
+        onOpenArchived={noop}
       />
     </View>
   );

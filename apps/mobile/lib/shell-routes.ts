@@ -17,6 +17,14 @@ export function isChatScreen(segments: readonly string[]): boolean {
     && CHAT_SCREEN_SEGMENTS.every((segment, index) => segments[index] === segment);
 }
 
+const PROJECT_CHAT_SEGMENTS = [...CHAT_SCREEN_SEGMENTS, "projects", "[projectId]", "chats", "[chatId]"];
+
+/** Whether `useSegments()` names a chat opened from its project, which sits above the project. */
+export function isProjectChatScreen(segments: readonly string[]): boolean {
+  return segments.length === PROJECT_CHAT_SEGMENTS.length
+    && PROJECT_CHAT_SEGMENTS.every((segment, index) => segments[index] === segment);
+}
+
 // The router's `navigate` switches to the tab that holds an href's screen and
 // pushes the screen onto that tab's stack; `dismissTo` closes what is open
 // above a screen already in the current stack.
@@ -33,6 +41,9 @@ export const SHARED_SCREEN_HREF = "/shared";
 
 /** Projects, on top of the chat screen in the Chats tab. */
 export const PROJECTS_SCREEN_HREF = "/projects";
+
+/** Archived chats, on top of the chat screen in the Chats tab. */
+export const ARCHIVED_SCREEN_HREF = "/archived";
 
 /** The Terminal or Settings tab. Each is a single screen. */
 export function tabScreenHref(tab: "terminal" | "settings") {
