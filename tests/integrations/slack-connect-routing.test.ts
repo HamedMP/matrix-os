@@ -82,8 +82,10 @@ describe("Slack in Connect Apps", () => {
       DROP CONSTRAINT matrix_google_workspace_credentials_service_check_v2,
       ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
         CHECK (service IN ('google_drive', 'google_calendar', 'google_docs', 'google_sheets', 'google_contacts', 'google_slides', 'linear'))`, []);
+    const linearExchange = await store.reserveLinearExchange(other, () => true);
+    await store.recordLinearIssue(other, linearExchange, "sealed-test-issue");
     const linear = await store.connect({ owner: other, service: "linear", subject: "linear-user",
-      linearExchange: await store.reserveLinearExchange(other, () => true),
+      linearExchange, linearRefs: ["a".repeat(64), "b".repeat(64)],
       email: "linear@example.test", scopes: [], encrypt: () => "encrypted-linear" });
     const linearBefore = await store.getGrant(other, "linear", linear.id);
     expect(linearBefore).toMatchObject({ subject: "linear-user", status: "active" });
