@@ -65,7 +65,7 @@ For Matrix Core, Figma file tools use the stored provider grant under the existi
 
 ## Upgrade safety
 
-Before traffic moves, the tagged platform candidate must report its own revision and the authenticated integration check must pass. The check reads only whether affected connections exist. Non-revoked legacy installations need the corresponding Matrix broker, callback, Connect Apps and Core routes. Previously connected Figma accounts require the configured Figma client. The check must fail closed if installation state is unreadable. It never calls a provider or changes a connection.
+Before traffic moves, the tagged platform candidate must report its own revision and the authenticated integration check must pass. The check reads only whether affected connections exist. Non-revoked legacy installations need the corresponding Matrix broker, callback, Connect Apps and Core routes. Previously connected Figma accounts require the configured Figma client. The check must fail closed if installation state is unreadable. It never calls a provider or changes a connection. When it fails, the operator-authenticated reply lists every blocking condition as a fixed code from a closed list, such as `figma_client_not_configured`. The reply never includes rows, counts, ids or error text, and the platform logs the same codes. The deploy log prints only listed codes, and for the Figma code it names the setting to add.
 
 The launch-readiness route delegates the database check to the integration module. Keep future bootstrap checks there and extract the preset registry from platform startup before adding further provider wiring.
 

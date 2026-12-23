@@ -1577,12 +1577,45 @@ jobs:
             --header "Authorization: Bearer ${platform_secret}" \
             "$CANDIDATE_URL/vps/storage-check" >/dev/null
           # Verify installed integrations on this tagged revision before changing traffic.
-          if ! curl --fail --silent --show-error --max-time 20 \
+          cutover_failed=false
+          cutover_body="$(curl --fail-with-body --silent --show-error --max-time 20 \
             --header "Authorization: Bearer ${platform_secret}" \
-            "$CANDIDATE_URL/api/operator/launch-readiness?check=integration-cutover" | \
+            "$CANDIDATE_URL/api/operator/launch-readiness?check=integration-cutover")" || cutover_failed=true
+          if [ "$cutover_failed" = true ] || ! printf '%s' "$cutover_body" | \
             jq -se --arg revision "$CANDIDATE_REVISION" \
-            'length == 1 and .[0].status == "ok" and .[0].revision == $revision' >/dev/null; then
+            'length == 1 and .[0].status == "ok" and .[0].revision == $revision' >/dev/null 2>&1; then
             echo "Candidate integration cutover check failed. Traffic remains unchanged." >&2
+            # These logs are public: print fixed text for listed reason codes, never the reply itself.
+            cutover_reasons=""
+            if [ "${#cutover_body}" -le 2048 ]; then
+              cutover_reasons="$(printf '%s' "$cutover_body" | jq -r '.reasons? | arrays | .[:16][]
+                | if type == "string" and test("\\A[a-z_]{1,64}\\z") then . else "?" end' 2>/dev/null)" || cutover_reasons=""
+            fi
+            cutover_reported=false
+            cutover_unknown=false
+            while IFS= read -r cutover_reason; do
+              [ -n "$cutover_reason" ] || continue
+              cutover_reported=true
+              case "$cutover_reason" in
+                figma_client_not_configured)
+                  echo "Blocked by figma_client_not_configured: existing Figma connections need the Matrix Figma client. Set the FIGMA_OAUTH_CLIENT_ID variable in the GitHub production environment and add the figma-oauth-client-secret secret in Secret Manager at the version FIGMA_OAUTH_CLIENT_SECRET_VERSION names (default 1)." >&2 ;;
+                figma_unavailable) echo "Blocked by figma_unavailable: the Matrix Figma sign-in is not available on the candidate." >&2 ;;
+                posthog_sign_in_unavailable) echo "Blocked by posthog_sign_in_unavailable: the Matrix PostHog sign-in is not available on the candidate." >&2 ;;
+                posthog_us_not_configured) echo "Blocked by posthog_us_not_configured: accounts with PostHog US access need the POSTHOG_REST_US_CLIENT_ID and POSTHOG_REST_US_CLIENT_SECRET_VERSION variables and the posthog-rest-us-client-secret secret." >&2 ;;
+                posthog_eu_not_configured) echo "Blocked by posthog_eu_not_configured: accounts with PostHog EU access need the POSTHOG_REST_EU_CLIENT_ID and POSTHOG_REST_EU_CLIENT_SECRET_VERSION variables and the posthog-rest-eu-client-secret secret." >&2 ;;
+                routes_not_mounted) echo "Blocked by routes_not_mounted: the candidate is missing an integration route." >&2 ;;
+                runtime_not_started) echo "Blocked by runtime_not_started: the candidate did not start the integration runtime." >&2 ;;
+                installation_state_unreadable) echo "Blocked by installation_state_unreadable: the candidate could not read installed integrations." >&2 ;;
+                revision_unavailable) echo "Blocked by revision_unavailable: the candidate does not know its revision." >&2 ;;
+                *) cutover_unknown=true ;;
+              esac
+            done <<< "$cutover_reasons"
+            if [ "$cutover_unknown" = true ]; then
+              echo "The candidate reported an unrecognised reason, which is not shown." >&2
+            fi
+            if [ "$cutover_reported" = false ]; then
+              echo "The candidate did not report a reason." >&2
+            fi
             exit 1
           fi
           if [ "$MATRIX_PUBLIC_SITES_ENABLED" = "true" ]; then
