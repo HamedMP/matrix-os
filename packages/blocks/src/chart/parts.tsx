@@ -1,20 +1,13 @@
 /** Parts of a whole: chart.donut (2 to 6 parts) and chart.rank (ranked categories). */
-import { z } from "zod/v4";
+import { chartDonutManifest, chartRankManifest, type PartsProps } from "../manifests/chart.js";
 import { defineBlock } from "../manifest.js";
-import { FieldSchema, FormatSchema, formatValue, rowsOf } from "../format.js";
+import { formatValue, rowsOf } from "../format.js";
 import { DONUT_MAX_PARTS } from "./choice.js";
 import { label, surface } from "../styles.js";
 import { useBlockTheme } from "../theme.js";
 
 const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)", "var(--c6)"];
 
-const PartsProps = z.object({
-  label: FieldSchema.default("label"),
-  value: FieldSchema.default("value"),
-  title: z.string().max(40).default(""),
-  format: FormatSchema.optional(),
-});
-type PartsProps = z.infer<typeof PartsProps>;
 
 interface Part {
   name: string;
@@ -29,24 +22,8 @@ function parts(data: Record<string, unknown>, props: PartsProps, max: number): P
     .slice(0, max);
 }
 
-const ROWS = { kind: "rows", of: { kind: "any" } } as const;
-
 export const chartDonut = defineBlock({
-  manifest: {
-    type: "chart.donut",
-    version: 1,
-    category: "chart",
-    summary: "A ring split into 2 to 6 parts of a whole, with a labelled legend.",
-    props: PartsProps,
-    binds: { rows: ROWS },
-    events: {},
-    size: { minSpan: 3, idealSpan: 4, minHeight: 3 },
-    use: ["2 to 6 parts adding to a whole"],
-    avoid: ["more than 6 parts: use chart.rank", "parts changing over time: use chart.stacked"],
-    examples: [{ prompt: "Where my money went", node: { id: "n_cats", type: "chart.donut", props: { label: "category", value: "amount", format: "currency:EUR" }, bind: { rows: "byCategory" } } }],
-    empty: "No parts to show yet",
-    a11y: { role: "img", label: "Parts of a whole" },
-  },
+  manifest: chartDonutManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     const list = parts(data, props, DONUT_MAX_PARTS);
@@ -79,21 +56,7 @@ export const chartDonut = defineBlock({
 });
 
 export const chartRank = defineBlock({
-  manifest: {
-    type: "chart.rank",
-    version: 1,
-    category: "chart",
-    summary: "Ranked horizontal bars, largest first, each with its label and value.",
-    props: PartsProps.extend({ max: z.int().min(1).max(20).default(10) }),
-    binds: { rows: ROWS },
-    events: {},
-    size: { minSpan: 3, idealSpan: 6, minHeight: 3 },
-    use: ["ranked categories", "parts of a whole with more than 6 parts"],
-    avoid: ["2 to 6 parts of a whole: use chart.donut"],
-    examples: [{ prompt: "Top merchants this month", node: { id: "n_top", type: "chart.rank", props: { label: "merchant", value: "amount", format: "currency:EUR" }, bind: { rows: "byMerchant" } } }],
-    empty: "Nothing to rank yet",
-    a11y: { role: "list", label: "Ranking" },
-  },
+  manifest: chartRankManifest,
   Component: ({ props, data }) => {
     const theme = useBlockTheme();
     const list = parts(data, props, props.max);

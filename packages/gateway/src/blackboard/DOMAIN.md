@@ -29,7 +29,24 @@ Owns the owner's blackboard space, views and view versions, and the `home/shell/
 
 A mirror write that fails is logged with an error code only and leaves Postgres committed; `pending()` stays true and the next `sync()` rewrites everything. Writes are atomic (exclusive temp file, then rename); temp files are removed on failure. Concurrent `sync()` calls coalesce into one follow-up run, so the mirror holds no queue. Reads skip symlinks and files over the view size cap.
 
+## Startup, shutdown and the gate
+
+`startup.ts` is called once from `server.ts`. It skips the module (no routes) when there is no owner database or storage fails to start; it mounts `/api/blackboard/*` and `/ws/blackboard` last. Timers: a daily purge of views deleted over 30 days ago and a five-minute retry of a lagging mirror, both `unref`'d and cleared on `close()`. `close()` drains WebSocket subscribers and never closes the shared owner pool.
+
+The `blackboard-shell` gate (`flag.ts`) is `MATRIX_BLACKBOARD=1` AND the PostHog flag, read from the platform at `/internal/containers/:handle/flags/blackboard-shell` with the machine bearer: cached five minutes, five-second timeout, failures off for 30 seconds. Without a platform the capability alone decides. Every route returns 404 when the gate is off.
+
+The validator (`validate.ts`) runs inside the write transaction through the repository's `validate` hook, from the server-safe `@matrix-os/blocks/manifests`. Restores skip it so recovery is never blocked. Only the machine owner's space is mirrored; a collaborator's writes never touch `home/shell/`.
+
+## In-memory registries
+
+| Registry | Cap | Eviction | Shutdown |
+| --- | --- | --- | --- |
+| WebSocket connections (`subscriptions.ts`) | 100 | idle over 5 minutes swept before the cap; a failed send drops the connection | `close()` sends `server.closing` and clears |
+| Views per connection | 20 | unsubscribe | cleared with the connection |
+| Gate cache (`flag.ts`) | one entry | 5 minutes (30 seconds after a failure) | none needed |
+| Mirror run (`mirror.ts`) | one in flight plus one follow-up | coalesced | none needed |
+
 ## Deferred to later layers
 
-- A6: routes, `/ws/blackboard`, the validator's design rules, the flag client, the startup module that schedules `purgeDeletedViews()` daily and calls `sync()` after commits, and the in-memory registries (source cache, WebSocket subscribers), which get their caps and sweeps here.
-- B3: `blackboard_compose_turn` and the compose-turn registry.
+- B: compose routes and turns, `blackboard_compose_turn`, data sources (`POST /views/:id/data`) and their cache, publishing routes.
+- C4: theme contrast on space changes; Electron Desktop's WebSocket auth path arrives with stack D.

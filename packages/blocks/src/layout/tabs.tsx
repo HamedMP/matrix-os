@@ -1,33 +1,11 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { Children } from "react";
-import { z } from "zod/v4";
+import { layoutTabsManifest } from "../manifests/layout.js";
 import { defineBlock } from "../manifest.js";
 import { gap } from "../styles.js";
 
 export const layoutTabs = defineBlock({
-  manifest: {
-    type: "layout.tabs",
-    version: 1,
-    category: "layout",
-    summary: "Tabs that each show one child; the first tab is open.",
-    props: z.object({
-      tabs: z
-        .array(z.object({ label: z.string().trim().min(1).max(40) }))
-        .max(12)
-        .refine((tabs) => new Set(tabs.map((tab) => tab.label)).size === tabs.length, "Tab labels must be unique")
-        .default([]),
-      label: z.string().max(60).default("Sections"),
-    }),
-    binds: {},
-    events: {},
-    children: { min: 1, max: 12 },
-    size: { minSpan: 4, idealSpan: 12, minHeight: 4 },
-    use: ["a view with more than 12 blocks", "separate sections the owner switches between"],
-    avoid: ["two short sections that fit together: use layout.stack"],
-    examples: [{ prompt: "Overview and history tabs", node: { id: "n_tabs", type: "layout.tabs", props: { tabs: [{ label: "Overview" }, { label: "History" }] }, children: [] } }],
-    empty: "Nothing here yet",
-    a11y: { role: "tablist", label: "Sections" },
-  },
+  manifest: layoutTabsManifest,
   Component: ({ props, children }) => {
     const panes = Children.toArray(children);
     const tabs = props.tabs.slice(0, panes.length);
