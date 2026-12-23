@@ -26,6 +26,7 @@ export interface GoogleWorkspaceProvider {
   oauth: {
     readonly clientId?: string;
     exchangeLinear?: ReturnType<typeof createLinearOAuth>["exchangeLinear"];
+    refreshLinear?: ReturnType<typeof createLinearOAuth>["refreshLinear"];
     authorize(state: string, verifier: string, tenant?: string): string;
     exchange(code: string, verifier: string, signal?: AbortSignal, tenant?: string): Promise<{
       subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
@@ -163,18 +164,27 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
     const exclusiveRefresh = service === "linear" || service === "discord" || service === "notion" || service === "jira" || service === "dropbox" || service === "box" || service === "zendesk" || (service === "github" && "refreshToken" in credential);
+    const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
+    if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
     const revision = exclusiveRefresh ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
     if (provider.oauth.validateRefreshed && !exclusiveRefresh) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
+    let outcomeKnown = !refreshLinear;
     let updated: WorkspaceCredentials | undefined;
     const resumeIdentityCheck = row.identityPending && fresh;
     let pendingSaved = resumeIdentityCheck;
     try {
       // A caller disconnect must not interrupt a refresh while other operations wait for the lease.
       const caller = exclusiveRefresh ? undefined : signal;
-      updated = resumeIdentityCheck ? credential : await provider.oauth.refresh(credential, caller);
+      updated = resumeIdentityCheck ? credential : refreshLinear ? await refreshLinear(credential, undefined, {
+        declined: () => { outcomeKnown = true; },
+        issued: async grant => {
+          await store.recordLinearRotation(owner, id, revision, encrypt("linear", grant, owner, key), linearRefs(grant));
+          outcomeKnown = true;
+        },
+      }) : await provider.oauth.refresh(credential, caller);
       if (provider.oauth.validateRefreshed) {
         if (!pendingSaved) {
           if (!await store.savePendingRefresh(owner, service, id, revision, encrypt(family, updated, owner, key))) {
@@ -198,7 +208,9 @@ export function createGoogleWorkspaceRuntime(options: {
       if (!pendingSaved && updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
       throw error;
     } finally {
-      if (exclusiveRefresh) await store.releaseRefresh(owner, service, id, revision);
+      if (exclusiveRefresh && outcomeKnown) await store.releaseRefresh(owner, service, id, revision);
+      // A transport error can hide a completed rotation. Preserve the durable fence.
+      if (!outcomeKnown) await store.markExpired(owner, service, id, revision);
     }
     const current = await activeGrant(owner, service, id);
     const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(family, current.encrypted, owner, key));
