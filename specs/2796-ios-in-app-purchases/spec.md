@@ -248,7 +248,18 @@ Each verified notification is a trigger. Before opening the database transaction
 
 ## Feature flag and config
 
-- Capability: `APP_STORE_PURCHASES_ENABLED` plus the secrets `APP_STORE_SERVER_API_KEY` (.p8), `APP_STORE_SERVER_KEY_ID`, `APP_STORE_ISSUER_ID` in Secret Manager. Bundle ID and App Apple ID (6785629815) are config. A Zod schema validates them at startup; invalid config fails startup.
+- Capability: `APP_STORE_PURCHASES_ENABLED` plus the secrets `APP_STORE_SERVER_API_KEY` (.p8), `APP_STORE_SERVER_KEY_ID`, `APP_STORE_ISSUER_ID` and `APP_STORE_SANDBOX_ALLOWLIST` in Secret Manager. Bundle ID and App Apple ID (6785629815) are config. A Zod schema validates them at startup; invalid config fails startup.
+- Deploy (`platform-cloud-run.yml`, `scripts/ci/platform-app-store-env.sh`): off unless the GitHub environment variable `APP_STORE_PURCHASES_ENABLED` is exactly `true`; off, the deploy binds nothing new. On, it binds the switch and the four secrets at pinned versions on the tagged candidate. The production-role revision and the dedicated worker inherit them from the candidate, and the workflow verifies all three revisions. The key ID, issuer ID and allowlist are secrets, not GitHub variables, because the repository is public and the job's environment is printed in its logs. Only the switch and the version numbers are variables:
+
+  | GitHub environment variable | Secret Manager secret | Platform setting |
+  | --- | --- | --- |
+  | `APP_STORE_PURCHASES_ENABLED` (`true` turns it on) | none | `APP_STORE_PURCHASES_ENABLED` |
+  | `APP_STORE_SERVER_API_KEY_VERSION` | `app-store-server-api-key` (the .p8 file's contents) | `APP_STORE_SERVER_API_KEY` |
+  | `APP_STORE_SERVER_KEY_ID_VERSION` | `app-store-server-key-id` | `APP_STORE_SERVER_KEY_ID` |
+  | `APP_STORE_ISSUER_ID_VERSION` | `app-store-issuer-id` | `APP_STORE_ISSUER_ID` |
+  | `APP_STORE_SANDBOX_ALLOWLIST_VERSION` | `app-store-sandbox-allowlist` (comma-separated Clerk user IDs) | `APP_STORE_SANDBOX_ALLOWLIST` |
+
+  Before the image is built, the deploy stops with the name (never the value) of any secret whose version is missing, not enabled, unreadable by the runtime identity, or not a value startup accepts. `APP_STORE_ALLOW_XCODE_ENVIRONMENT` is never deployed. PR preview platforms do not bind these settings: Apple sends sandbox notifications to one URL, the production platform, so the live sandbox test runs there with the allowlist.
 - Rollout: PostHog flag `app-store-purchases` (`PLATFORM_FEATURE_FLAGS.appStorePurchases`), read per owner through `resolveRuntimeSwitch`, fail closed. The effective state is capability AND flag. Status reports it as `canPurchaseInApp`; no client reads the flag itself.
 - Credit: a second flag, `app-store-credit-purchases` (`PLATFORM_FEATURE_FLAGS.appStoreCreditPurchases`), read the same way. Credit packs are for sale only when the capability and both flags are on. Otherwise status v2 returns `creditPacks: []`, so Billing shows no credit section, and a credit intent is refused as `unavailable`. A failed lookup counts as off and never hides the plans or fails the status response.
 - A flag turned off stops **new** intents only (the credit flag, new credit intents only). Verification, notifications, renewals, restore, refunds and refund reversals keep working, because the money has already been taken.
