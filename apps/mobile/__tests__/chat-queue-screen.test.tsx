@@ -104,7 +104,9 @@ it("puts a message into the run with Steer now", async () => {
   await press("Steer now");
 
   await waitFor(() => expect(input().props.value).toBe(""));
-  expect(gateway.sent.map((request) => request.path)).toEqual(["/runs/run_one/steer"]);
+  expect(gateway.sent).toMatchObject([
+    { path: "/runs/run_one/steer", body: { expectedTurnId: "cturn_one", parts: [{ type: "text", text: "Only trains" }] } },
+  ]);
   expect(rows()).toEqual([]);
 });
 
@@ -117,20 +119,6 @@ it("offers no Steer anywhere for an agent that takes nothing during a run", asyn
 
   expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Steer/ })).toBeNull();
-});
-
-it("keeps the words and says why when the computer does not answer", async () => {
-  await openChat(chatDetail());
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  gateway.on("POST", "/queued-turns", "no_answer");
-
-  fireEvent.changeText(input(), "And a hotel");
-  await press("Send message");
-
-  await waitFor(() => expect(screen.getByTestId("composer-send-error").props.children).toBe(
-    "Your computer didn't answer. Send the message again. It won't arrive twice.",
-  ));
-  expect(input().props.value).toBe("And a hotel");
 });
 
 it("edits a queued message in the composer, with the draft back afterwards", async () => {

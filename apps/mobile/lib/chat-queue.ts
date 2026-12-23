@@ -1,8 +1,5 @@
 import {
-  BotInteractionIdSchema,
-  type CanonicalChatDetailResponse,
-  type CanonicalChatQueuedTurn,
-  type CanonicalChatRunSteeringResponse,
+  BotInteractionIdSchema, type CanonicalChatDetailResponse, type CanonicalChatQueuedTurn, type CanonicalChatRunSteeringResponse,
 } from "@matrix-os/contracts";
 import { isPrivateAutomationRequest } from "@matrix-os/ui/chat-scheduled-message";
 

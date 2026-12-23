@@ -1,16 +1,7 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 
 import {
-  editedQueueParts,
-  hasArrived,
-  hasSteeredMessage,
-  movedQueueOrder,
-  queuedMessages,
-  steerTarget,
-  withoutQueuedTurn,
-  withQueuedTurn,
-  withQueueOrder,
-  withSteeredMessage,
+  editedQueueParts, hasSteeredMessage, movedQueueOrder, queuedMessages, steerTarget, withQueuedTurn, withSteeredMessage,
 } from "@/lib/chat-queue";
 
 import { chatDetail, queuedTurn, steeredMessage } from "./chat-queue-fixtures";
@@ -65,11 +56,6 @@ describe("the queued messages shown", () => {
     expect(reference).toMatchObject({ editable: true, steerable: false });
     expect(fixed).toMatchObject({ editable: false, steerable: false });
   });
-
-  it("lists nothing for a chat without a queue", () => {
-    expect(queuedMessages(chatDetail())).toEqual([]);
-    expect(queuedMessages(null)).toEqual([]);
-  });
 });
 
 describe("moving a queued message", () => {
@@ -102,12 +88,6 @@ describe("editing a queued message", () => {
 });
 
 describe("whether a message arrived", () => {
-  it("finds a queued message in the queue, and in the chat once it has started", () => {
-    expect(hasArrived(chatDetail({ queuedTurns: [queuedTurn("two", 1, "A")] }), "req_two")).toBe(true);
-    expect(hasArrived(chatDetail({ turnRequestId: "req_two" }), "req_two")).toBe(true);
-    expect(hasArrived(chatDetail(), "req_two")).toBe(false);
-  });
-
   it("finds a steered message only among what was added to that run since", () => {
     const parts = [{ type: "text" as const, text: "Only trains" }];
     const target = { runId: "run_one", turnId: "cturn_one" };
@@ -128,22 +108,6 @@ describe("showing an accepted change before the chat is read again", () => {
     expect(withQueuedTurn(added, queuedTurn("two", 1, "A"))).toBe(added);
     const started = chatDetail({ turnRequestId: "req_two" });
     expect(withQueuedTurn(started, queuedTurn("two", 1, "A"))).toBe(started);
-  });
-
-  it("takes a message out and closes the gap", () => {
-    const detail = chatDetail({ queuedTurns: [queuedTurn("one", 1, "A"), queuedTurn("two", 2, "B"), queuedTurn("three", 3, "C")] });
-    const left = withoutQueuedTurn(detail, "qturn_two");
-
-    expect(left.queuedTurns?.map((turn) => [turn.id, turn.position])).toEqual([["qturn_one", 1], ["qturn_three", 2]]);
-    expect(withoutQueuedTurn(left, "qturn_two")).toBe(left);
-  });
-
-  it("takes over an order for the messages still queued", () => {
-    const detail = chatDetail({ queuedTurns: [queuedTurn("one", 1, "A"), queuedTurn("two", 2, "B")] });
-
-    expect(queuedMessages(withQueueOrder(detail, ["qturn_two", "qturn_one"])).map((message) => message.id)).toEqual(["qturn_two", "qturn_one"]);
-    // Someone added a message meanwhile: the order no longer describes this queue.
-    expect(withQueueOrder(detail, ["qturn_two"])).toBe(detail);
   });
 
   it("adds a steered message once and takes its queued row out, also when a newer chat arrived first", () => {

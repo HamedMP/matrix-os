@@ -1,22 +1,26 @@
 import { useCallback } from "react";
-import { FlatList, Text, View, useWindowDimensions, type ListRenderItemInfo } from "react-native";
+import { FlatList, Pressable, Text, View, useWindowDimensions, type ListRenderItemInfo } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
   BackIcon,
+  ChevronRightIcon,
   CommandIcon,
   DocumentIcon,
+  Icon,
   IconButton,
   PhotoIcon,
   SheetGrabber,
   SkillIcon,
+  type IconData,
 } from "@/components/ui";
+import { DISABLED_OPACITY, PRESSED_OPACITY } from "@/components/ui/pressable-state";
 import type { ChatAttachmentKind } from "@/lib/chat-attachments";
 import type { ChatSlashEntry } from "@/lib/chat-slash-entries";
 
-import { MenuRow } from "./MenuRow";
-
+const ROW_ICON_SIZE = 20;
+const CHEVRON_SIZE = 18;
 const BACK_ICON_SIZE = 22;
 // The share of the window's height the skills may take before they scroll.
 const SKILL_LIST_HEIGHT_SHARE = 0.5;
@@ -164,6 +168,43 @@ function SkillRow({ entry, onSelect }: { entry: ChatSlashEntry; onSelect: (entry
   );
 }
 
+interface MenuRowProps {
+  icon: IconData;
+  label: string;
+  detail?: string;
+  detailLines?: number;
+  disabled?: boolean;
+  /** The row removes something. */
+  destructive?: boolean;
+  /** The row leads to another page of the sheet. */
+  opensPage?: boolean;
+  onPress: () => void;
+}
+
+/** One choice in a sheet opened from the chat. */
+export function MenuRow({
+  icon, label, detail, detailLines = 1, disabled = false, destructive = false, opensPage = false, onPress,
+}: MenuRowProps) {
+  const { theme } = useUnistyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={detail ? `${label}, ${detail}` : label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, disabled && styles.disabled, pressed && styles.pressed]}
+    >
+      <Icon icon={icon} size={ROW_ICON_SIZE} color={destructive ? theme.v2.colors.danger : undefined} />
+      <View style={styles.rowText}>
+        <Text numberOfLines={1} style={[styles.label, destructive && styles.destructive]}>{label}</Text>
+        {detail ? <Text numberOfLines={detailLines} style={styles.detail}>{detail}</Text> : null}
+      </View>
+      {opensPage ? <Icon icon={ChevronRightIcon} size={CHEVRON_SIZE} color={theme.v2.colors.textSubtle} /> : null}
+    </Pressable>
+  );
+}
+
 // The grabber brings the 10pt above it, so the sheet has no top padding.
 const styles = StyleSheet.create((theme) => ({
   menu: {
@@ -191,5 +232,34 @@ const styles = StyleSheet.create((theme) => ({
   },
   list: {
     flexGrow: 0,
+  },
+  row: {
+    minHeight: theme.v2.size.tapTarget,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.v2.space[12],
+    paddingHorizontal: theme.v2.space[16],
+    paddingVertical: theme.v2.space[12],
+  },
+  rowText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  label: {
+    ...theme.v2.text.body,
+    color: theme.v2.colors.textDefault,
+  },
+  destructive: {
+    color: theme.v2.colors.danger,
+  },
+  detail: {
+    ...theme.v2.text.footnote,
+    color: theme.v2.colors.textSubtle,
+  },
+  disabled: {
+    opacity: DISABLED_OPACITY,
+  },
+  pressed: {
+    opacity: PRESSED_OPACITY,
   },
 }));

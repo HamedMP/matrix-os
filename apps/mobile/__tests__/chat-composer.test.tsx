@@ -31,23 +31,6 @@ const mapPhoto: ComposerAttachment = {
   id: `att_${"b".repeat(32)}`, uri: "file:///map.png", name: "map.png", mimeType: "image/png", kind: "image", sizeBytes: 3,
 };
 
-function speechOf(overrides: Partial<ComposerSpeech> = {}): ComposerSpeech {
-  return {
-    phase: "idle",
-    control: { active: false, disabled: false, label: "Start voice input", visible: true },
-    previewQuotaLabel: null,
-    elapsedMs: 0,
-    inputLevel: 0,
-    inputLevelSequence: 0,
-    error: null,
-    start: jest.fn(),
-    stop: jest.fn(),
-    cancel: jest.fn(),
-    retryCapabilities: jest.fn(),
-    ...overrides,
-  };
-}
-
 describe("Composer", () => {
   afterEach(cleanup);
 
@@ -372,16 +355,6 @@ describe("Composer", () => {
         expect(button(name)!.props.accessibilityState).toMatchObject({ disabled: true });
       }
     });
-
-    it("waits for dictation to finish", () => {
-      renderComposer({
-        running: true, draft: "Only trains", canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
-        speech: speechOf({ phase: "transcribing" }),
-      });
-
-      expect(button("Send message")!.props.accessibilityState).toMatchObject({ disabled: true });
-      expect(button("Steer now")!.props.accessibilityState).toMatchObject({ disabled: true });
-    });
   });
 
   describe("editing a queued message", () => {
@@ -420,11 +393,39 @@ describe("Composer", () => {
   });
 
   describe("dictation", () => {
+    function speechOf(overrides: Partial<ComposerSpeech> = {}): ComposerSpeech {
+      return {
+        phase: "idle",
+        control: { active: false, disabled: false, label: "Start voice input", visible: true },
+        previewQuotaLabel: null,
+        elapsedMs: 0,
+        inputLevel: 0,
+        inputLevelSequence: 0,
+        error: null,
+        start: jest.fn(),
+        stop: jest.fn(),
+        cancel: jest.fn(),
+        retryCapabilities: jest.fn(),
+        ...overrides,
+      };
+    }
+
     function trailingLabels() {
       return within(screen.getByTestId("composer-toolbar-trailing"))
         .getAllByRole("button")
         .map((button) => button.props.accessibilityLabel);
     }
+
+    it("holds sending during a run until dictation has finished", () => {
+      renderComposer({
+        running: true, draft: "Only trains", canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
+        speech: speechOf({ phase: "transcribing" }),
+      });
+
+      for (const name of ["Send message", "Steer now"]) {
+        expect(screen.getByRole("button", { name }).props.accessibilityState).toMatchObject({ disabled: true });
+      }
+    });
 
     it("has no microphone where a screen gives it no dictation", () => {
       renderComposer({ draft: "Ship it", canSend: true });

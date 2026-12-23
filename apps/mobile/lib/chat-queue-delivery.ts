@@ -1,28 +1,13 @@
-import type { CanonicalChatDetailResponse, CanonicalQueueChatTurnRequest } from "@matrix-os/contracts";
+import type { CanonicalChatDetailResponse, CanonicalChatRunSteeringResponse, CanonicalQueueChatTurnRequest } from "@matrix-os/contracts";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
-  hasArrived,
-  hasSteeredMessage,
-  MAX_QUEUED_MESSAGES,
-  withoutQueuedTurn,
-  withQueuedTurn,
-  withQueueOrder,
-  withSteeredMessage,
-  withUpdatedQueuedTurn,
-  type QueuedTurnParts,
-  type SteerEvidence,
-  type SteerTarget,
+  hasArrived, hasSteeredMessage, MAX_QUEUED_MESSAGES, withoutQueuedTurn, withQueuedTurn, withQueueOrder, withSteeredMessage,
+  withUpdatedQueuedTurn, type QueuedTurnParts, type SteerEvidence, type SteerTarget,
 } from "@/lib/chat-queue";
 import { admitChatTurn, fetchChatDetail } from "@/lib/requests/canonical-chat";
 import {
-  deleteQueuedTurn,
-  queueChatTurn,
-  reorderQueuedTurns,
-  steerChatRun,
-  SteerNotDeliveredError,
-  steerQueuedTurn,
-  updateQueuedTurn,
+  deleteQueuedTurn, queueChatTurn, reorderQueuedTurns, steerChatRun, SteerNotDeliveredError, steerQueuedTurn, updateQueuedTurn,
 } from "@/lib/requests/chat-queue";
 import { AuthenticatedRequestError, type RequestToken } from "@/lib/requests/http";
 
@@ -36,24 +21,18 @@ const CHANGE_WINDOW_MS = 10_000;
 const FIRST_CHANGE_RETRY_MS = 200;
 const MAX_CHANGE_RETRY_MS = 600;
 
+/**
+ * - `unconfirmed`: no answer, and the chat does not tell whether it was done. The same request can be repeated safely.
+ * - `rejected`: the request itself is wrong, as from a session that has ended.
+ * - `refused`: the computer keeps refusing it as the chat stands.
+ * - `run_ended`: the run a message was for has ended, or another has taken its place.
+ * - `maybe_delivered`: a repeat was refused, which does not say whether the first one reached the agent.
+ * - `started`: the queued message has left the queue.
+ * - `busy`: the chat kept moving on for as long as the change was tried.
+ */
 export type ChatQueueFailure =
-  /** No answer came, and the chat does not tell whether it was done. The same request can be repeated safely. */
-  | "unconfirmed"
-  /** The computer finds the request itself wrong, such as one from a session that has ended. */
-  | "rejected"
-  /** The computer keeps refusing it as the chat stands. */
-  | "refused"
-  | "queue_full"
-  /** The run a message was for has ended, or another has taken its place. */
-  | "run_ended"
-  | "not_steerable"
-  | "not_delivered"
-  /** A repeat was refused, which does not say whether the first one reached the agent. */
-  | "maybe_delivered"
-  /** The queued message has left the queue. */
-  | "started"
-  /** The chat kept moving on for as long as the change was tried. */
-  | "busy";
+  | "unconfirmed" | "rejected" | "refused" | "queue_full" | "run_ended" | "not_steerable" | "not_delivered" | "maybe_delivered"
+  | "started" | "busy";
 
 export class ChatQueueError extends Error {
   constructor(readonly failure: ChatQueueFailure) {
@@ -129,54 +108,29 @@ export async function queueMessage(chat: QueuedChat, message: Omit<CanonicalQueu
   throw new ChatQueueError("refused");
 }
 
-/** Why a run did not take a message that was sent to it once and refused. */
-function steerRefusal(detail: CanonicalChatDetailResponse | null, target: SteerTarget): ChatQueueFailure {
-  return detail && activeChatRun(detail)?.turnId !== target.turnId ? "run_ended" : "not_steerable";
-}
-
-/** Adds a message to the run that is working. It is never sent anywhere else, and never again by itself. */
-export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence, repeated }: {
-  clientRequestId: string;
-  evidence: SteerEvidence;
-  /** An earlier request under this id had no answer. */
-  repeated: boolean;
-}): Promise<void> {
-  const { target, parts } = evidence;
-  let verdict: Verdict;
-  try {
-    const answer = await steerChatRun(chat.token, chat.gatewayUrl, chat.chatId, target.runId, {
-      clientRequestId, expectedTurnId: target.turnId, parts,
-    });
-    chat.show((current) => withSteeredMessage(current, answer));
-    return;
-  } catch (error: unknown) {
-    if (error instanceof SteerNotDeliveredError) throw new ChatQueueError("not_delivered");
-    verdict = verdictOf(error);
-  }
-  if (verdict === "rejected") throw new ChatQueueError("rejected");
-  const detail = await readChat(chat);
-  if (detail && hasSteeredMessage(detail, evidence)) return;
-  if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
-  throw new ChatQueueError(repeated ? "maybe_delivered" : steerRefusal(detail, target));
-}
-
 const isQueued = (detail: CanonicalChatDetailResponse, queuedTurnId: string) => (
   Boolean(detail.queuedTurns?.some((turn) => turn.id === queuedTurnId))
 );
 
-/** Moves a queued message into the run that is working. Unless the run takes it, it stays in the queue. */
-export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: {
+interface SteerRequest {
   clientRequestId: string;
-  queuedTurnId: string;
+  /** An earlier request under this id had no answer. */
+  repeated: boolean;
+}
+
+/** Sends one steering request. It is never sent anywhere else, and never again by itself. */
+async function steer(chat: QueuedChat, { target, repeated, request, show, isDone }: {
   target: SteerTarget;
   repeated: boolean;
+  request: () => Promise<CanonicalChatRunSteeringResponse>;
+  show: (detail: CanonicalChatDetailResponse, answer: CanonicalChatRunSteeringResponse) => CanonicalChatDetailResponse;
+  /** The chat shows that the message is in it, whatever became of the answer. */
+  isDone: (detail: CanonicalChatDetailResponse) => boolean;
 }): Promise<void> {
   let verdict: Verdict;
   try {
-    const answer = await steerQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, target.runId, queuedTurnId, {
-      clientRequestId, baseRevision: chat.current()?.record.chat.revision ?? 0, expectedTurnId: target.turnId,
-    });
-    chat.show((current) => withSteeredMessage(current, answer, queuedTurnId));
+    const answer = await request();
+    chat.show((current) => show(current, answer));
     return;
   } catch (error: unknown) {
     if (error instanceof SteerNotDeliveredError) throw new ChatQueueError("not_delivered");
@@ -184,10 +138,37 @@ export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, qu
   }
   if (verdict === "rejected") throw new ChatQueueError("rejected");
   const detail = await readChat(chat);
-  // It is in the chat now, by this request or by its own turn.
-  if (detail && !isQueued(detail, queuedTurnId)) return;
+  if (detail && isDone(detail)) return;
   if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
-  throw new ChatQueueError(repeated ? "maybe_delivered" : steerRefusal(detail, target));
+  if (repeated) throw new ChatQueueError("maybe_delivered");
+  throw new ChatQueueError(detail && activeChatRun(detail)?.turnId !== target.turnId ? "run_ended" : "not_steerable");
+}
+
+/** Adds a message to the run that is working. */
+export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence, repeated }: SteerRequest & { evidence: SteerEvidence }) {
+  const { target, parts } = evidence;
+  await steer(chat, {
+    target, repeated,
+    request: () => steerChatRun(chat.token, chat.gatewayUrl, chat.chatId, target.runId, { clientRequestId, expectedTurnId: target.turnId, parts }),
+    show: (detail, answer) => withSteeredMessage(detail, answer),
+    isDone: (detail) => hasSteeredMessage(detail, evidence),
+  });
+}
+
+/** Moves a queued message into the run that is working. Unless the run takes it, it stays in the queue. */
+export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: SteerRequest & {
+  queuedTurnId: string;
+  target: SteerTarget;
+}) {
+  await steer(chat, {
+    target, repeated,
+    request: () => steerQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, target.runId, queuedTurnId, {
+      clientRequestId, baseRevision: chat.current()?.record.chat.revision ?? 0, expectedTurnId: target.turnId,
+    }),
+    show: (detail, answer) => withSteeredMessage(detail, answer, queuedTurnId),
+    // By this request, or by its own turn.
+    isDone: (detail) => !isQueued(detail, queuedTurnId),
+  });
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -263,8 +244,8 @@ export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, q
 
 /** The wanted order of the messages still queued, with those added since at the end. */
 function orderFor(detail: CanonicalChatDetailResponse, order: readonly string[]): string[] {
-  const queued = [...(detail.queuedTurns ?? [])].sort((left, right) => left.position - right.position).map((turn) => turn.id);
-  return [...order.filter((id) => queued.includes(id)), ...queued.filter((id) => !order.includes(id))];
+  const queued = new Set([...(detail.queuedTurns ?? [])].sort((left, right) => left.position - right.position).map((turn) => turn.id));
+  return [...new Set([...order.filter((id) => queued.has(id)), ...queued])];
 }
 
 export async function moveQueuedMessage(chat: QueuedChat, { clientRequestId, order }: {

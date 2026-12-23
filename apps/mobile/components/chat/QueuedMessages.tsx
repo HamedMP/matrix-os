@@ -10,7 +10,7 @@ import { PRESSED_OPACITY } from "@/components/ui/pressable-state";
 import type { QueuedMessage } from "@/lib/chat-queue";
 import type { ChatQueueWork, QueueAction } from "@/lib/chat-queue-state";
 
-import { MenuRow } from "./MenuRow";
+import { MenuRow } from "./AddMenu";
 
 const MORE_ICON_SIZE = 18;
 const ATTACHMENT_ICON_SIZE = 16;
@@ -43,6 +43,8 @@ export function QueuedMessages({
   messages, steerable, change, notice, disabled, keyboardOpen, onSteer, onEdit, onMove, onDelete,
 }: QueuedMessagesProps & { keyboardOpen: boolean }) {
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { theme } = useUnistyles();
   // The message stays drawn while the sheet slides away.
   const [sheet, setSheet] = useState<{ open: boolean; message: QueuedMessage | null }>({ open: false, message: null });
   const index = messages.findIndex((message) => message.id === sheet.message?.id);
@@ -87,14 +89,20 @@ export function QueuedMessages({
       ) : null}
       <Sheet visible={sheet.open} onClose={() => setSheet((current) => ({ ...current, open: false }))} testID="queued-message-sheet">
         {opened ? (
-          <QueuedMessageActions
-            message={opened}
-            onSteer={steerable && opened.steerable ? choose(onSteer) : undefined}
-            onEdit={opened.editable ? choose(onEdit) : undefined}
-            onMoveUp={index > 0 ? choose((id) => onMove(id, "up")) : undefined}
-            onMoveDown={index >= 0 && index < messages.length - 1 ? choose((id) => onMove(id, "down")) : undefined}
-            onDelete={choose(onDelete)}
-          />
+          <View testID="queued-message-actions" style={[styles.menu, { paddingBottom: insets.bottom + theme.v2.space[10] }]}>
+            <SheetGrabber />
+            <Text accessibilityRole="header" numberOfLines={3} style={styles.menuTitle}>{opened.label}</Text>
+            {/* What cannot be done with this message now is left out. */}
+            <View style={styles.group}>
+              {steerable && opened.steerable
+                ? <MenuRow icon={SteerIcon} label="Steer now" detail="Add it to what the agent is doing" onPress={choose(onSteer)} /> : null}
+              {opened.editable ? <MenuRow icon={EditIcon} label="Edit" onPress={choose(onEdit)} /> : null}
+              {index > 0 ? <MenuRow icon={MoveUpIcon} label="Move up" onPress={choose((id) => onMove(id, "up"))} /> : null}
+              {index >= 0 && index < messages.length - 1
+                ? <MenuRow icon={MoveDownIcon} label="Move down" onPress={choose((id) => onMove(id, "down"))} /> : null}
+              <MenuRow icon={DeleteIcon} label="Delete" destructive onPress={choose(onDelete)} />
+            </View>
+          </View>
         ) : null}
       </Sheet>
     </>
@@ -127,32 +135,6 @@ function QueuedRow({ message, place, progress, disabled, onPress }: {
         ? <ActivityIndicator accessibilityLabel={progress} size="small" color={colors.textSubtle} />
         : <Icon icon={MoreIcon} size={MORE_ICON_SIZE} color={colors.textSubtle} />}
     </Pressable>
-  );
-}
-
-/** What can be done with one waiting message. What cannot is left out. */
-function QueuedMessageActions({ message, onSteer, onEdit, onMoveUp, onMoveDown, onDelete }: {
-  message: QueuedMessage;
-  onSteer?: () => void;
-  onEdit?: () => void;
-  onMoveUp?: () => void;
-  onMoveDown?: () => void;
-  onDelete: () => void;
-}) {
-  const { theme } = useUnistyles();
-  const insets = useSafeAreaInsets();
-  return (
-    <View testID="queued-message-actions" style={[styles.menu, { paddingBottom: insets.bottom + theme.v2.space[10] }]}>
-      <SheetGrabber />
-      <Text accessibilityRole="header" numberOfLines={3} style={styles.menuTitle}>{message.label}</Text>
-      <View style={styles.group}>
-        {onSteer ? <MenuRow icon={SteerIcon} label="Steer now" detail="Add it to what the agent is doing" onPress={onSteer} /> : null}
-        {onEdit ? <MenuRow icon={EditIcon} label="Edit" onPress={onEdit} /> : null}
-        {onMoveUp ? <MenuRow icon={MoveUpIcon} label="Move up" onPress={onMoveUp} /> : null}
-        {onMoveDown ? <MenuRow icon={MoveDownIcon} label="Move down" onPress={onMoveDown} /> : null}
-        <MenuRow icon={DeleteIcon} label="Delete" destructive onPress={onDelete} />
-      </View>
-    </View>
   );
 }
 

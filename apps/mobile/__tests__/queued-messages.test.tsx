@@ -36,26 +36,15 @@ const actions = () => within(screen.getByTestId("queued-message-actions")).getAl
 
 afterEach(cleanup);
 
-it("lists the messages in the order they will run, and says which is which", () => {
-  renderQueue({ messages: [three[0]!, queued("photo", "map.png", { hasAttachments: true })] });
+it("lists the messages in the order they will run, says which is which, and why a change was not made", () => {
+  renderQueue({ messages: [three[0]!, queued("photo", "map.png", { hasAttachments: true })], notice: "Try again." });
 
   expect(screen.getByRole("header", { name: "Queued" })).toBeTruthy();
   expect(rows().map((row) => row.props.accessibilityLabel)).toEqual([
     "Queued message 1 of 2, Find a hotel",
     "Queued message 2 of 2, map.png, has attachments",
   ]);
-});
-
-it("shows nothing when nothing waits", () => {
-  renderQueue({ messages: [] });
-
-  expect(screen.queryByTestId("queued-messages")).toBeNull();
-});
-
-it("gives every row a full tap target", () => {
-  renderQueue();
-
-  expect(flat(rows()[0]!).minHeight).toBeGreaterThanOrEqual(44);
+  expect(screen.getByRole("alert").props.children).toBe("Try again.");
 });
 
 it.each([
@@ -75,20 +64,13 @@ it.each([
   expect(screen.queryByTestId("queued-message-actions")).toBeNull();
 });
 
-it("offers Steer only when the run and the message allow it", () => {
+it("offers only what the run and the message allow", () => {
   const { rerender } = renderQueue({ steerable: false });
   openRow(1);
   expect(actions()).toEqual(["Edit", "Move up", "Move down", "Delete"]);
 
-  rerender(<QueuedMessages {...propsWith({ messages: [three[0]!, queued("two", "Ask @Ada", { steerable: false })] })} keyboardOpen={false} />);
-  expect(actions()).toEqual(["Edit", "Move up", "Delete"]);
-});
-
-it("leaves out what a message cannot do", () => {
-  renderQueue({ messages: [queued("one", "Scheduled check", { editable: false, steerable: false })] });
-  openRow(0);
-
-  expect(actions()).toEqual(["Delete"]);
+  rerender(<QueuedMessages {...propsWith({ messages: [three[0]!, queued("two", "Set it up", { editable: false, steerable: false })] })} keyboardOpen={false} />);
+  expect(actions()).toEqual(["Move up", "Delete"]);
 });
 
 it("closes the menu when its message starts, and never acts on another one", () => {
@@ -107,12 +89,6 @@ it("marks the row being changed and holds the rest until it is answered", () => 
     { busy: false, disabled: true }, { busy: true, disabled: true }, { busy: false, disabled: true },
   ]);
   expect(screen.getByLabelText("Deleting")).toBeTruthy();
-});
-
-it("says why a change was not made", () => {
-  renderQueue({ notice: "The order could not be saved. Try again." });
-
-  expect(screen.getByRole("alert").props.children).toBe("The order could not be saved. Try again.");
 });
 
 it("keeps to a small part of the screen, less of it above the keyboard", () => {

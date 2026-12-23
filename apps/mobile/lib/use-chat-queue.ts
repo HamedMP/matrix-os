@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
   editedQueueParts, hasArrived, hasSteeredMessage, lastMessageSeq, movedQueueOrder, queuedMessages, steerTarget, withQueueOrder,
-  type QueuedMessage,
 } from "@/lib/chat-queue";
 import {
   ChatQueueError, deleteQueuedMessage, editQueuedMessage, moveQueuedMessage, queueMessage, steerMessage, steerQueuedMessage,
@@ -17,9 +16,8 @@ import {
 import { tapHaptic, warningHaptic } from "@/lib/haptics";
 import { useQueuedChats } from "@/lib/queries/use-queued-chats";
 import { canonicalChatRequestId } from "@/lib/requests";
+import { showToast } from "@/lib/toast";
 import type { TurnModes, useChatComposer } from "@/lib/use-chat-composer";
-
-const NO_MESSAGES: QueuedMessage[] = [];
 
 interface ChatQueueOptions {
   chatId: string | null;
@@ -54,6 +52,8 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   const work = (chatId ? state.chats[chatId] : undefined) ?? NO_WORK;
   // What is on its way, known at once: two taps can come before the next render.
   const underway = useRef(new Set<string>());
+  const shownChat = useRef(chatId);
+  useEffect(() => { shownChat.current = chatId; }, [chatId]);
 
   const update = useCallback((id: string, change: Partial<ChatQueueWork> | ((current: ChatQueueWork) => Partial<ChatQueueWork>)) => {
     setState((current) => (current.epoch !== epoch ? current : withWork(
@@ -149,7 +149,9 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
       } catch (error: unknown) {
         const failure = failureOf(error);
         const message = changeNotice(failure, action);
-        warningHaptic();
+        // Its row is gone, and what the list would say about it as well.
+        const toast = action === "delete" && failure === "started" && shownChat.current === id;
+        if (toast) showToast(message, "error"); else warningHaptic();
         update(id, { change: null, order: null, ...(options.failed?.(failure, message) ?? { listNotice: { queuedTurnId, message } }) });
       }
     });
@@ -186,7 +188,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   };
 
   const messages = useMemo(() => (
-    queueable && detail ? queuedMessages(order ? withQueueOrder(detail, order) : detail) : NO_MESSAGES
+    queuedMessages(!queueable || !detail ? null : order ? withQueueOrder(detail, order) : detail)
   ), [queueable, detail, order]);
 
   const startEdit = (queuedTurnId: string) => {
@@ -235,12 +237,19 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     });
   }, [chatId, detail, edit, change, draft, attachments, setDraft, update]);
 
+  const { listNotice, notice } = work;
   return {
-    /** The person's messages waiting for their turn, next one first. */
-    messages,
-    /** The change on its way, which holds the others back. */
-    change,
-    listNotice: work.listNotice && messages.some((message) => message.id === work.listNotice?.queuedTurnId) ? work.listNotice.message : null,
+    /** The list above the composer: the person's messages waiting for their turn, and what can be done with them. */
+    queued: {
+      messages,
+      steerable: target !== null,
+      change,
+      notice: listNotice && messages.some((message) => message.id === listNotice.queuedTurnId) ? listNotice.message : null,
+      onSteer: steerQueued,
+      onEdit: startEdit,
+      onMove: move,
+      onDelete: remove,
+    },
     /** Send stays beside Stop during a run. */
     sendsDuringRun: available,
     canSend,
@@ -252,21 +261,17 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     canSteer,
     steer: () => deliver("steer"),
     /** Why what is in the composer did not go out. */
-    notice: work.notice && sameContent(work.notice.about, content) ? work.notice.message : null,
-    steerQueued,
-    move,
-    remove,
-    startEdit,
+    notice: notice && sameContent(notice.about, content) ? notice.message : null,
     /** The queued message being changed in the composer, in place of the draft. */
     editing: edit && chatId ? {
-      queuedTurnId: edit.queuedTurnId,
+      id: edit.queuedTurnId,
       text: edit.text,
       hasAttachments: messages.find((message) => message.id === edit.queuedTurnId)?.hasAttachments ?? false,
       setText: (text: string) => update(chatId, (current) => ({ edit: current.edit && { ...current.edit, text, notice: null } })),
       canSave: editedParts !== null && change === null,
-      isSaving: change?.action === "edit",
-      save: saveEdit,
-      cancel: () => { if (change?.action !== "edit") update(chatId, { edit: null }); },
+      saving: change?.action === "edit",
+      onSave: saveEdit,
+      onCancel: () => { if (change?.action !== "edit") update(chatId, { edit: null }); },
       notice: edit.notice,
     } : null,
   };

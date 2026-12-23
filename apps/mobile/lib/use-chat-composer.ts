@@ -192,16 +192,6 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
   };
 }
 
-/** The failed send that sending this again would repeat. */
-function failedSendOf(
-  failed: readonly FailedSend[],
-  { chatId, projectId, text, attachments }: Pick<FailedSend, "chatId" | "projectId" | "text" | "attachments">,
-): FailedSend | undefined {
-  return failed.find((record) => (
-    record.chatId === chatId && record.projectId === projectId && record.text === text && sameAttachments(record.attachments, attachments)
-  ));
-}
-
 /**
  * What is left of a draft once `sent` has gone out of it: nothing, or what was
  * typed after it meanwhile. A draft whose words were changed is kept whole.
@@ -517,37 +507,31 @@ export function useChatComposer({
   const sendable = !sendUnready && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
   const canSend = sendable && !disabled;
 
+  // Reuse the idempotency keys of a failed send whose text went back to the
+  // composer when the same text is sent again in the same chat -- if the
+  // first attempt's admission succeeded server-side but its response was
+  // lost, retrying with fresh IDs would create a second chat and run (and
+  // bill) the prompt again. A new chat retried under a different project is
+  // not the same send: its creation key would bring back the chat made in
+  // the old project. Nor is the same text with other attachments: the
+  // computer would answer the retried request as the message it first
+  // admitted.
+  const sentBefore = useMemo(() => state.failed.find((failed) => (
+    failed.chatId === activeChatId && failed.projectId === projectId && failed.text === draft.trim()
+    && sameAttachments(failed.attachments, attachments)
+  )), [state.failed, activeChatId, projectId, draft, attachments]);
+
   const send = useCallback(() => {
     if (!canSend) return;
-    const trimmed = draft.trim();
-    // Reuse the idempotency keys of a failed send whose text went back to the
-    // composer when the same text is sent again in the same chat -- if the
-    // first attempt's admission succeeded server-side but its response was
-    // lost, retrying with fresh IDs would create a second chat and run (and
-    // bill) the prompt again. A new chat retried under a different project is
-    // not the same send: its creation key would bring back the chat made in
-    // the old project. Nor is the same text with other attachments: the
-    // computer would answer the retried request as the message it first
-    // admitted.
-    const retried = failedSendOf(state.failed, { chatId: activeChatId, projectId, text: trimmed, attachments });
     dispatch({
-      text: trimmed,
+      text: draft.trim(),
       attachments,
       projectId,
-      chatRequestId: retried?.chatRequestId ?? canonicalChatRequestId(),
-      turnRequestId: retried?.turnRequestId ?? canonicalChatRequestId(),
-      sentWith: retried?.sentWith,
+      chatRequestId: sentBefore?.chatRequestId ?? canonicalChatRequestId(),
+      turnRequestId: sentBefore?.turnRequestId ?? canonicalChatRequestId(),
+      sentWith: sentBefore?.sentWith,
     }, true);
-  }, [canSend, draft, attachments, activeChatId, projectId, state.failed, dispatch]);
-
-  /**
-   * The keys under which the computer may already have what is in the
-   * composer, from a send that failed. Anything that sends it uses them.
-   */
-  const sentBefore = useMemo(() => {
-    const failed = failedSendOf(state.failed, { chatId: activeChatId, projectId, text: draft.trim(), attachments });
-    return failed ? { turnRequestId: failed.turnRequestId, sentWith: failed.sentWith } : null;
-  }, [state.failed, activeChatId, projectId, draft, attachments]);
+  }, [canSend, draft, attachments, projectId, sentBefore, dispatch]);
 
   /**
    * Takes a message the computer has accepted out of a chat's composer. What
@@ -643,6 +627,7 @@ export function useChatComposer({
     isSending,
     /** As `canSend`, whatever `disabled` says: what is in the composer could go into the queue or a working run. */
     sendable,
+    /** The failed send that sending what is in the composer would repeat. It keeps that one's ids. */
     sentBefore,
     takeAccepted,
     /**

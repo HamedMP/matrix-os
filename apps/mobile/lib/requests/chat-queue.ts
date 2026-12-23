@@ -1,25 +1,11 @@
 import {
-  CanonicalCancelQueuedChatTurnRequestSchema,
-  CanonicalChatIdSchema,
-  CanonicalChatQueueAdmissionResponseSchema,
-  CanonicalChatQueueCancellationResponseSchema,
-  CanonicalChatQueuedTurnIdSchema,
-  CanonicalChatQueueReorderResponseSchema,
-  CanonicalChatQueueUpdateResponseSchema,
-  CanonicalChatRunIdSchema,
-  CanonicalChatRunSteeringResponseSchema,
-  CanonicalQueueChatTurnRequestSchema,
-  CanonicalReorderQueuedChatTurnsRequestSchema,
-  CanonicalSteerChatRunRequestSchema,
-  CanonicalSteerQueuedChatTurnRequestSchema,
-  CanonicalUpdateQueuedChatTurnRequestSchema,
-  chatMessageVersionUrl,
-  type CanonicalCancelQueuedChatTurnRequest,
-  type CanonicalChatRunSteeringResponse,
-  type CanonicalQueueChatTurnRequest,
-  type CanonicalReorderQueuedChatTurnsRequest,
-  type CanonicalSteerChatRunRequest,
-  type CanonicalSteerQueuedChatTurnRequest,
+  CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatIdSchema, CanonicalChatQueueAdmissionResponseSchema,
+  CanonicalChatQueueCancellationResponseSchema, CanonicalChatQueuedTurnIdSchema, CanonicalChatQueueReorderResponseSchema,
+  CanonicalChatQueueUpdateResponseSchema, CanonicalChatRunIdSchema, CanonicalChatRunSteeringResponseSchema,
+  CanonicalQueueChatTurnRequestSchema, CanonicalReorderQueuedChatTurnsRequestSchema, CanonicalSteerChatRunRequestSchema,
+  CanonicalSteerQueuedChatTurnRequestSchema, CanonicalUpdateQueuedChatTurnRequestSchema, chatMessageVersionUrl,
+  type CanonicalCancelQueuedChatTurnRequest, type CanonicalChatRunSteeringResponse, type CanonicalQueueChatTurnRequest,
+  type CanonicalReorderQueuedChatTurnsRequest, type CanonicalSteerChatRunRequest, type CanonicalSteerQueuedChatTurnRequest,
   type CanonicalUpdateQueuedChatTurnRequest,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -27,10 +13,6 @@ import { z } from "zod/v4";
 import { gatewayRequestUrl } from "./answers";
 import { AuthenticatedRequestError, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
-const QUEUE_ERROR = "The message could not be queued. Try again.";
-const UPDATE_ERROR = "The queued message could not be saved. Try again.";
-const REORDER_ERROR = "The queue order could not be saved. Try again.";
-const DELETE_ERROR = "The queued message could not be deleted. Try again.";
 const STEER_ERROR = "The message could not be added to this run.";
 
 /**
@@ -48,84 +30,69 @@ const NotDeliveredSchema = z.looseObject({
   error: z.looseObject({ code: z.literal("run_unavailable"), retryable: z.literal(true) }),
 });
 
-interface Schema<T> {
-  safeParse(value: unknown): { success: true; data: T } | { success: false };
-}
-
 /**
- * The address under a chat and the JSON to send there, or a rejection with
- * `errorMessage` when the server would refuse an id or the body.
+ * A change under a chat, ready to send. Rejects with `errorMessage`, before
+ * anything is sent, when the server would refuse an id or the body.
  */
 function chatRequest<T>(
-  gatewayUrl: string,
+  [token, gatewayUrl, chatId]: [RequestToken, string, string],
+  method: "POST" | "PATCH" | "DELETE",
+  path: readonly (string | [z.ZodType<string>, string])[],
+  [schema, input]: [z.ZodType<T>, T],
   errorMessage: string,
-  path: readonly (string | { schema: Schema<string>; id: string })[],
-  schema: Schema<T>,
-  input: T,
-): { url: string; headers: Record<string, string>; body: string } {
-  const segments = path.map((segment) => {
-    if (typeof segment === "string") return segment;
-    const parsed = segment.schema.safeParse(segment.id);
-    return parsed.success ? encodeURIComponent(parsed.data) : null;
-  });
+) {
   const body = schema.safeParse(input);
-  const url = body.success && !segments.includes(null)
-    ? gatewayRequestUrl(gatewayUrl, `/api/chats/${segments.join("/")}`)
-    : null;
-  if (!url || !body.success) throw new AuthenticatedRequestError(errorMessage, 400);
-  return { url, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body.data) };
+  const segments = [[CanonicalChatIdSchema, chatId] as [z.ZodType<string>, string], ...path].map((segment) => (
+    typeof segment === "string" ? segment : segment[0].safeParse(segment[1]).data
+  ));
+  const url = body.success && !segments.includes(undefined)
+    ? gatewayRequestUrl(gatewayUrl, `/api/chats/${segments.map((segment) => encodeURIComponent(segment!)).join("/")}`) : null;
+  if (!url) throw new AuthenticatedRequestError(errorMessage, 400);
+  return { token, url, method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body.data), errorMessage };
 }
 
-const chatSegment = (id: string) => ({ schema: CanonicalChatIdSchema, id });
-const runSegment = (id: string) => ({ schema: CanonicalChatRunIdSchema, id });
-const queuedTurnSegment = (id: string) => ({ schema: CanonicalChatQueuedTurnIdSchema, id });
+const run = (id: string): [z.ZodType<string>, string] => [CanonicalChatRunIdSchema, id];
+const queued = (id: string): [z.ZodType<string>, string] => [CanonicalChatQueuedTurnIdSchema, id];
 
 /** Holds a message for the chat's next turn. The server answers a repeat under the same `clientRequestId` with the first one. */
 export async function queueChatTurn(token: RequestToken, gatewayUrl: string, chatId: string, input: CanonicalQueueChatTurnRequest) {
-  return fetchAuthenticatedJson({
-    ...chatRequest(gatewayUrl, QUEUE_ERROR, [chatSegment(chatId), "queued-turns"], CanonicalQueueChatTurnRequestSchema, input),
-    method: "POST", token, schema: CanonicalChatQueueAdmissionResponseSchema, errorMessage: QUEUE_ERROR,
-  });
+  const request = chatRequest([token, gatewayUrl, chatId], "POST", ["queued-turns"],
+    [CanonicalQueueChatTurnRequestSchema, input], "The message could not be queued. Try again.");
+  return fetchAuthenticatedJson({ ...request, schema: CanonicalChatQueueAdmissionResponseSchema });
 }
 
 /** Changes what a queued message says. Refused with 409 when the chat has moved past `baseRevision`. */
 export async function updateQueuedTurn(
   token: RequestToken, gatewayUrl: string, chatId: string, queuedTurnId: string, input: CanonicalUpdateQueuedChatTurnRequest,
 ) {
-  return fetchAuthenticatedJson({
-    ...chatRequest(gatewayUrl, UPDATE_ERROR, [chatSegment(chatId), "queued-turns", queuedTurnSegment(queuedTurnId)],
-      CanonicalUpdateQueuedChatTurnRequestSchema, input),
-    method: "PATCH", token, schema: CanonicalChatQueueUpdateResponseSchema, errorMessage: UPDATE_ERROR,
-  });
+  const request = chatRequest([token, gatewayUrl, chatId], "PATCH", ["queued-turns", queued(queuedTurnId)],
+    [CanonicalUpdateQueuedChatTurnRequestSchema, input], "The queued message could not be saved. Try again.");
+  return fetchAuthenticatedJson({ ...request, schema: CanonicalChatQueueUpdateResponseSchema });
 }
 
 /** Puts the whole queue in this order. Refused with 409 when the chat has moved on or an id is missing. */
 export async function reorderQueuedTurns(
   token: RequestToken, gatewayUrl: string, chatId: string, input: CanonicalReorderQueuedChatTurnsRequest,
 ) {
-  return fetchAuthenticatedJson({
-    ...chatRequest(gatewayUrl, REORDER_ERROR, [chatSegment(chatId), "queued-turns", "order"],
-      CanonicalReorderQueuedChatTurnsRequestSchema, input),
-    method: "PATCH", token, schema: CanonicalChatQueueReorderResponseSchema, errorMessage: REORDER_ERROR,
-  });
+  const request = chatRequest([token, gatewayUrl, chatId], "PATCH", ["queued-turns", "order"],
+    [CanonicalReorderQueuedChatTurnsRequestSchema, input], "The queue order could not be saved. Try again.");
+  return fetchAuthenticatedJson({ ...request, schema: CanonicalChatQueueReorderResponseSchema });
 }
 
 /** Takes a message out of the queue. Refused with 409 when the chat has moved on or the message has started. */
 export async function deleteQueuedTurn(
   token: RequestToken, gatewayUrl: string, chatId: string, queuedTurnId: string, input: CanonicalCancelQueuedChatTurnRequest,
 ) {
-  return fetchAuthenticatedJson({
-    ...chatRequest(gatewayUrl, DELETE_ERROR, [chatSegment(chatId), "queued-turns", queuedTurnSegment(queuedTurnId)],
-      CanonicalCancelQueuedChatTurnRequestSchema, input),
-    method: "DELETE", token, schema: CanonicalChatQueueCancellationResponseSchema, errorMessage: DELETE_ERROR,
-  });
+  const request = chatRequest([token, gatewayUrl, chatId], "DELETE", ["queued-turns", queued(queuedTurnId)],
+    [CanonicalCancelQueuedChatTurnRequestSchema, input], "The queued message could not be deleted. Try again.");
+  return fetchAuthenticatedJson({ ...request, schema: CanonicalChatQueueCancellationResponseSchema });
 }
 
 /** Asks for the message back at the versions the chat itself is read at. */
-async function fetchSteering(token: RequestToken, request: ReturnType<typeof chatRequest>): Promise<CanonicalChatRunSteeringResponse> {
+async function fetchSteering(request: ReturnType<typeof chatRequest>): Promise<CanonicalChatRunSteeringResponse> {
   // An error thrown while the answer is read comes out as a generic one, so the refusal is told apart out here.
   const answer = await fetchAuthenticatedResponse(
-    { ...request, url: chatMessageVersionUrl(request.url, true), method: "POST", token, errorMessage: STEER_ERROR, expectedStatuses: [503] },
+    { ...request, url: chatMessageVersionUrl(request.url, true), expectedStatuses: [503] },
     async (response) => {
       if (response.ok) return CanonicalChatRunSteeringResponseSchema.parse(await response.json());
       return NotDeliveredSchema.safeParse(await response.json()).success ? "not_delivered" : "unconfirmed";
@@ -140,15 +107,14 @@ async function fetchSteering(token: RequestToken, request: ReturnType<typeof cha
 export async function steerChatRun(
   token: RequestToken, gatewayUrl: string, chatId: string, runId: string, input: CanonicalSteerChatRunRequest,
 ) {
-  return fetchSteering(token, chatRequest(gatewayUrl, STEER_ERROR, [chatSegment(chatId), "runs", runSegment(runId), "steer"],
-    CanonicalSteerChatRunRequestSchema, input));
+  return fetchSteering(chatRequest([token, gatewayUrl, chatId], "POST", ["runs", run(runId), "steer"],
+    [CanonicalSteerChatRunRequestSchema, input], STEER_ERROR));
 }
 
 /** Moves a queued message into the run that is working now. */
 export async function steerQueuedTurn(
   token: RequestToken, gatewayUrl: string, chatId: string, runId: string, queuedTurnId: string, input: CanonicalSteerQueuedChatTurnRequest,
 ) {
-  return fetchSteering(token, chatRequest(gatewayUrl, STEER_ERROR,
-    [chatSegment(chatId), "runs", runSegment(runId), "queued-turns", queuedTurnSegment(queuedTurnId), "steer"],
-    CanonicalSteerQueuedChatTurnRequestSchema, input));
+  return fetchSteering(chatRequest([token, gatewayUrl, chatId], "POST", ["runs", run(runId), "queued-turns", queued(queuedTurnId), "steer"],
+    [CanonicalSteerQueuedChatTurnRequestSchema, input], STEER_ERROR));
 }

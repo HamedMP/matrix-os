@@ -24,7 +24,6 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
   const gateway = {
     /** The chat as the computer has it now. */
     detail,
-    reads: 0,
     /** Reads fail, as with no connection. */
     offline: false,
     sent: [] as SentRequest[],
@@ -42,7 +41,6 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
     const method = init?.method ?? "GET";
     const path = url.pathname.replace(/^.*\/api\/chats\/[^/]+/, "");
     if (method === "GET" && path === "") {
-      gateway.reads += 1;
       if (gateway.offline) throw new TypeError("Network request failed");
       return respond({ body: gateway.detail });
     }

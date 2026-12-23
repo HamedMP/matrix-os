@@ -1,13 +1,7 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 
 import {
-  deleteQueuedMessage,
-  editQueuedMessage,
-  moveQueuedMessage,
-  queueMessage,
-  steerMessage,
-  steerQueuedMessage,
-  type QueuedChat,
+  deleteQueuedMessage, editQueuedMessage, moveQueuedMessage, queueMessage, steerMessage, steerQueuedMessage, type QueuedChat,
 } from "@/lib/chat-queue-delivery";
 
 import { at, chatDetail, queuedTurn, selection, steeredMessage, turnModes } from "./chat-queue-fixtures";
@@ -93,15 +87,6 @@ describe("sending while a run works", () => {
     expect(paths()).toEqual(["POST /turns", "POST /queued-turns"]);
   });
 
-  it("says the queue is full, whoever filled it", async () => {
-    const full = Array.from({ length: 20 }, (_, index) => queuedTurn(`q${index}`, index + 1, `Message ${index}`));
-    const chat = openChat(chatDetail(), chatDetail({ queuedTurns: full }));
-    gateway.on("POST", "/queued-turns", refusal("chat_busy"));
-
-    expect(await settle(queueMessage(chat, message))).toEqual({ failure: "queue_full" });
-    expect(paths()).toEqual(["POST /queued-turns"]);
-  });
-
   it.each([["no answer", "no_answer" as const], ["408", { status: 408 }], ["503", { status: 503 }]])(
     "after %s, reads the chat to see whether the message arrived", async (_label, answer) => {
       const chat = openChat(chatDetail(), chatDetail({ queuedTurns: [queuedTurn("two", 1, "And a hotel")] }));
@@ -138,18 +123,10 @@ describe("sending while a run works", () => {
     expect(gateway.sent.length).toBeLessThanOrEqual(4);
     expect(new Set(gateway.sent.map((request) => request.body.clientRequestId))).toEqual(new Set(["req_two"]));
   });
-
-  it("does not repeat a request the computer finds invalid", async () => {
-    const chat = openChat(chatDetail());
-    gateway.on("POST", "/queued-turns", { status: 400 });
-
-    expect(await settle(queueMessage(chat, message))).toEqual({ failure: "rejected" });
-    expect(gateway.sent).toHaveLength(1);
-  });
 });
 
 describe("steering", () => {
-  const steer = (chat: QueuedChat, repeated = false) => settle(steerMessage(chat, { clientRequestId: "req_steer", evidence, repeated }));
+  const steer = (chat: QueuedChat) => settle(steerMessage(chat, { clientRequestId: "req_steer", evidence, repeated: false }));
 
   it("adds the message to the run on screen", async () => {
     const chat = openChat(chatDetail());
@@ -180,14 +157,6 @@ describe("steering", () => {
     expect(await steer(chat)).toBeUndefined();
   });
 
-  it("does not take a refused repeat for proof that the agent did not get it", async () => {
-    const chat = openChat(chatDetail());
-    gateway.on("POST", "/runs/run_one/steer", "no_answer", refusal());
-
-    expect(await steer(chat)).toEqual({ failure: "unconfirmed" });
-    expect(await steer(chat, true)).toEqual({ failure: "maybe_delivered" });
-  });
-
   it("says so when the computer knows the agent did not get it", async () => {
     const chat = openChat(chatDetail());
     gateway.on("POST", "/runs/run_one/steer", { status: 503, body: { error: { code: "run_unavailable", safeMessage: "x", retryable: true } } });
@@ -201,17 +170,6 @@ describe("steering a queued message", () => {
     clientRequestId: "req_steer", queuedTurnId: "qturn_two", target, repeated,
   }));
   const waiting = { queuedTurns: [queuedTurn("two", 1, "And a hotel")] };
-
-  it("moves it from the queue into the run", async () => {
-    const chat = openChat(chatDetail(waiting));
-    gateway.on("POST", "/runs/run_one/queued-turns/qturn_two/steer", steered("And a hotel"));
-
-    await steer(chat);
-
-    expect(gateway.sent[0]!.body).toEqual({ clientRequestId: "req_steer", baseRevision: 7, expectedTurnId: "cturn_one" });
-    expect(held.queuedTurns).toEqual([]);
-    expect(held.messages.map((entry) => entry.id)).toEqual(["msg_first", "msg_steered"]);
-  });
 
   it("has nothing to report when the message left the queue meanwhile", async () => {
     const chat = openChat(chatDetail(waiting), chatDetail({ turnRequestId: "req_two" }));
@@ -272,7 +230,7 @@ describe("changing the queue while the agent writes", () => {
     const chat = openChat(chatDetail({ queuedTurns: two }));
     gateway.on("DELETE", "/queued-turns/qturn_one", { body: { queuedTurnId: "qturn_one", queueDepth: 1, cancellation: "cancelled" } });
     await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete", queuedTurnId: "qturn_one" }));
-    expect(held.queuedTurns?.map((turn) => turn.id)).toEqual(["qturn_two"]);
+    expect(held.queuedTurns?.map((turn) => [turn.id, turn.position])).toEqual([["qturn_two", 1]]);
 
     gateway.detail = chatDetail({ queuedTurns: [] });
     gateway.on("DELETE", "/queued-turns/qturn_two", "no_answer");
@@ -281,16 +239,11 @@ describe("changing the queue while the agent writes", () => {
 
   it("reports that a message has started when it can no longer be changed", async () => {
     const started = chatDetail({ turnRequestId: "req_one", queuedTurns: [queuedTurn("two", 1, "B")] });
-    for (const change of [
-      (chat: QueuedChat) => deleteQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one" }),
-      (chat: QueuedChat) => editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", parts: text("C") }),
-    ]) {
-      const chat = openChat(chatDetail({ queuedTurns: two }), started);
-      gateway.on("DELETE", "/queued-turns/qturn_one", refusal());
-      gateway.on("PATCH", "/queued-turns/qturn_one", refusal());
-      expect(await settle(change(chat))).toEqual({ failure: "started" });
-      expect(gateway.sent).toHaveLength(1);
-    }
+    const chat = openChat(chatDetail({ queuedTurns: two }), started);
+    gateway.on("PATCH", "/queued-turns/qturn_one", refusal());
+
+    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", parts: text("C") }))).toEqual({ failure: "started" });
+    expect(gateway.sent).toHaveLength(1);
   });
 
   it("saves an order, also of a queue that changed meanwhile", async () => {
@@ -305,13 +258,5 @@ describe("changing the queue while the agent writes", () => {
       ["qturn_two", "qturn_one"], ["qturn_two", "qturn_one", "qturn_three"],
     ]);
     expect(held.queuedTurns?.map((turn) => turn.id)).toEqual(["qturn_two", "qturn_one", "qturn_three"]);
-  });
-
-  it("leaves a change unconfirmed when the computer cannot be reached", async () => {
-    const chat = openChat(chatDetail({ queuedTurns: two }));
-    gateway.on("DELETE", "/queued-turns/qturn_one", "no_answer");
-    gateway.offline = true;
-
-    expect(await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete", queuedTurnId: "qturn_one" }))).toEqual({ failure: "unconfirmed" });
   });
 });

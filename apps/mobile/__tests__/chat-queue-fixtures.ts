@@ -1,8 +1,5 @@
 import {
-  CanonicalChatDetailResponseSchema,
-  CanonicalChatQueuedTurnSchema,
-  type CanonicalChatDetailResponse,
-  type CanonicalChatQueuedTurn,
+  CanonicalChatDetailResponseSchema, CanonicalChatQueuedTurnSchema, type CanonicalChatDetailResponse, type CanonicalChatQueuedTurn,
 } from "@matrix-os/contracts";
 
 /** Queue fixtures are parsed by the real contract, so a test cannot use a shape the server never sends. */

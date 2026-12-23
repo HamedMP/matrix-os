@@ -13,7 +13,7 @@ export function composerInput(queue: ChatQueue, { chatId, draft, onChangeDraft }
   const { editing } = queue;
   // Each has a key of its own, so dictation for one never ends up in the other.
   return editing
-    ? { draftKey: `queued:${editing.queuedTurnId}`, draft: editing.text, onChangeDraft: editing.setText }
+    ? { draftKey: `queued:${editing.id}`, draft: editing.text, onChangeDraft: editing.setText }
     : { draftKey: chatDraftKey(chatId), draft, onChangeDraft };
 }
 
@@ -27,17 +27,7 @@ export function chatQueueProps(queue: ChatQueue, { enabled }: { enabled: boolean
 } {
   const { editing } = queue;
   return {
-    queued: {
-      messages: queue.messages,
-      steerable: queue.steerable,
-      change: queue.change,
-      notice: queue.listNotice,
-      disabled: !enabled || editing !== null,
-      onSteer: queue.steerQueued,
-      onEdit: queue.startEdit,
-      onMove: queue.move,
-      onDelete: queue.remove,
-    },
+    queued: { ...queue.queued, disabled: !enabled || editing !== null },
     composer: {
       canSend: queue.canSend && enabled,
       onSend: queue.send,
@@ -45,14 +35,7 @@ export function chatQueueProps(queue: ChatQueue, { enabled }: { enabled: boolean
       sendError: editing ? editing.notice : queue.notice,
       duringRun: queue.sendsDuringRun
         ? { onSteer: queue.steerable ? queue.steer : undefined, canSteer: queue.canSteer && enabled } : undefined,
-      editing: editing ? {
-        id: editing.queuedTurnId,
-        hasAttachments: editing.hasAttachments,
-        canSave: editing.canSave && enabled,
-        saving: editing.isSaving,
-        onSave: editing.save,
-        onCancel: editing.cancel,
-      } : undefined,
+      editing: editing ? { ...editing, canSave: editing.canSave && enabled } : undefined,
     },
   };
 }

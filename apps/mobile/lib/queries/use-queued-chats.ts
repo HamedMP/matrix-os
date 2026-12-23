@@ -8,8 +8,8 @@ import { ChatQueueError, type QueuedChat } from "@/lib/chat-queue-delivery";
 import { mobileQueryKeys } from "@/lib/requests/query-keys";
 import { useLatestGetToken } from "@/lib/use-latest-get-token";
 
-import { attachmentParts, uploadAttachments } from "./chat-attachment-uploads";
 import { useActiveGateway } from "./use-active-gateway";
+import { attachmentParts, uploadAttachments } from "./use-send-chat-message";
 
 /** The chats of the active computer, for changing their queues. */
 export function useQueuedChats() {
@@ -36,7 +36,7 @@ export function useQueuedChats() {
   /** Puts attachments on the computer, and resolves to the message parts that name them. */
   const putAttachments = useCallback(async (attachments: readonly ComposerAttachment[]): Promise<ChatAttachmentReference[]> => {
     if (!gatewayUrl) throw new ChatQueueError("rejected");
-    const parts = attachmentParts(attachments, { gatewayUrl, userId });
+    const parts = attachmentParts(attachments, gatewayUrl, userId);
     await uploadAttachments(getToken, gatewayUrl, attachments);
     return parts;
   }, [getToken, userId, gatewayUrl]);
