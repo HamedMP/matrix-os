@@ -4,7 +4,15 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchActiveComputer, fetchProjects, mobileQueryKeys } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 
-export function useProjects() {
+interface UseProjectsOptions {
+  /** With false it only gives what was read before. */
+  enabled?: boolean;
+  /** Reads the list again even when it was read a moment ago. */
+  fresh?: boolean;
+}
+
+/** The projects on the active computer. */
+export function useProjects({ enabled = true, fresh = false }: UseProjectsOptions = {}) {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth();
   const authEnabled = Boolean(isLoaded && isSignedIn && userId);
   const activeComputer = useQuery({
@@ -20,12 +28,12 @@ export function useProjects() {
   const computerKey = computer ? `${computer.handle}:${computer.runtimeSlot}` : "none";
   const projects = useQuery({
     queryKey: mobileQueryKeys.projects(userId ?? "signed-out", computerKey),
-    enabled: authEnabled && Boolean(computer),
+    enabled: enabled && authEnabled && Boolean(computer),
     queryFn: async () => {
       if (!computer) throw new Error("Projects unavailable.");
       return fetchProjects(getToken, `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`);
     },
-    staleTime: 60_000,
+    staleTime: fresh ? 0 : 60_000,
   });
 
   return {
@@ -35,6 +43,7 @@ export function useProjects() {
       || (Boolean(computer) && projects.isPending)
     ),
     isError: activeComputer.isError || projects.isError,
+    isFetching: projects.isFetching,
     /** Reads the list again, as a screen does when it regains focus. */
     refetch: () => projects.refetch(),
   };

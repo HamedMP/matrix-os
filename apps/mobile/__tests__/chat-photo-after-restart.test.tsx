@@ -26,12 +26,12 @@ jest.mock("expo-file-system", () => ({
   },
 }));
 
-const mockUseComputerFilePreview = jest.fn((path: string) => ({
+const mockUseComputerPhoto = jest.fn((path: string) => ({
   isPending: false,
-  preview: { kind: "image", uri: `https://app.matrix-os.com/vm/alice/files/${path}`, authorization: "Bearer clerk-token" },
+  photo: { uri: `https://app.matrix-os.com/vm/alice/files/${path}`, authorization: "Bearer clerk-token" },
 }));
-jest.mock("@/lib/queries/use-computer-file-preview", () => ({
-  useComputerFilePreview: (path: string) => mockUseComputerFilePreview(path),
+jest.mock("@/lib/queries/use-computer-photo", () => ({
+  useComputerPhoto: (path: string) => mockUseComputerPhoto(path),
 }));
 
 /** As a screen that can reach the computer draws a photo from it. */
@@ -84,7 +84,7 @@ describe("a sent photo after the app is started again", () => {
       kind: "image",
       path: `temporary/desktop-chat/${sent!.id}-1000012345.png`,
     }]);
-    expect(mockUseComputerFilePreview).toHaveBeenCalledWith(`temporary/desktop-chat/${sent!.id}-1000012345.png`);
+    expect(mockUseComputerPhoto).toHaveBeenCalledWith(`temporary/desktop-chat/${sent!.id}-1000012345.png`);
     expect(screen.getByLabelText("1000012345.png").props.source).toEqual({
       uri: `https://app.matrix-os.com/vm/alice/files/temporary/desktop-chat/${sent!.id}-1000012345.png`,
       headers: { Authorization: "Bearer clerk-token" },
@@ -102,7 +102,7 @@ describe("a sent photo after the app is started again", () => {
     const message = afterRestart(sent!);
     render(<UserMessage text="" attachments={message.attachments} renderComputerPhoto={fromComputer} />);
 
-    expect(mockUseComputerFilePreview).toHaveBeenCalledWith(`temporary/desktop-chat/${sent!.id}-scan.jpg`);
+    expect(mockUseComputerPhoto).toHaveBeenCalledWith(`temporary/desktop-chat/${sent!.id}-scan.jpg`);
     expect(screen.getByLabelText("scan.jpg").props.source).toMatchObject({
       uri: `https://app.matrix-os.com/vm/alice/files/temporary/desktop-chat/${sent!.id}-scan.jpg`,
     });

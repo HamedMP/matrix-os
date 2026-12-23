@@ -52,7 +52,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   // A chat read here stops showing as Completed in the chat lists, as on Desktop.
   useMarkChatRead(chatReadFailed ? null : detail, activeChatId);
 
-  const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto } = useChatThread({
+  const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto, openFile } = useChatThread({
     chatId: activeChatId,
     detail,
     gatewayUrl,
@@ -127,6 +127,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
       renderRequest={renderRequest}
       renderResults={renderResults}
       renderComputerPhoto={renderComputerPhoto}
+      openFile={openFile}
       renderThread={gatewayUrl ? (renderMessageList) => (
         <NativeSourceChatRoutines
           gatewayUrl={gatewayUrl}

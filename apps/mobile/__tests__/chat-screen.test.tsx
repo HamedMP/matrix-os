@@ -642,6 +642,18 @@ describe("chat screen: open chat", () => {
     });
   });
 
+  it("opens a file that a reply links to", () => {
+    openChat({ runs: [finishedRun], messages: [reply("The plan is in [plan.md](docs/plan.md:42).")] });
+    render(<ChatScreen />);
+
+    fireEvent.press(screen.getByRole("link", { name: "plan.md" }));
+
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/file-browser/file",
+      params: { name: "plan.md", path: "docs/plan.md" },
+    });
+  });
+
   it("shows no result card when a reply's reference is not an app in the catalog", () => {
     mockApps = [{ name: "Notes", slug: "notes", file: "apps/notes/index.html", path: "apps/notes/index.html" }];
     openChat({ runs: [finishedRun], messages: [reply("Done. I saved it to `apps/habit-tracker`.")] });

@@ -58,6 +58,7 @@ The server is the only truth: a change shows in the lists after the computer con
 | File missing, or link to a file that never existed | "This file could not be found." |
 | Over 512 KB | "This file is too large to preview here." with its size |
 | A type the phone cannot show | "This type of file cannot be previewed here." |
+| A picture that does not load | "This file could not be opened." with Try again |
 | Offline, no answer, 503 | "Your computer did not answer." with Try again. Anything already on screen stays, with a note that it could not be refreshed |
 | Folder deleted elsewhere | "This folder could not be found." |
 | Name already taken, also when taken a moment ago (409) | The dialog says so and stays open |

@@ -76,6 +76,16 @@ describe("agent chat route", () => {
       expect(screen.getByText("Brief ready for your call.")).toBeTruthy();
     });
 
+    it("opens a file that the agent's reply links to", () => {
+      state.detail = chatDetail({ messages: [{ id: "msg_reply", chatId: "chat_research", role: "assistant", state: "committed", seq: 1,
+        parts: [{ type: "text", text: "Saved [the brief](/home/matrix/home/briefs/acme.md)." }], createdAt: "2026-09-09T00:00:01.000Z" }] });
+      render(<AgentChatRoute />);
+
+      fireEvent.press(screen.getByRole("link", { name: "the brief" }));
+
+      expect(router.push).toHaveBeenCalledWith({ pathname: "/file-browser/file", params: { name: "acme.md", path: "briefs/acme.md" } });
+    });
+
     it("never changes the chat the Chats tab has open", () => {
       render(<AgentChatRoute />);
       fireEvent.changeText(screen.getByLabelText("Message Matrix"), "Who is next?");

@@ -24,6 +24,7 @@ import type { ComputerPhotoRequest } from "./MessageAttachments";
 import { ReplyResultApps } from "./ReplyResultApps";
 import { RunNotice } from "./RunNotice";
 import type { ChatResultApp } from "./types";
+import { useOpenChatFile } from "./use-open-chat-file";
 
 type OptimisticMessage = Parameters<typeof optimisticTranscriptMessage>[0];
 
@@ -62,6 +63,7 @@ export function useChatThread({
   sentAttachments = NOTHING_SENT,
 }: ChatThreadInput) {
   const router = useRouter();
+  const openFile = useOpenChatFile(detail);
   const {selectChat}=useCanonicalChatSession();
   const { mutate: requestCancel, isPending: cancelPending } = useCancelRun();
   const {
@@ -183,5 +185,7 @@ export function useChatThread({
     renderRequest,
     renderResults,
     renderComputerPhoto,
+    /** Opens a file a message links to. */
+    openFile,
   };
 }

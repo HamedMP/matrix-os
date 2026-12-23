@@ -54,12 +54,14 @@ export {
   createFile,
   createFolder,
   fetchFileList,
-  fetchFilePreview,
+  fetchPhotoSource,
+  fileReadFailure,
   isValidNewFileEntryName,
   type FileEntry,
   type FileListResponse,
-  type FilePreview,
+  type FileReadFailure,
 } from "./files";
+export { fetchFilePreview, type FilePreview } from "./file-preview";
 export {
   createIntegrationConnectUrl,
   fetchIntegrationConnectionAttempt,

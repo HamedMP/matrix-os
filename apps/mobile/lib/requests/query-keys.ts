@@ -1,3 +1,5 @@
+import type { FilePlace } from "@/lib/computer-files";
+
 export const mobileQueryKeys = {
   activeComputer: (userId: string) => ["mobile", "computers", "active", userId] as const,
   computers: (userId: string) => ["mobile", "computers", "list", userId] as const,
@@ -104,10 +106,19 @@ export const mobileQueryKeys = {
     computerKey,
     path,
   ] as const,
-  filePreview: (userId: string, computerKey: string, path: string) => [
+  /** `place` is null until the file's project is known. */
+  filePreview: (userId: string, computerKey: string, place: FilePlace | null) => [
     "mobile",
     "files",
     "preview",
+    userId,
+    computerKey,
+    place,
+  ] as const,
+  computerPhoto: (userId: string, computerKey: string, path: string) => [
+    "mobile",
+    "files",
+    "photo",
     userId,
     computerKey,
     path,

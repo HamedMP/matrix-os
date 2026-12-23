@@ -89,6 +89,7 @@ export default function AgentChatRoute() {
         renderRequest={thread.renderRequest}
         renderResults={thread.renderResults}
         renderComputerPhoto={thread.renderComputerPhoto}
+        openFile={thread.openFile}
         footer={thread.footer}
         unsentActions={thread.unsentActions}
         composer={thread.composer}
