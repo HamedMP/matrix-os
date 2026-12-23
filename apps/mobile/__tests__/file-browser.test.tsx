@@ -167,8 +167,8 @@ describe("file browser modal stack", () => {
 
     render(<FileDetailScreen />);
 
-    expect(mockUseComputerFilePreview).toHaveBeenCalledWith("Projects/notes.md");
-    expect(mockStackScreens.at(-1)?.options?.title).toBe("notes.md");
+    expect(mockUseComputerFilePreview).toHaveBeenCalledWith({ path: "Projects/notes.md" });
+    expect(mockStackScreens.find(({ options }) => options?.title)?.options?.title).toBe("notes.md");
     expect(screen.queryByText("notes.md")).toBeNull();
     expect(screen.getByText("Hello from the real file")).toBeTruthy();
     expect(screen.queryByText("LOCATION")).toBeNull();
@@ -228,6 +228,7 @@ describe("file browser modal stack", () => {
         kind: "image",
         uri: "https://app.matrix-os.com/vm/solar-vale/files/Images/photo.png",
         authorization: "Bearer clerk-token",
+        version: "2026-12-01T10:00:00.000Z",
       },
       isPending: false,
       isError: false,
@@ -238,6 +239,7 @@ describe("file browser modal stack", () => {
     expect(screen.getByTestId("file-preview-image").props.source).toEqual({
       uri: "https://app.matrix-os.com/vm/solar-vale/files/Images/photo.png",
       headers: { Authorization: "Bearer clerk-token" },
+      cacheKey: "https://app.matrix-os.com/vm/solar-vale/files/Images/photo.png#2026-12-01T10:00:00.000Z",
     });
   });
 
@@ -267,7 +269,7 @@ describe("file browser modal stack", () => {
       </>,
     );
 
-    for (const label of ["Close file browser", "Back to previous folder"]) {
+    for (const label of ["Close file browser", "Back"]) {
       const style = NativeStyleSheet.flatten(screen.getByLabelText(label).props.style);
       expect(style.backgroundColor).toBe("transparent");
       expect(style.borderWidth).toBeUndefined();
@@ -277,7 +279,7 @@ describe("file browser modal stack", () => {
     expect(screen.getByTestId("file-browser-back-icon")).toBeTruthy();
 
     fireEvent.press(screen.getByLabelText("Close file browser"));
-    fireEvent.press(screen.getByLabelText("Back to previous folder"));
+    fireEvent.press(screen.getByLabelText("Back"));
     expect(mockDismiss).toHaveBeenCalledTimes(1);
     expect(mockBack).toHaveBeenCalledTimes(1);
   });

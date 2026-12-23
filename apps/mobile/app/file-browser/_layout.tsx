@@ -14,6 +14,7 @@ export default function FileBrowserLayout() {
   const params = useGlobalSearchParams<{
     folder?: string | string[];
     path?: string | string[];
+    projectId?: string | string[];
   }>();
   const currentPath = resolveFileCreationPath(pathname, params);
   const closeButton = () => (
@@ -27,9 +28,10 @@ export default function FileBrowserLayout() {
       onPress={() => router.dismiss()}
     />
   );
+  // Folders and files can be opened from a chat, a search or another file too.
   const backButton = () => (
     <IconButton
-      accessibilityLabel="Back to previous folder"
+      accessibilityLabel="Back"
       icon={ArrowLeft01Icon}
       iconSize={22}
       iconColor={theme.v2.appColors.ink}
@@ -89,7 +91,8 @@ export default function FileBrowserLayout() {
           }}
         />
       </Stack>
-      <FileCreationControls currentPath={currentPath} />
+      {/* A file in a project's own folder has no place in the home to create another beside it. */}
+      {params.projectId ? null : <FileCreationControls currentPath={currentPath} />}
     </View>
   );
 }

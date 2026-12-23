@@ -1,17 +1,27 @@
 import { useMemo } from "react";
 import { useAuth } from "@clerk/clerk-expo";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import {
   createFile,
   createFolder,
   fetchActiveComputer,
   fetchFileList,
+  fileReadFailure,
   mobileQueryKeys,
   type FileListResponse,
+  type FileReadFailure,
 } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
+import { showToast } from "@/lib/toast";
 import { appendCreatedFileEntry } from "./file-directory-cache";
+
+/** Why there is no list to show. One that was read stays when reading it again fails, unless its folder is gone. */
+function listFailure(list: Pick<UseQueryResult, "data" | "error" | "isError">): FileReadFailure | null {
+  if (!list.isError) return null;
+  const failure = fileReadFailure(list.error);
+  return failure === "missing" || !list.data ? failure : null;
+}
 
 export function useComputerDirectory(path: string) {
   const queryClient = useQueryClient();
@@ -66,6 +76,8 @@ export function useComputerDirectory(path: string) {
     [directory.data?.entries],
   );
 
+  const failure = activeComputer.isError && !computer ? "no-answer" : listFailure(directory);
+
   return {
     computer,
     entries,
@@ -73,15 +85,19 @@ export function useComputerDirectory(path: string) {
       activeComputer.isPending
       || (Boolean(computer) && directory.isPending)
     ),
-    isError: activeComputer.isError || directory.isError,
+    isError: failure !== null,
+    failure,
     createFolder: (name: string) => createEntryMutation.mutateAsync({ name, type: "directory" }),
     createFile: (name: string) => createEntryMutation.mutateAsync({ name, type: "file" }),
     isCreating: createEntryMutation.isPending,
     refresh: async () => {
-      await Promise.all([
+      const [, list] = await Promise.all([
         activeComputer.refetch(),
-        ...(computer ? [directory.refetch()] : []),
+        computer ? directory.refetch() : null,
       ]);
+      if (list?.isError && listFailure(list) === null) {
+        showToast("Could not refresh this folder.", "error");
+      }
     },
   };
 }

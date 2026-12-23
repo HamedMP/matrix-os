@@ -10,6 +10,7 @@ import { renderChatMarkdown } from "@/lib/chat-markdown";
 import { isImagePath } from "@/lib/requests/files";
 import { useStreamedTextReveal } from "@/lib/streamed-text-reveal";
 
+import { useMessageFiles } from "./chat-files";
 import { chatMarkdownTheme } from "./chat-markdown-theme";
 import { MessageAttachments, type MessageAttachmentsProps } from "./MessageAttachments";
 import { StepsBlock } from "./StepsBlock";
@@ -35,6 +36,7 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
   // While the reply streams, show it at a steady pace with each new chunk
   // fading in, rather than in the uneven bursts the network delivers.
   const reveal = useStreamedTextReveal(message.text, message.isRunning);
+  const files = useMessageFiles(message.id);
   // Re-parses on every text change, which is exactly what a growing streamed
   // string needs -- markdown applies as the text arrives, not once at the end.
   const { markdownNodes, attachments } = useMemo(() => {
@@ -56,9 +58,10 @@ export function AssistantMessage({ message, chatId, results, renderComputerPhoto
       reveal.fades,
       (source, key) => <MermaidDiagram key={key} source={source} theme={markdownTheme} />,
       renderComputerPhoto ? collectImage : undefined,
+      files,
     );
     return { markdownNodes, attachments: [...photos, ...(message.attachments ?? [])] };
-  }, [reveal.text, reveal.fades, theme, renderComputerPhoto, message.attachments]);
+  }, [reveal.text, reveal.fades, theme, renderComputerPhoto, message.attachments, files]);
   const hasText = Boolean(message.text && markdownNodes.length);
 
   return (
