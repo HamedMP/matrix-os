@@ -39,9 +39,9 @@ export class TerminalAgentVerbError extends Error {
 
 export interface TerminalAgentVerbRuntime {
   listWorkspaces(): Promise<TerminalWorkspace[]>;
-  getSnapshot(ref: TerminalRef): Promise<unknown>;
+  getSnapshot(ref: TerminalRef, expectedIncarnation?: string): Promise<unknown>;
   /** The screen read from zellij now; null or absent when only the snapshot is available. */
-  captureScreen?(ref: TerminalRef, lines: number): Promise<unknown>;
+  captureScreen?(ref: TerminalRef, lines: number, expectedIncarnation?: string): Promise<unknown>;
   writeInput(ref: TerminalRef, data: string, expectedIncarnation?: string): Promise<void>;
 }
 
@@ -59,10 +59,14 @@ export async function captureTerminalScreen(
   runtime: Pick<TerminalAgentVerbRuntime, "captureScreen">,
   ref: TerminalRef,
   lines: number,
+  expectedIncarnation?: string,
 ): Promise<{ viewport: string[]; scrollback: string[] } | undefined> {
   if (!runtime.captureScreen) return undefined;
   try {
-    const parsed = ScreenCaptureTextSchema.safeParse(await runtime.captureScreen(ref, lines));
+    const screen = expectedIncarnation === undefined
+      ? await runtime.captureScreen(ref, lines)
+      : await runtime.captureScreen(ref, lines, expectedIncarnation);
+    const parsed = ScreenCaptureTextSchema.safeParse(screen);
     return parsed.success ? parsed.data : undefined;
   } catch (error: unknown) {
     console.warn("[gateway] terminal screen capture failed", error instanceof Error ? error.name : "unknown_error");
@@ -187,8 +191,8 @@ export function createTerminalAgentVerbs(options: {
 
     async read(ref, input) {
       const lines = z.number().int().min(0).max(TERMINAL_READ_LINES_MAX).parse(input.lines);
-      await requireTab(ref);
-      const live = await captureTerminalScreen(options.runtime, ref, lines);
+      const tab = await requireTab(ref);
+      const live = await captureTerminalScreen(options.runtime, ref, lines, tab.incarnation);
       if (live) {
         const history = lines === 0 ? [] : live.scrollback.slice(-lines);
         return {
@@ -197,7 +201,7 @@ export function createTerminalAgentVerbs(options: {
           lines: history.length,
         };
       }
-      const parsed = SnapshotTextSchema.safeParse(await options.runtime.getSnapshot(ref));
+      const parsed = SnapshotTextSchema.safeParse(await options.runtime.getSnapshot(ref, tab.incarnation));
       if (!parsed.success
         || parsed.data.terminalRef.workspaceId !== ref.workspaceId
         || parsed.data.terminalRef.tabId !== ref.tabId) {
