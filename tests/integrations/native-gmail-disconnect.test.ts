@@ -59,8 +59,15 @@ describe('feature-off native Gmail user disconnect', () => {
     expect((await app.request(`/api/integrations/${connectionId}`,{method:'DELETE',headers:{'x-owner':owner}})).status).toBe(200);
     expect(await db.googleData!.purgeDelivery.poll('user_owner','machine-one')).toMatchObject([{googleAccountId:connectionId,consentId:consent.id}]);
   });
-  it.each([null, '{}'])('deletes only the owned grant and notifies once when Google returns 200 with %j', async (body) => {
-    fetcher.mockResolvedValueOnce(new Response(body, { status: 200 }));
+  it.each([
+    ['no body', () => new Response(null)],
+    ['an empty JSON object', () => Response.json({})],
+    ['a large body', () => new Response('x'.repeat(65_537), { headers: { 'content-length': '65537' } })],
+    ['a broken body stream', () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error('Response interrupted after headers')); },
+    }))],
+  ] as const)('removes only the owned grant and notifies once after a 200 with %s', async (_label, success) => {
+    fetcher.mockResolvedValueOnce(success());
     const response = await disconnect(owner);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
