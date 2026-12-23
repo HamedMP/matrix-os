@@ -44,7 +44,7 @@ const NEW_CHAT_DRAFT_KEY = chatDraftKey(null);
 const NO_ATTACHMENTS: readonly ComposerAttachment[] = [];
 
 /** The interaction and permission modes a turn is sent in. */
-interface TurnModes {
+export interface TurnModes {
   interactionMode: string;
   permissionMode: string;
 }
@@ -54,7 +54,7 @@ interface TurnModes {
  * message already, and answers a send under its keys only when it is the same
  * request, so sending it again goes with these, not with what is chosen now.
  */
-interface SentWith {
+export interface SentWith {
   selection: CanonicalChatModelSelection;
   turnModes: TurnModes;
 }
@@ -190,6 +190,27 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
     attachments: writeAttachmentDraft(state.attachments, draftKey, appendAttachments(restorableAttachments(state, message), added)),
     failed: rememberFailed(state.failed, message, false),
   };
+}
+
+/** The failed send that sending this again would repeat. */
+function failedSendOf(
+  failed: readonly FailedSend[],
+  { chatId, projectId, text, attachments }: Pick<FailedSend, "chatId" | "projectId" | "text" | "attachments">,
+): FailedSend | undefined {
+  return failed.find((record) => (
+    record.chatId === chatId && record.projectId === projectId && record.text === text && sameAttachments(record.attachments, attachments)
+  ));
+}
+
+/**
+ * What is left of a draft once `sent` has gone out of it: nothing, or what was
+ * typed after it meanwhile. A draft whose words were changed is kept whole.
+ */
+function draftAfter(draft: string, sent: string): string {
+  const typed = draft.trimStart();
+  if (!sent || !typed.startsWith(sent)) return draft;
+  const added = typed.slice(sent.length);
+  return added === added.trimStart() && added ? draft : added.trimStart();
 }
 
 /** Adds a message on its way, dropping the oldest delivered ones beyond the limit. Messages not sent are kept. */
@@ -396,7 +417,8 @@ export function useChatComposer({
   // One send at a time: the composer stays editable while a send is in
   // flight, and a second one would go out against the same stale revision
   // -- or, from a draft, create a second chat.
-  const sendHeldBack = disabled || !selection || !turnModes || isSending;
+  const sendUnready = !selection || !turnModes || isSending;
+  const sendHeldBack = disabled || sendUnready;
 
   const dispatch = useCallback((outgoing: Outgoing, fromComposer: boolean) => {
     if (!selection || !turnModes || attachmentErrorIn(outgoing.attachments)) return;
@@ -492,7 +514,8 @@ export function useChatComposer({
 
   // The computer would refuse a turn whose attachments the model does not
   // read, after the phone had uploaded the files.
-  const canSend = !sendHeldBack && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
+  const sendable = !sendUnready && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
+  const canSend = sendable && !disabled;
 
   const send = useCallback(() => {
     if (!canSend) return;
@@ -506,10 +529,7 @@ export function useChatComposer({
     // the old project. Nor is the same text with other attachments: the
     // computer would answer the retried request as the message it first
     // admitted.
-    const retried = state.failed.find((failed) => (
-      failed.chatId === activeChatId && failed.projectId === projectId && failed.text === trimmed
-      && sameAttachments(failed.attachments, attachments)
-    ));
+    const retried = failedSendOf(state.failed, { chatId: activeChatId, projectId, text: trimmed, attachments });
     dispatch({
       text: trimmed,
       attachments,
@@ -519,6 +539,39 @@ export function useChatComposer({
       sentWith: retried?.sentWith,
     }, true);
   }, [canSend, draft, attachments, activeChatId, projectId, state.failed, dispatch]);
+
+  /**
+   * The keys under which the computer may already have what is in the
+   * composer, from a send that failed. Anything that sends it uses them.
+   */
+  const sentBefore = useMemo(() => {
+    const failed = failedSendOf(state.failed, { chatId: activeChatId, projectId, text: draft.trim(), attachments });
+    return failed ? { turnRequestId: failed.turnRequestId, sentWith: failed.sentWith } : null;
+  }, [state.failed, activeChatId, projectId, draft, attachments]);
+
+  /**
+   * Takes a message the computer has accepted out of a chat's composer. What
+   * was typed or added after it stays.
+   */
+  const takeAccepted = useCallback((chatId: string, accepted: {
+    text: string; attachments: readonly ComposerAttachment[]; turnRequestId: string;
+  }) => {
+    setState((current) => {
+      if (current.epoch !== epoch) return current;
+      const key = chatDraftKey(chatId);
+      const sentIds = new Set(accepted.attachments.map((attachment) => attachment.id));
+      return {
+        ...current,
+        drafts: writeChatDraft(current.drafts, key, draftAfter(current.drafts[key] ?? "", accepted.text)),
+        attachments: writeAttachmentDraft(current.attachments, key,
+          readAttachmentDraft(current.attachments, key).filter((attachment) => !sentIds.has(attachment.id))),
+        sentAttachments: rememberSentAttachments(current.sentAttachments, accepted.attachments),
+        failed: current.failed.filter((failed) => (
+          failed.turnRequestId !== accepted.turnRequestId && (failed.held || failed.chatId !== chatId)
+        )),
+      };
+    });
+  }, [epoch]);
 
   /** Re-evaluate failures against the current selection, including its funding options. */
   const retryErrorIn = useCallback((message: PendingMessage) => (
@@ -588,6 +641,10 @@ export function useChatComposer({
     canSend,
     send,
     isSending,
+    /** As `canSend`, whatever `disabled` says: what is in the composer could go into the queue or a working run. */
+    sendable,
+    sentBefore,
+    takeAccepted,
     /**
      * Sent messages to show in the chat on screen until the server's copies
      * arrive, oldest first. Those that were not sent are marked `failed`, with

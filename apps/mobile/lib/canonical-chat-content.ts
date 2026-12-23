@@ -59,6 +59,21 @@ function appendTextDelta(
 }
 
 /**
+ * The chat to show once `snapshot` has been read. Streamed content may have
+ * moved the phone's copy past the snapshot while it was on its way; replacing
+ * it would rewind the text on screen. The snapshot's read state still counts:
+ * it has its own version.
+ */
+export function newerChatDetail(
+  cached: CanonicalChatDetailResponse | undefined,
+  snapshot: CanonicalChatDetailResponse,
+): CanonicalChatDetailResponse {
+  return cached && cached.record.chat.revision > snapshot.record.chat.revision
+    ? { ...cached, record: mergeChatReadState(cached.record, snapshot.record) }
+    : snapshot;
+}
+
+/**
  * Applies one streamed `chat.content` frame to a cached chat detail -- the
  * mobile counterpart of desktop's reducer in
  * `packages/ui/src/canonical-chat-content.ts`.
