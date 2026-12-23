@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { createXlsx, type Workbook } from "../../../../home/apps/_shared/office-engine/index";
 import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
@@ -126,10 +126,14 @@ export async function renderApp(setup?: (bridge: FakeBridge) => void | Promise<v
 /** Opens `path` (put into the fake files first) through an open request and waits for the workbook. */
 export async function renderWithWorkbook(path = "Budget.xlsx", build?: (workbook: Workbook, sheet: string) => void): Promise<AppHarness> {
   const bytes = await workbookBytes(build);
-  return renderApp((bridge) => {
+  const app = await renderApp((bridge) => {
     bridge.fileStore.put(path, bytes);
     bridge.pendingRequest = { path, requestedAt: new Date(0).toISOString(), nonce: "n1" };
   });
+  // Opening unzips through streams, which can outlast renderApp's fixed number of turns on a busy runner.
+  await waitFor(() => app.session(), { timeout: 10_000 });
+  await flush();
+  return app;
 }
 
 export async function flush(): Promise<void> {
