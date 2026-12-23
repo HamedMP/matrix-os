@@ -16,7 +16,7 @@ import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
 const SUPPORT_URL = "mailto:support@matrix-os.com";
 
-interface JourneyGateProps {
+export interface JourneyGateProps {
   /** null while the first fetch is in flight. */
   result: JourneyFetchResult | null;
   /** Start or retry the build. Never used to re-check a connection. */
@@ -31,6 +31,14 @@ interface JourneyGateProps {
   working?: boolean;
   /** Fixed copy explaining why the last build start was refused; never server text. */
   setupError?: string | null;
+  /**
+   * Opens 6.1 "Choose your computer". Given only while this build may sell
+   * plans in the app (`purchaseMode` is `app_store`); without it no screen
+   * shows a plan or a purchase action.
+   */
+  onOpenPlans?: () => void;
+  /** Billing status names an App Store plan: set up the plan's computer, not a free one. */
+  paidPlan?: boolean;
 }
 
 type GateContext = {
@@ -42,6 +50,7 @@ type GateContext = {
   working: boolean;
   /** The ··· account menu for screens that show it. */
   menu: ReactNode;
+  onOpenPlans?: () => void;
 };
 
 type ScreenOf<K extends JourneyScreen["kind"]> = Extract<JourneyScreen, { kind: K }>;
@@ -63,8 +72,11 @@ function Secondary({ label, testID, onPress }: { label: string; testID: string; 
   return <Button label={label} testID={testID} variant="outline" size="large" fullWidth onPress={onPress} />;
 }
 
-// Plan and purchase actions ("See paid plans", "Choose a paid plan") stay out
-// until in-app purchase ships (ENG-778); the designs keep a slot for them.
+/** "See paid plans" / "Choose a paid plan": shown only where the build sells plans in the app. */
+function PlansButton({ label, gate }: { label: string; gate: GateContext }) {
+  return gate.onOpenPlans ? <Secondary label={label} testID="journey-open-paid-plans" onPress={gate.onOpenPlans} /> : null;
+}
+
 const SCREENS: ScreenRenderers = {
   "sign-in-again": (_screen, gate) => (
     <AuthStatusScreen
@@ -95,6 +107,7 @@ const SCREENS: ScreenRenderers = {
       actions={
         <>
           <Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+          <PlansButton label="Choose a paid plan" gate={gate} />
           <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
         </>
       }
@@ -110,10 +123,18 @@ const SCREENS: ScreenRenderers = {
       body="This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account."
       menu={gate.menu}
       actions={
-        <>
-          <Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
-          <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
-        </>
+        gate.onOpenPlans ? (
+          <>
+            <Primary label="Choose a plan" testID="journey-open-paid-plans" onPress={gate.onOpenPlans} />
+            <Secondary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+            <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
+          </>
+        ) : (
+          <>
+            <Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />
+            <Secondary label="Use another account" testID="journey-sign-out" onPress={gate.onSignOut} />
+          </>
+        )
       }
     />
   ),
@@ -157,25 +178,40 @@ const SCREENS: ScreenRenderers = {
       }
     />
   ),
-  "set-up": ({ error }, gate) => (
+  "set-up": ({ error, paid }, gate) => (
     <AuthStatusScreen
       testID="journey-set-up"
       icon={ComputerIcon}
-      title="Set up your free computer"
-      body="Your account is ready. No card needed."
+      title={paid ? "Set up your computer" : "Set up your free computer"}
+      body={paid ? "Your plan is active. Set up your computer to start using it." : "Your account is ready. No card needed."}
       menu={gate.menu}
       actions={
-        <Primary
-          label={error ? "Try again" : "Set up"}
-          testID="journey-start"
-          loading={gate.working}
-          onPress={gate.onRetry}
-        />
+        <>
+          <Primary
+            label={error ? "Try again" : "Set up"}
+            testID="journey-start"
+            loading={gate.working}
+            onPress={gate.onRetry}
+          />
+          {paid ? null : <PlansButton label="See paid plans" gate={gate} />}
+        </>
       }
     >
-      <FreePlanIncludes />
+      {paid ? null : <FreePlanIncludes />}
       {error ? <SetupError message={error} /> : null}
     </AuthStatusScreen>
+  ),
+  "choose-region": (_screen, gate) => (
+    // The region step itself needs the plan's regions from billing status;
+    // until they load, the owner checks again here.
+    <AuthStatusScreen
+      testID="journey-choose-region"
+      icon={GlobeIcon}
+      title="Choose where your computer runs"
+      body="Your plan is active. Check again to pick the region your computer runs in."
+      menu={gate.menu}
+      actions={<Primary label="Check again" testID="journey-refresh" onPress={gate.onRefresh} />}
+    />
   ),
   capacity: (_screen, gate) => (
     <AuthStatusScreen
@@ -184,7 +220,12 @@ const SCREENS: ScreenRenderers = {
       title="Free computers are at capacity"
       body="Your account is ready. Try again in a few minutes."
       menu={gate.menu}
-      actions={<Primary label="Try again" testID="journey-start" loading={gate.working} onPress={gate.onRetry} />}
+      actions={
+        <>
+          <Primary label="Try again" testID="journey-start" loading={gate.working} onPress={gate.onRetry} />
+          <PlansButton label="Choose a paid plan" gate={gate} />
+        </>
+      }
     />
   ),
   "finish-on-web": (_screen, gate) => (
@@ -271,6 +312,8 @@ export function JourneyGate({
   onDeleteAccount,
   working = false,
   setupError = null,
+  onOpenPlans,
+  paidPlan = false,
 }: JourneyGateProps) {
   // The first answer is still on its way: hold the startup screen rather than
   // switching to a loading layout of its own for a moment.
@@ -282,7 +325,7 @@ export function JourneyGate({
     );
   }
 
-  const screen = journeyScreen(result, { setupError, planLinks: allowsExternalPurchaseLinks() });
+  const screen = journeyScreen(result, { setupError, planLinks: allowsExternalPurchaseLinks(), paidPlan });
   const onContactSupport = () => onOpenUrl(SUPPORT_URL);
   const menu = (
     <AccountMenu
@@ -294,7 +337,7 @@ export function JourneyGate({
 
   return (
     <ScreenFade kind={screen.kind}>
-      {renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu })}
+      {renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu, onOpenPlans })}
     </ScreenFade>
   );
 }

@@ -27,10 +27,10 @@ jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null })
 // Expo Router's test helpers swap the app's Reanimated stand-in for one the
 // gate's screens cannot load. Which phase the gate is handed is what matters
 // here; how it draws each phase is covered in index-route.test.tsx.
-jest.mock("@/components/JourneyGate", () => {
+jest.mock("@/components/purchase/JourneyWithPlans", () => {
   const { Text } = jest.requireActual("react-native");
   return {
-    JourneyGate: ({ result }: { result: { status: string; journey?: { phase: string } } | null }) => (
+    JourneyWithPlans: ({ result }: { result: { status: string; journey?: { phase: string } } | null }) => (
       <Text testID="journey-gate">{result === null ? "loading" : result.journey?.phase ?? result.status}</Text>
     ),
   };
