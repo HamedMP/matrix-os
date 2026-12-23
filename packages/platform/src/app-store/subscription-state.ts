@@ -1,0 +1,326 @@
+import { sql } from 'kysely';
+import {
+  DEFAULT_BILLING_PLAN_DEFINITIONS,
+  getRuntimeAccessDecision,
+  parseBillingEntitlementRecord,
+  resolveServerType,
+  type BillingEntitlement,
+  type RuntimeCatalog,
+} from '../billing.js';
+import { getBillingEntitlement, upsertBillingEntitlement, type PlatformDB } from '../db.js';
+import { ownerOnFreePlan } from '../free-tier/free-checkout-guard.js';
+import { logEvent } from '../structured-log.js';
+import type { AppleSubscriptionState } from './apple-state.js';
+import { syncAppStoreComputer } from './runtime-actions.js';
+import type { SupportPages } from './support-pages.js';
+import type { AppStoreSubscriptionStatus } from './tables.js';
+import { AppStorePurchaseError, type VerifiedAppStoreTransaction } from './verifier.js';
+
+/**
+ * One App Store subscription's stored state and the entitlement it grants
+ * (spec 2796). Shared by the app's own posts, Restore, notifications and the
+ * reconciler; every caller holds the owner's App Store lock.
+ */
+
+export interface StoredAppStoreSubscription {
+  original_transaction_id: string;
+  clerk_user_id: string | null;
+  plan_slug: string;
+  status: AppStoreSubscriptionStatus;
+  expires_at: Date | null;
+  grace_expires_at: Date | null;
+}
+
+/** The owner an Apple purchase is linked to: undefined when none, null for a deleted account's tombstone. */
+export async function linkedAppStoreOwner(trx: PlatformDB, originalTransactionId: string): Promise<string | null | undefined> {
+  const subscription = await trx.executor.selectFrom('app_store_subscriptions').select('clerk_user_id')
+    .where('original_transaction_id', '=', originalTransactionId).executeTakeFirst();
+  if (subscription) return subscription.clerk_user_id;
+  const transaction = await trx.executor.selectFrom('app_store_transactions').select('clerk_user_id')
+    .where('original_transaction_id', '=', originalTransactionId).limit(1).executeTakeFirst();
+  return transaction ? transaction.clerk_user_id : undefined;
+}
+
+/**
+ * Marks an open intent for this product fulfilled and returns its region:
+ * the one the app named, else the owner's newest (a notification can arrive
+ * before the app posts the purchase).
+ */
+export async function fulfillAppStoreIntent(trx: PlatformDB, input: {
+  clerkUserId: string;
+  productId: string;
+  transactionId: string;
+  intentId?: string;
+  now: Date;
+}): Promise<string | null> {
+  let intentId = input.intentId;
+  if (!intentId) {
+    const newest = await trx.executor.selectFrom('app_store_purchase_intents').select('intent_id')
+      .where('clerk_user_id', '=', input.clerkUserId).where('product_id', '=', input.productId)
+      .where('status', '=', 'open').where('expires_at', '>', input.now)
+      .orderBy('created_at', 'desc').limit(1).executeTakeFirst();
+    if (!newest) return null;
+    intentId = newest.intent_id;
+  }
+  const intent = await trx.executor.updateTable('app_store_purchase_intents')
+    .set({ status: 'fulfilled', transaction_id: input.transactionId, fulfilled_at: input.now })
+    .where('intent_id', '=', intentId).where('clerk_user_id', '=', input.clerkUserId)
+    .where('product_id', '=', input.productId)
+    .where('status', '=', 'open').where('expires_at', '>', input.now)
+    .returning('region_slug').executeTakeFirst();
+  return intent?.region_slug ?? null;
+}
+
+/**
+ * Upserts the subscription for its owner. State is ordered by the period it
+ * covers (`expires_at`, then the purchase date), never by Apple's signing
+ * time, because Apple signs old transactions again when it redelivers,
+ * restores or looks them up.
+ *
+ * - `app`: a transaction the app posted only moves the state forward. It
+ *   never lowers the period, and ends access only by its own refund; a later
+ *   period that has already run out moves the period on but keeps the status.
+ * - `apple`: the state Apple holds (notifications, claims, the reconciler)
+ *   also applies at the same period when Apple signed it later, and can end
+ *   access (expiry, grace, billing retry, refund and its reversal).
+ *
+ * The plan follows the latest transaction (an upgrade applies at once), and a
+ * downgrade waits in `renewal_product_id`.
+ */
+export async function storeAppStoreSubscription(trx: PlatformDB, input: {
+  clerkUserId: string;
+  state: AppleSubscriptionState;
+  from: 'app' | 'apple';
+  regionSlug: string | null;
+  claimedBy: 'purchase' | 'restore';
+  now: Date;
+}): Promise<StoredAppStoreSubscription & { applied: boolean }> {
+  const { state, now } = input;
+  const { transaction } = state;
+  if (transaction.product.kind !== 'plan' || !transaction.expiresAt) throw new Error('app_store_product_kind');
+  const fromApp = input.from === 'app';
+  const renewalKnown = state.autoRenew !== null;
+  const renewalProductId = state.renewalProductId && state.renewalProductId !== transaction.product.productId
+    ? state.renewalProductId : null;
+  const storedPeriod = sql`(coalesce(app_store_subscriptions.expires_at, '-infinity'::timestamptz),
+    coalesce(app_store_subscriptions.purchased_at, '-infinity'::timestamptz))`;
+  const newPeriod = sql`(excluded.expires_at, excluded.purchased_at)`;
+  const applied = await trx.executor.insertInto('app_store_subscriptions').values({
+    original_transaction_id: transaction.originalTransactionId,
+    clerk_user_id: input.clerkUserId,
+    product_id: transaction.product.productId,
+    plan_slug: transaction.product.planSlug,
+    renewal_product_id: renewalProductId,
+    status: state.status,
+    expires_at: transaction.expiresAt,
+    purchased_at: transaction.purchasedAt,
+    grace_expires_at: state.graceExpiresAt,
+    auto_renew: state.autoRenew ?? true,
+    environment: transaction.environment,
+    region_slug: input.regionSlug,
+    claimed_by: input.claimedBy,
+    last_signed_at: state.signedAt,
+    created_at: now,
+    updated_at: now,
+  }).onConflict((oc) => oc.column('original_transaction_id').doUpdateSet((eb) => ({
+    product_id: eb.ref('excluded.product_id'),
+    plan_slug: eb.ref('excluded.plan_slug'),
+    status: fromApp
+      ? sql<AppStoreSubscriptionStatus>`CASE WHEN excluded.status = 'expired'
+        THEN app_store_subscriptions.status ELSE excluded.status END`
+      : eb.ref('excluded.status'),
+    expires_at: eb.ref('excluded.expires_at'),
+    purchased_at: eb.ref('excluded.purchased_at'),
+    grace_expires_at: fromApp
+      ? sql<Date | null>`CASE WHEN excluded.status = 'expired'
+        THEN app_store_subscriptions.grace_expires_at ELSE NULL END`
+      : eb.ref('excluded.grace_expires_at'),
+    ...(renewalKnown ? {
+      auto_renew: eb.ref('excluded.auto_renew'),
+      renewal_product_id: eb.ref('excluded.renewal_product_id'),
+    } : {}),
+    environment: eb.ref('excluded.environment'),
+    region_slug: sql<string | null>`coalesce(app_store_subscriptions.region_slug, excluded.region_slug)`,
+    last_signed_at: sql<Date>`greatest(app_store_subscriptions.last_signed_at, excluded.last_signed_at)`,
+    revision: sql<number>`app_store_subscriptions.revision + 1`,
+    updated_at: eb.ref('excluded.updated_at'),
+  })).where((eb) => eb.and([
+    eb('app_store_subscriptions.clerk_user_id', '=', eb.ref('excluded.clerk_user_id')),
+    fromApp
+      ? sql<boolean>`(${storedPeriod} < ${newPeriod}
+        OR (${storedPeriod} = ${newPeriod} AND excluded.status = 'revoked' AND app_store_subscriptions.status <> 'revoked'))`
+      : sql<boolean>`(${storedPeriod} < ${newPeriod}
+        OR (${storedPeriod} = ${newPeriod} AND app_store_subscriptions.last_signed_at <= excluded.last_signed_at))`,
+  ]))).returning('original_transaction_id').executeTakeFirst();
+  const stored = await trx.executor.selectFrom('app_store_subscriptions')
+    .select(['original_transaction_id', 'clerk_user_id', 'plan_slug', 'status', 'expires_at', 'grace_expires_at'])
+    .where('original_transaction_id', '=', transaction.originalTransactionId).executeTakeFirstOrThrow();
+  return { ...stored, applied: Boolean(applied) };
+}
+
+/** Records a renewal (or the first purchase) once; a refund or its reversal updates the row. */
+export async function recordAppStoreSubscriptionTransaction(trx: PlatformDB, input: {
+  clerkUserId: string;
+  transaction: VerifiedAppStoreTransaction;
+  freeOwner: boolean;
+  now: Date;
+}): Promise<{ firstSeen: boolean }> {
+  const { transaction, now } = input;
+  const row = await trx.executor.insertInto('app_store_transactions').values({
+    transaction_id: transaction.transactionId,
+    original_transaction_id: transaction.originalTransactionId,
+    clerk_user_id: input.clerkUserId,
+    product_id: transaction.product.productId,
+    kind: 'subscription',
+    credit_pack: null,
+    intent_id: null,
+    purchase_date: transaction.purchasedAt,
+    revocation_date: transaction.revokedAt,
+    environment: transaction.environment,
+    outcome: transaction.revokedAt ? 'revoked' : input.freeOwner ? 'refused' : 'fulfilled',
+    last_signed_at: transaction.signedAt,
+    created_at: now,
+    updated_at: now,
+  }).onConflict((oc) => oc.column('transaction_id').doUpdateSet((eb) => ({
+    revocation_date: eb.ref('excluded.revocation_date'),
+    outcome: sql<'fulfilled' | 'revoked'>`CASE WHEN app_store_transactions.outcome IN ('fulfilled', 'revoked')
+      THEN excluded.outcome ELSE app_store_transactions.outcome END`,
+    last_signed_at: eb.ref('excluded.last_signed_at'),
+    updated_at: eb.ref('excluded.updated_at'),
+  })).where((eb) => eb.and([
+    eb('app_store_transactions.clerk_user_id', '=', input.clerkUserId),
+    // An older signed state never replaces a newer one (it could undo a refund).
+    eb.or([eb('app_store_transactions.last_signed_at', 'is', null),
+      eb('app_store_transactions.last_signed_at', '<=', eb.ref('excluded.last_signed_at'))]),
+  ]))).returning(sql<boolean>`xmax = 0`.as('inserted')).executeTakeFirst();
+  return { firstSeen: row?.inserted === true };
+}
+
+export function deriveAppStoreEntitlement(
+  clerkUserId: string,
+  subscription: StoredAppStoreSubscription,
+  runtimeCatalog: RuntimeCatalog,
+  now: Date,
+): BillingEntitlement {
+  const plan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((candidate) => candidate.slug === subscription.plan_slug);
+  if (!plan) throw new Error('app_store_plan_unknown');
+  const access = subscription.status === 'active'
+    ? { status: 'active' as const, gracePeriodEndsAt: null }
+    : subscription.status === 'grace_period' || subscription.status === 'billing_retry'
+      ? { status: 'past_due' as const, gracePeriodEndsAt: subscription.status === 'grace_period' ? subscription.grace_expires_at?.toISOString() ?? null : null }
+      : { status: 'canceled' as const, gracePeriodEndsAt: null };
+  const allowedServerTypes = [...new Set(plan.allowedCatalogSkus.flatMap((sku) => runtimeCatalog.profiles
+    .filter((profile) => profile.sku === sku && profile.active).map((profile) => profile.serverType)))];
+  return {
+    clerkUserId,
+    source: 'app_store',
+    planSlug: plan.slug,
+    ...access,
+    maxRuntimeSlots: 1,
+    includedRuntimeSlots: plan.includedRuntimeSlots,
+    addonRuntimeSlots: 0,
+    defaultServerType: resolveServerType(runtimeCatalog, plan.defaultCatalogSku, 'region_fsn1') ?? '',
+    allowedServerTypes,
+    stripeSubscriptionId: null,
+    stripePriceId: null,
+    billingInterval: 'monthly',
+    trialStartedAt: null,
+    trialEndsAt: null,
+    trialConvertedAt: null,
+    firstTrialPaymentFailedAt: null,
+    effectiveFrom: now.toISOString(),
+    effectiveUntil: subscription.expires_at?.toISOString() ?? null,
+    updatedAt: now.toISOString(),
+    appStoreOriginalTransactionId: subscription.original_transaction_id,
+  };
+}
+
+export type AppStoreEntitlementResult = 'active' | 'pending' | 'already_processed' | 'billed_elsewhere';
+
+/**
+ * Writes the entitlement the stored subscription grants. The entitlement
+ * guard decides which paid source bills the owner; this reads back what it
+ * kept. A free computer is never switched here until free-to-paid upgrade
+ * ships (ENG-606): support is paged instead.
+ */
+export async function applyAppStoreEntitlement(trx: PlatformDB, input: {
+  clerkUserId: string;
+  subscription: StoredAppStoreSubscription;
+  runtimeCatalog: RuntimeCatalog;
+  freeOwner: boolean;
+  /** Support pages for the caller to log after commit (`transactionWithPages`). */
+  pages: SupportPages;
+  now: Date;
+}): Promise<AppStoreEntitlementResult> {
+  const { clerkUserId, subscription, now } = input;
+  const entitlement = deriveAppStoreEntitlement(clerkUserId, subscription, input.runtimeCatalog, now);
+  const grantsAccess = getRuntimeAccessDecision(entitlement, now).runtimeProxyAllowed;
+  if (input.freeOwner) {
+    if (!grantsAccess) return 'already_processed';
+    logEvent('ERROR', 'app_store.free_owner_subscribed', { clerkUserId, alert: 'support' });
+    return 'pending';
+  }
+  // The App Store plan before this write: a replayed state finds it already moved, so a change pages once.
+  const before = parseBillingEntitlementRecord(await getBillingEntitlement(trx, clerkUserId));
+  await upsertBillingEntitlement(trx, entitlement);
+  const written = parseBillingEntitlementRecord(await getBillingEntitlement(trx, clerkUserId));
+  if (written?.source === 'app_store' && written.appStoreOriginalTransactionId === subscription.original_transaction_id) {
+    await syncAppStoreComputer(trx, {
+      clerkUserId, originalTransactionId: subscription.original_transaction_id, grantsAccess, now,
+      ...(before?.source === 'app_store' && before.planSlug !== written.planSlug
+        ? { planChange: { fromPlanSlug: before.planSlug, toPlanSlug: written.planSlug, runtimeCatalog: input.runtimeCatalog, pages: input.pages } }
+        : {}),
+    });
+    return grantsAccess ? 'active' : 'already_processed';
+  }
+  // An ended subscription only ever updates its own entitlement.
+  if (!grantsAccess) return 'already_processed';
+  if (written && getRuntimeAccessDecision(written, now).runtimeProxyAllowed) {
+    logEvent('ERROR', 'app_store.paid_source_conflict', {
+      clerkUserId, source: written.source, originalTransactionId: subscription.original_transaction_id, alert: 'support',
+    });
+    return 'billed_elsewhere';
+  }
+  throw new AppStorePurchaseError('unavailable', 'app_store_entitlement_not_written');
+}
+
+/**
+ * Applies the state Apple holds to the owner's subscription and entitlement:
+ * the shared step of notifications, claims and the reconciler. `refused`
+ * means the row belongs to someone else, or another paid source keeps the
+ * owner (support is paged); `stale` means a newer state was already stored,
+ * so the intent and the transaction are left alone.
+ */
+export async function applyAppleSubscriptionState(trx: PlatformDB, input: {
+  clerkUserId: string;
+  state: AppleSubscriptionState;
+  runtimeCatalog: RuntimeCatalog;
+  /** Support pages for the caller to log after commit (`transactionWithPages`). */
+  pages: SupportPages;
+  now: Date;
+}): Promise<'applied' | 'stale' | 'refused'> {
+  const { clerkUserId, state, now } = input;
+  const freeOwner = await ownerOnFreePlan(trx, clerkUserId);
+  const subscription = await storeAppStoreSubscription(trx, {
+    clerkUserId, state, from: 'apple', regionSlug: null, claimedBy: 'purchase', now,
+  });
+  if (subscription.clerk_user_id !== clerkUserId) return 'refused';
+  // Only a newer state changes the transaction, and only a transaction seen
+  // for the first time fulfills the owner's open intent: Apple signs its
+  // answers afresh, so an old purchase must not take an intent opened since.
+  if (subscription.applied) {
+    const { firstSeen } = await recordAppStoreSubscriptionTransaction(trx, { clerkUserId, transaction: state.transaction, freeOwner, now });
+    const regionSlug = firstSeen ? await fulfillAppStoreIntent(trx, {
+      clerkUserId, productId: state.transaction.product.productId, transactionId: state.transaction.transactionId, now,
+    }) : null;
+    if (regionSlug) {
+      await trx.executor.updateTable('app_store_subscriptions').set({ region_slug: regionSlug })
+        .where('original_transaction_id', '=', subscription.original_transaction_id).where('region_slug', 'is', null).execute();
+    }
+  }
+  const result = await applyAppStoreEntitlement(trx, {
+    clerkUserId, subscription, runtimeCatalog: input.runtimeCatalog, freeOwner, pages: input.pages, now,
+  });
+  if (result === 'billed_elsewhere') return 'refused';
+  return subscription.applied ? 'applied' : 'stale';
+}

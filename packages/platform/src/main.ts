@@ -603,7 +603,7 @@ export function createApp(deps: {
     : createUnavailableStripeBillingClient(),appEnv);
   app.use('/billing/webhooks/stripe',createAccountDeletionBillingWebhookGuard({db,stripe:billingStripe,env:appEnv}));
   app.use('/billing/*',async(c,next)=>{
-    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe')return next();
+    if(c.req.method!=='POST'||c.req.path==='/billing/webhooks/stripe'||c.req.path==='/billing/webhooks/app-store')return next();
     const owner=await resolveBillingClerkUserId(c);
     if(!owner)return c.json({error:'Unauthorized'},401);
     try{if(!(await getAccountDeletionAdmission(db,owner,appEnv)).newWorkAllowed)return c.json({error:'Billing changes are unavailable while account deletion is pending.'},409);}

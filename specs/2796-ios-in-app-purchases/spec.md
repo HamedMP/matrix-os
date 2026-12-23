@@ -193,7 +193,7 @@ Each verified notification is a trigger. Before opening the database transaction
 | `DID_CHANGE_RENEWAL_PREF` | Upgrade: new plan now. Downgrade: recorded, applied at renewal (Q4) |
 | `DID_CHANGE_RENEWAL_STATUS` | Store `autoRenew`; Billing shows "Ends on <date>" |
 | `DID_FAIL_TO_RENEW` | `past_due`; access continues through grace |
-| `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; the existing lapse path pauses (suspends) the computer, as 7.3b shows. File retention is open question 7 |
+| `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; in the same transaction a suspend is queued in `billing_runtime_actions`, linked to the `original_transaction_id`, so the computer pauses as 7.3b shows. When access returns, a queued suspend is canceled and a stopped computer is resumed. File retention is open question 7 |
 | `ONE_TIME_CHARGE` | Grant credit if the transactions route has not already |
 | `REFUND`, `REVOKE` | Subscription: end the entitlement now. Credit: an `addon_reversal` removes the unspent part of that pack, by the same rule as the Stripe path (`reverseClaimCredit`) |
 | `REFUND_REVERSED` | Restore what the refund removed |
@@ -247,27 +247,27 @@ Each verified notification is a trigger. Before opening the database transaction
 | Failure | Handling |
 | --- | --- |
 | App closes after Apple charges, before the server confirms | The transaction stays unfinished. StoreKit redelivers it at launch and the notification arrives too. Both paths are idempotent |
-| Webhook delivery fails or is lost | We return 5xx and Apple retries. An hourly reconciler checks subscriptions in grace, in billing retry, or past `expires_at` with `getAllSubscriptionStatuses`. A daily job backfills from `getNotificationHistory` |
+| Webhook delivery fails or is lost | We return 5xx and Apple retries. An hourly reconciler checks subscriptions in grace, in billing retry, or past `expires_at` with `getAllSubscriptionStatuses`. Each attempt is stamped (`reconciled_at`), so rows Apple keeps failing on go to the back, and a plan Apple no longer knows counts as a failure. A daily job backfills Apple's failed deliveries from `getNotificationHistory` (`onlyFailures`) and pages support when there are more than it reads |
 | Apple API slow or down | 10 s timeout. Notifications return 5xx and are retried. Purchases show 6.4 "Confirming purchase" and retry with backoff. Existing access never changes because Apple is unreachable |
 | No open intent when a first purchase arrives (intent expired, or bought on another device) | Activate the entitlement; the app asks for a region (6.1's region step) before provisioning starts |
 | Region full after Apple charged | The entitlement stays active and the app shows provisioning progress. Provisioning retries the chosen region and pages support after 30 minutes |
 | Notifications arrive out of order | State is re-fetched; `last_signed_at` guards the write |
 | Account deleted while subscribed | App Store rows are deleted with the account except a tombstone (`original_transaction_id` only, kept 1 year), so later notifications are recorded and ignored. Support points the owner to Apple's refund request page |
 | Platform crash during fulfillment | The transaction rolls back; the retry (redelivery or Apple's retry) fulfills once |
-| A purchase made outside the app is never claimed | Its notifications stay `unclaimed`. The daily job alerts support about any active subscription that is still unclaimed after 7 days, so a paying customer is not left without a computer |
+| A purchase made outside the app is never claimed | Its notifications stay `unclaimed`. The daily job alerts support about any active subscription that is still unclaimed after 7 days, least recently checked first, so a paying customer is not left without a computer. Once Restore claims a subscription or credit pack, the job applies what those notifications announced |
 | Set App Account Token fails after a claim | The claim stands. Notifications resolve the owner through the `original_transaction_id` link, and the reconciler retries the call |
 
 ## Resource management
 
 - No purchase state is held in memory. Intents expire after 24 h and are swept hourly. Notification rows, including `unclaimed` ones, are kept 400 days, then deleted. A claim after that still works, because it fetches the current state from Apple.
 - Rate limits: 10 intents per owner per hour, 20 transactions per owner per hour, 10 restores per owner per hour (all in Postgres, not in memory).
-- Every Apple API call has `AbortSignal.timeout(10_000)`. The reconciler handles at most 500 subscriptions per run.
+- Every Apple API call has `AbortSignal.timeout(10_000)`. The reconciler handles at most 500 subscriptions per run, least recently attempted first.
 - **Data sent to Apple**: only `appAccountToken`, a random UUID with no personal data, at purchase and through Set App Account Token. No consumption data in v1 (see Non-goals).
 
 ## Integration wiring
 
 - `packages/platform/src/main.ts` mounts the routes beside the billing routes. `createAppStoreVerifier(config)` and the App Store API client are created once at startup and passed in; nothing uses `globalThis`.
-- The reconciler and the intent sweeper start in `platform-startup.ts` only when `shouldEnablePlatformBackgroundWorkers` is true, and register with the shutdown cleanup.
+- The reconciler and the intent sweeper start in `platform-startup.ts` only when `shouldEnablePlatformBackgroundWorkers` is true, and register with the shutdown cleanup. Workers restart more often than a day, so when each job last ran is stored in Postgres (`app_store_job_runs`): every worker checks soon after it starts and every 5 minutes, and a lease keeps two workers off the same job.
 - The platform deploys first (Cloud Run). The mobile layers need a new native binary; OTA cannot add StoreKit.
 
 ## App Store Connect setup and sandbox testing

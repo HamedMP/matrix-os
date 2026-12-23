@@ -48,6 +48,8 @@ export interface AppStoreSubscriptionsTable {
   claimed_by: 'purchase' | 'restore';
   app_account_token_synced_at: NullableTimestamp;
   last_signed_at: Timestamp;
+  /** The last reconcile attempt, successful or not. */
+  reconciled_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   revision: ColumnType<number, number | undefined, number>;
   tombstoned_at: NullableTimestamp;
   created_at: ColumnType<Date, Date | string, never>;
@@ -66,6 +68,10 @@ export interface AppStoreTransactionsTable {
   revocation_date: NullableTimestamp;
   environment: AppStoreEnvironment;
   outcome: 'fulfilled' | 'credited' | 'revoked' | 'refused';
+  credit_reversed_microusd: ColumnType<number, number | undefined, number>;
+  credit_reversal_debt_microusd: ColumnType<number, number | undefined, number>;
+  /** When Apple signed the newest state stored for this transaction. */
+  last_signed_at: NullableTimestamp;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
 }
@@ -81,6 +87,13 @@ export interface AppStoreNotificationsTable {
   received_at: Timestamp;
   processed_at: NullableTimestamp;
   outcome: 'applied' | 'unclaimed' | 'refused' | 'recorded' | null;
+  unclaimed_checked_at: NullableTimestamp;
+}
+
+export interface AppStoreJobRunsTable {
+  job: 'sweep' | 'reconcile' | 'daily';
+  completed_at: NullableTimestamp;
+  lease_until: NullableTimestamp;
 }
 
 export interface AppStoreRequestWindowsTable {
@@ -98,4 +111,5 @@ export interface AppStoreTables {
   app_store_transactions: AppStoreTransactionsTable;
   app_store_notifications: AppStoreNotificationsTable;
   app_store_request_windows: AppStoreRequestWindowsTable;
+  app_store_job_runs: AppStoreJobRunsTable;
 }
