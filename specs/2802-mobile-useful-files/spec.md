@@ -60,6 +60,7 @@ The server is the only truth: a change shows in the lists after the computer con
 | A type the phone cannot show | "This type of file cannot be previewed here." |
 | A picture that does not load | "This file could not be opened." with Try again |
 | Offline, no answer, 503 | "Your computer did not answer." with Try again. Anything already on screen stays, with a note that it could not be refreshed |
+| Search could not finish | "Other folders could not be searched." with Try again. Matches in the open folder stay |
 | Folder deleted elsewhere | "This folder could not be found." |
 | Name already taken, also when taken a moment ago (409) | The dialog says so and stays open |
 | Renamed or deleted elsewhere (404) | "This item no longer exists." The list is read again |
