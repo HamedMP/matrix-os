@@ -14,6 +14,7 @@ const opaque = z.string().min(1).max(16_384).regex(/^[^\s\x00-\x1f\x7f]+$/);
 const identityId = z.string().min(1).max(128).regex(/^[\w-]+$/);
 const identity = z.object({ viewer: z.object({ id: identityId, email: z.email().max(254) }),
   organization: z.object({ id: identityId }) });
+const issuedPair = z.object({ access_token: opaque, refresh_token: opaque });
 const tokenReply = z.object({
   access_token: opaque, refresh_token: opaque, expires_in: z.number().int().min(1).max(604_800),
   token_type: z.string().regex(/^bearer$/i),
@@ -34,7 +35,8 @@ export function createLinearOAuth(options: {
     withinIntegrationDeadline(() => fetcher(url, { method: "POST", redirect: "error", signal,
       headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) }), signal);
 
-  async function getToken(fields: Record<string, string>, signal: AbortSignal, previous?: GoogleWorkspaceCredentials) {
+  async function getToken(fields: Record<string, string>, signal: AbortSignal, previous?: GoogleWorkspaceCredentials,
+    remember?: (grant: GoogleWorkspaceCredentials) => Promise<void>) {
     const response = await post(tokenEndpoint, { ...fields, client_id: clientId, client_secret: clientSecret }, signal);
     if (!response.ok) {
       if (response.status === 400) {
@@ -45,13 +47,40 @@ export function createLinearOAuth(options: {
       }
       throw new GoogleWorkspaceOAuthError();
     }
-    const value = tokenReply.safeParse(await readGoogleWorkspaceJson(response, responseCap, signal));
+    const body = await readGoogleWorkspaceJson(response, responseCap, signal);
+    // Store only enough authority to retire a rejected exchange. Never dispatch
+    // with this expired, scope-free record. The active row is separate.
+    if (remember) {
+      const pair = issuedPair.safeParse(body);
+      if (pair.success) await remember({ clientId, accessToken: pair.data.access_token,
+        refreshToken: pair.data.refresh_token, expiresAt: 1, scopes: [] });
+    }
+    const value = tokenReply.safeParse(body);
     if (!value.success) throw new GoogleWorkspaceOAuthError();
     const reported = typeof value.data.scope === "string" ? value.data.scope.split(/[\s,]+/) : value.data.scope ?? previous?.scopes ?? [];
     const granted = scopes.filter(scope => reported.includes(scope) && (!previous || previous.scopes.includes(scope)));
     if (!granted.includes("read") || (!previous && !granted.includes("write"))) throw new GoogleWorkspaceOAuthError("consent_required");
     return { clientId, scopes: granted, accessToken: value.data.access_token, refreshToken: value.data.refresh_token,
       expiresAt: now() + value.data.expires_in * 1000 };
+  }
+
+  async function exchangeLinear(code: string, verifier: string, caller?: AbortSignal,
+    remember?: (grant: GoogleWorkspaceCredentials) => Promise<void>) {
+    caller?.throwIfAborted();
+    // Once dispatched, finish reading the bounded token response even if the
+    // browser leaves. Never strand a token just because the caller cancelled.
+    const timeout = linearDeadline();
+    const credentials = await getToken({ grant_type: "authorization_code", code, code_verifier: verifier,
+      redirect_uri: redirectUri }, timeout, undefined, remember);
+    const signal = caller ? AbortSignal.any([timeout, caller]) : timeout;
+    signal.throwIfAborted();
+    const reply = await requestLinearGraphql(fetcher, credentials.accessToken, {
+      query: "query MatrixLinearConsentIdentity { viewer { id email } organization { id } }",
+    }, signal);
+    const account = identity.safeParse(reply.data);
+    if (!account.success) throw new GoogleWorkspaceOAuthError("consent_required");
+    return { subject: `${account.data.organization.id}:${account.data.viewer.id}`,
+      email: account.data.viewer.email.toLowerCase(), credentials };
   }
 
   return {
@@ -63,16 +92,9 @@ export function createLinearOAuth(options: {
         code_challenge: createHash("sha256").update(verifier).digest("base64url") }).toString();
       return url.href;
     },
-    async exchange(code: string, verifier: string, caller?: AbortSignal) {
-      const signal = linearDeadline(caller);
-      const credentials = await getToken({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri }, signal);
-      const reply = await requestLinearGraphql(fetcher, credentials.accessToken, {
-        query: "query MatrixLinearConsentIdentity { viewer { id email } organization { id } }",
-      }, signal);
-      const account = identity.safeParse(reply.data);
-      if (!account.success) throw new GoogleWorkspaceOAuthError("consent_required");
-      return { subject: `${account.data.organization.id}:${account.data.viewer.id}`,
-        email: account.data.viewer.email.toLowerCase(), credentials };
+    exchangeLinear,
+    exchange(code: string, verifier: string, caller?: AbortSignal) {
+      return exchangeLinear(code, verifier, caller);
     },
     refresh(previous: GoogleWorkspaceCredentials, caller?: AbortSignal) {
       if (previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");

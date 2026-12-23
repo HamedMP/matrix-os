@@ -4,6 +4,7 @@ import { LINEAR_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarge
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { timingSafeStringEquals } from "../../security/timing-safe.js";
+import type { createLinearOAuth } from "../linear/oauth.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
 import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type GoogleWorkspaceOAuth } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
@@ -18,7 +19,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const binding = (family: WorkspaceOAuthFamily, owner: string, key: string) => ({ userId: `${family}:${owner}`, serverId: key });
 
 export interface GoogleWorkspaceProvider {
-  oauth: GoogleWorkspaceOAuth & { readonly clientId?: string };
+  oauth: GoogleWorkspaceOAuth & { readonly clientId?: string; exchangeLinear?: ReturnType<typeof createLinearOAuth>["exchangeLinear"] };
   action: GoogleWorkspaceAction;
 }
 
@@ -60,6 +61,34 @@ export function createGoogleWorkspaceRuntime(options: {
   }
   const linearGrant = (owner: string, id: string, encrypted: string) =>
     WorkspaceCredentialsSchema.parse(decrypt("linear", encrypted, owner, `grant:${id}`));
+  function linearRefs(value: unknown) {
+    const grant = WorkspaceCredentialsSchema.parse(value);
+    if (!("refreshToken" in grant)) throw new GoogleWorkspaceOAuthError();
+    const ref = (kind: string, token: string) => createHmac("sha256", credentialKey("linear"))
+      .update("matrix-linear/grant-ref/v1/" + kind + "/").update(token).digest("hex");
+    return [ref("access", grant.accessToken), ref("refresh", grant.refreshToken)] as const;
+  }
+  async function recoverIssue(owner: string, provider: GoogleWorkspaceProvider,
+    failed?: { revision: string; issued: string }, disconnectId?: string) {
+    const deadline = AbortSignal.timeout(10_000);
+    const read = (cipher: string) => {
+      const grant = WorkspaceCredentialsSchema.parse(decrypt("linear", cipher, owner, "uncommitted"));
+      if (!("refreshToken" in grant) || grant.clientId !== provider.oauth.clientId) throw new GoogleWorkspaceOAuthError();
+      return grant;
+    };
+    await store.recoverLinearIssue(owner, failed, (cipher, id, active) => {
+      const pending = read(cipher);
+      const existing = linearGrant(owner, id, active);
+      if (!("refreshToken" in existing) || existing.clientId !== pending.clientId) throw new GoogleWorkspaceOAuthError();
+      if (pending.refreshToken === existing.refreshToken) return "same";
+      if (pending.accessToken === existing.accessToken) return { defer: encrypt("linear", pending, owner, `grant:${id}`) };
+      return "distinct";
+    }, async cipher => {
+      deadline.throwIfAborted();
+      if (!provider.oauth.revoke) throw new GoogleWorkspaceOAuthError();
+      await provider.oauth.revoke(read(cipher), deadline);
+    }, cipher => linearRefs(read(cipher)), disconnectId);
+  }
   async function retireLinear(owner: string, id: string, provider: GoogleWorkspaceProvider, signal: AbortSignal,
     disconnect = false) {
     const revoked = new Set<string>(); // Scoped to one bounded retirement batch.
@@ -96,13 +125,15 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
     const rotating = service === "linear";
+    if (service === "linear") await recoverIssue(owner, provider);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
       const updated = await provider.oauth.refresh(credential, rotating ? undefined : signal);
-      saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes);
+      saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes,
+        service === "linear" ? linearRefs(updated) : undefined);
       if (!saved && family !== "google-workspace") {
         throw new GoogleWorkspaceOAuthError("unavailable");
       }
@@ -148,7 +179,8 @@ export function createGoogleWorkspaceRuntime(options: {
         && !!options.isLegacyRetired && await options.isLegacyRetired(owner, service) && await isEnabled(owner, service);
     },
     async start(owner: string, service: WorkspaceOAuthService, accountLabel?: string, redirectUri?: string) {
-      await requireEnabled(owner, service);
+      const provider = await requireEnabled(owner, service);
+      if (service === "linear") await recoverIssue(owner, provider);
       if (redirectUri !== undefined && redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const state = randomBytes(32).toString("base64url");
       const stateHash = hash(state);
@@ -181,23 +213,34 @@ export function createGoogleWorkspaceRuntime(options: {
       if (attempt.redirectUri !== undefined && attempt.redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const provider = await requireEnabled(row.owner, attempt.service);
       const admitted = <T>(work: () => Promise<T>) => admit ? admit(row.owner, work) : work();
+      if (attempt.service === "linear") await recoverIssue(row.owner, provider);
       // Leave time for the 10s provider deadline and the commit inside the 30s lease.
       const latestStart = performance.now() + 15_000;
       const lease = attempt.service === "linear" ? await admitted(() => store.reserveLinearExchange(row.owner,
         (id, encrypted) => linearGrant(row.owner, id, encrypted).clientId === provider.oauth.clientId,
       )) : undefined;
+      let issued: string | undefined;
       let connection: ConnectedServicesTable;
       try {
         if (lease && performance.now() >= latestStart) throw new GoogleWorkspaceOAuthError("unavailable");
-        const result = await provider.oauth.exchange(code, attempt.verifier, signal);
+        if (lease && !provider.oauth.exchangeLinear) throw new GoogleWorkspaceOAuthError();
+        const result = lease && provider.oauth.exchangeLinear
+          ? await provider.oauth.exchangeLinear(code, attempt.verifier, signal, async grant => {
+              issued = encrypt("linear", grant, row.owner, "uncommitted");
+              await store.recordLinearIssue(row.owner, lease, issued);
+            })
+          : await provider.oauth.exchange(code, attempt.verifier, signal);
+        if (lease) signal?.throwIfAborted();
         connection = await admitted(async () => {
           await requireEnabled(row.owner, attempt.service);
           return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
             label: attempt.label, scopes: result.credentials.scopes, linearExchange: lease,
+            linearRefs: lease ? linearRefs(result.credentials) : undefined,
             encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
         });
       } catch (error: unknown) {
-        if (lease) await store.cancelLinearExchange(row.owner, lease);
+        if (lease && issued) await recoverIssue(row.owner, provider, { revision: lease, issued });
+        else if (lease) await store.cancelLinearExchange(row.owner, lease);
         throw error;
       }
       if (attempt.service === "linear") {
@@ -235,9 +278,19 @@ export function createGoogleWorkspaceRuntime(options: {
     async refresh(owner: string, service: WorkspaceOAuthService, id: string, signal?: AbortSignal) {
       await readGrant(owner, service, id, true, signal);
     },
+    async indexEarlierLinearGrants() {
+      await store.indexEarlierLinearGrants((owner, id, cipher) => linearRefs(linearGrant(owner, id, cipher)));
+    },
+    async recoverLinearIssue(owner: string) {
+      if (!providers.linear) throw new GoogleWorkspaceOAuthError("unavailable");
+      await recoverIssue(owner, providers.linear);
+    },
     async revoke(owner: string, service: WorkspaceOAuthService, id: string) {
       const signal = AbortSignal.timeout(10_000);
-      if (service === "linear" && providers.linear) await retireLinear(owner, id, providers.linear, signal, true);
+      if (service === "linear" && providers.linear) {
+        await recoverIssue(owner, providers.linear, undefined, id);
+        await retireLinear(owner, id, providers.linear, signal, true);
+      }
       const provider = providers[service];
       const row = await store.getGrant(owner, service, id);
       if (!provider || !row) return false;

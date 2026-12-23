@@ -22,7 +22,17 @@ Linear identifies the workspace after it issues credentials. A 30-second databas
 
 The replacement transaction preserves up to eight encrypted previous grants per connection. After commit, retire distinct previous refresh tokens. Retry pending cleanup on reconnect or explicit disconnect. Keep a failed disconnect fenced until cleanup succeeds. A crashed exchange lease expires, and a stale callback cannot release a newer lease.
 
+## Issued grants before commit
+
+Before validating scope or asking for an identity, seal the returned token pair in the owner’s exchange lease. Only revocation may consume this record. A successful connection clears it in the same transaction. A failed callback preserves any active refresh token and defers a shared access token to the connection’s removal queue. Retire a distinct grant immediately with a separate deadline.
+
+One uncommitted pair per owner can survive a provider outage. Retry on the next consent, refresh, disconnect or account removal. Refuse another exchange while cleanup is unavailable. In-flight exchanges block owner erasure even if no connection was saved. No provider call holds a database transaction. A lost provider reply or a crash before durable receipt still requires a manual provider check.
+
 ## Rollout
+
+The connection transaction maintains separate keyed references for access and refresh tokens. Cleanup checks for overlap without fetching another owner’s credentials. A matching refresh token stays with the active owner. An access-only overlap or an unreadable legacy grant pauses uncertain cleanup. Repair the affected credential or key and restart to retry indexing. A failed disconnect leaves the selected connection fenced.
+
+Drain old callback, refresh and disconnect writers before starting this version. Startup rebuilds missing references and reconciles changed revisions in batches of 32, including rotations by a previous build. Resolve pending exchanges and prior-grant queues before rollback.
 
 Use a dedicated Linear OAuth app with the exact `/api/integrations/linear/oauth/callback` path at the Matrix app origin. Install `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET`, `LINEAR_OAUTH_CALLBACK_URL`, and a separate 32-byte `LINEAR_CREDENTIAL_ENCRYPTION_KEY` on Platform. Both owner-scoped flags default off.
 

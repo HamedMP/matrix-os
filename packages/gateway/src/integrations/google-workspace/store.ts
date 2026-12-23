@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
 import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
-import { claimOutsideLinearExchange, linearRetirement, reserveLinearExchange, stageLinearRetirement } from "../linear/retirement.js";
+import { claimOutsideLinearExchange, indexLinearGrant, linearIssuance, linearRetirement,
+  reserveLinearExchange, stageLinearRetirement, type LinearGrantRefs } from "../linear/retirement.js";
 
 const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.lit(service)));
 
@@ -12,6 +13,7 @@ interface WorkspaceGrant {
   status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean;
 }
 interface ConsentInput {
+  linearRefs?: LinearGrantRefs;
   owner: string; service: WorkspaceOAuthService; subject: string; email: string; label?: string;
   scopes: readonly string[]; encrypt(connectionId: string): string; linearExchange?: string;
 }
@@ -24,6 +26,7 @@ async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
 
 export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
   return {
+    ...linearIssuance(db),
     retireLinear: linearRetirement(db),
     async reserveLinearExchange(owner: string, sameClient: (id: string, encrypted: string) => boolean) {
       return db.transaction().execute(async tx => {
@@ -32,7 +35,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       });
     },
     async cancelLinearExchange(owner: string, revision: string) {
-      await sql`DELETE FROM matrix_linear_exchange_leases WHERE user_id=${owner} AND revision=${revision}`.execute(db);
+      await sql`DELETE FROM matrix_linear_exchange_leases WHERE user_id=${owner} AND revision=${revision} AND issued IS NULL`.execute(db);
     },
     async migrate() {
       await db.transaction().execute(async tx => {
@@ -79,6 +82,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         await sql`CREATE TABLE IF NOT EXISTS matrix_linear_exchange_leases (
           user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, revision UUID NOT NULL, expires_at TIMESTAMPTZ NOT NULL
         )`.execute(tx);
+        await sql`ALTER TABLE matrix_linear_exchange_leases ADD COLUMN IF NOT EXISTS issued TEXT`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS linear_refs TEXT[]`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS matrix_linear_grant_refs ON matrix_google_workspace_credentials
+          USING gin (linear_refs) WHERE service='linear'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
           ADD COLUMN IF NOT EXISTS linear_pending_revocations TEXT[] NOT NULL DEFAULT '{}'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
@@ -141,7 +148,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         if (input.service === "linear") {
           if (!input.linearExchange) throw new Error("Missing integration exchange");
           const lease = await sql`DELETE FROM matrix_linear_exchange_leases
-            WHERE user_id=${input.owner} AND revision=${input.linearExchange} AND expires_at > clock_timestamp()
+            WHERE user_id=${input.owner} AND revision=${input.linearExchange} AND issued IS NOT NULL AND expires_at > clock_timestamp()
             RETURNING user_id`.execute(tx);
           if (!lease.rows.length) throw new Error("Integration exchange expired");
         }
@@ -166,6 +173,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
           VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
           ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision`.execute(tx);
+        if (input.service === "linear") await indexLinearGrant(tx, input.owner, id, input.linearRefs);
         return row;
       });
     },
@@ -191,7 +199,8 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}`.execute(db);
     },
-    async refresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string, scopes: readonly string[]) {
+    async refresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string, scopes: readonly string[],
+      linearRefs?: LinearGrantRefs) {
       return db.transaction().execute(async tx => {
         const result = await sql`UPDATE matrix_google_workspace_credentials
           SET encrypted=${encrypted}, revision=${randomUUID()}, refresh_lease_until=NULL
@@ -202,6 +211,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
           .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
         if (!connection) throw new Error("Integration refresh unavailable");
+        if (service === "linear") await indexLinearGrant(tx, owner, id, linearRefs);
         return true;
       });
     },

@@ -73,6 +73,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     },
   });
   await store.migrate();
+  if (linear) await runtime.indexEarlierLinearGrants();
   let pending: Promise<void> | undefined;
   const timer = options.maintenance ? setInterval(() => {
     if (pending) return;

@@ -32,7 +32,7 @@ export interface AccountDeletionAdapterOptions {
   matrixHomeserverUrl?: string;
   apple?: AppleDeletionConfig;
   nativeGmail?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
-  googleWorkspace?: Pick<PlatformGoogleWorkspace, 'revoke'>;
+  googleWorkspace?: Pick<PlatformGoogleWorkspace, 'revoke' | 'recoverLinearIssue'>;
   pipedream?: { listAccounts(externalUserId: string): Promise<Array<{ id: string }>>; revokeAccount(id: string): Promise<void> };
   customMcp?: { remove(userId: string, serverId: string): Promise<void> };
   twilio?: { accountSid: string; authToken: string; publicBaseUrl: string };
@@ -256,6 +256,19 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
     async integrations(context) {
       const owner = context.clerkUserId;
       const users = await db.executor.selectFrom('users').select(['id','pipedream_external_id']).where('clerk_id','=',owner).execute();
+      // First consent may have received a grant without ever creating a service row.
+      // Old leases have no issued column. Never return their contents to the deletion worker.
+      if (users.length && await hasTable(db, 'matrix_linear_exchange_leases')) {
+        for (const user of users) {
+          const pending = async () => (await sql`SELECT 1 FROM matrix_linear_exchange_leases l
+            WHERE user_id=${user.id} AND (expires_at > clock_timestamp() OR to_jsonb(l)->>'issued' IS NOT NULL)`
+            .execute(db.executor)).rows.length > 0;
+          if (!await pending()) continue;
+          if (!options.googleWorkspace?.recoverLinearIssue) throw new Error('Integration cleanup unavailable');
+          await options.googleWorkspace.recoverLinearIssue(user.id);
+          if (await pending()) throw new Error('Integration cleanup pending');
+        }
+      }
       const servicesPresent=await hasTable(db,'connected_services');
       if(!servicesPresent && users.some((user)=>user.pipedream_external_id)) throw new Error('Integration inventory unavailable');
       if (servicesPresent) {

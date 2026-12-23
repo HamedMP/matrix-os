@@ -81,6 +81,7 @@ export interface PlatformGoogleWorkspace {
     actionId: string; params?: Record<string, unknown>;
   }): Promise<{ data: unknown }>;
   legacyRetired(owner: string, service: string): Promise<boolean>;
+  recoverLinearIssue?(owner: string): Promise<void>;
   revoke(owner: string, service: WorkspaceService, id: string): Promise<boolean>;
 }
 export interface GatewayGoogleWorkspaceModule {

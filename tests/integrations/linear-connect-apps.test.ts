@@ -3,6 +3,8 @@ import { LINEAR_AUTHORIZE_PATH, LINEAR_CALLBACK_PATH, isMatrixOAuthAuthorizeUrl 
 import { createCoreConnectedApps } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { createIntegrationRoutes } from "../../packages/gateway/src/integrations/routes.js";
 import { createGoogleWorkspaceRuntime } from "../../packages/gateway/src/integrations/google-workspace/runtime.js";
+import { GOOGLE_WORKSPACE_CALLBACK } from "../../packages/gateway/src/integrations/google-workspace/oauth.js";
+import { createConfiguredGoogleWorkspace } from "../../packages/gateway/src/integrations/google-workspace/startup.js";
 import { createLinearOAuth } from "../../packages/gateway/src/integrations/linear/oauth.js";
 import { createLinearAction } from "../../packages/gateway/src/integrations/linear/transport.js";
 import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
@@ -149,6 +151,174 @@ describe("Direct Linear through Connect Apps", () => {
     });
     return grants;
   }
+
+  async function attemptConsent(platform: ReturnType<typeof fixture>, requester = owner) {
+    const pending = new URL(await platform.runtime.start(requester, "linear", fixtureLabel));
+    const page = await platform.routes.request(pending.pathname.slice(prefix.length) + pending.search);
+    const cookie = page.headers.get("set-cookie")!.split(";", 1)[0]!;
+    return platform.routes.request(LINEAR_CALLBACK_PATH.slice(prefix.length) + pending.search + "&code=fixture", { headers: { cookie } });
+  }
+
+  it.each(["identity", "disabled", "expired", "scope", "same-refresh", "same-access"] as const)(
+    "retires an issued grant without damaging the saved connection when reconnect fails at %s", async failure => {
+      const platform = fixture();
+      const saved = await connect(platform);
+      const issued = failure === "same-refresh" ? "refresh-token" : "new-refresh";
+      const grants = liveRefreshTokens("refresh-token", issued);
+      fetcher.mockResolvedValueOnce(Response.json({
+        access_token: failure === "same-access" ? "owned-token" : "new-access",
+        refresh_token: issued, expires_in: 86400, token_type: "Bearer",
+        scope: failure === "scope" ? ["read", "read"] : "read write",
+      }));
+      if (failure !== "scope") fetcher.mockImplementationOnce(async () => {
+        if (failure === "disabled") enabled = false;
+        if (failure === "expired") await db.raw(
+          "UPDATE matrix_linear_exchange_leases SET expires_at=clock_timestamp() WHERE user_id=$1", [owner]);
+        return failure === "disabled" || failure === "expired" ? Response.json(accountResponse) : new Response(null, { status: 503 });
+      });
+      expect((await attemptConsent(platform)).status).toBe(502);
+      enabled = true;
+      if (failure.startsWith("same")) expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/revoke"))).toHaveLength(0);
+      expect(grants.has("refresh-token")).toBe(true);
+      expect(grants.size).toBe(failure === "same-access" ? 2 : 1);
+      const restarted = fixture();
+      fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+      expect((await restarted.send("/read-call", "POST", {
+        service: "linear", action: "list_issues", label: fixtureLabel, connectionId: saved.id,
+      })).status).toBe(200);
+      expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get("authorization")).toBe("Bearer owned-token");
+      expect((await restarted.send("/" + saved.id, "DELETE")).status).toBe(200);
+      expect(grants.size).toBe(0);
+    });
+
+  it("retains an encrypted first grant across an outage and refuses a new exchange until it can be revoked", async () => {
+    const platform = fixture();
+    const grants = liveRefreshTokens("abandoned-refresh");
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "abandoned-access", refresh_token: "abandoned-refresh",
+      expires_in: 86400, token_type: "Bearer" }));
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect((await attemptConsent(platform)).status).toBe(502);
+    expect(await db.listConnectedServices(owner)).toEqual([]);
+    await db.googleWorkspaceStore!.migrate();
+    const { rows } = await db.raw("SELECT * FROM matrix_linear_exchange_leases WHERE user_id=$1", [owner]);
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toMatch(/abandoned-/);
+    const next = fixture();
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(next.runtime.start(owner, "linear")).rejects.toThrow();
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/token"))).toHaveLength(1);
+    expect(await next.runtime.start(other, "linear")).toContain(LINEAR_AUTHORIZE_PATH);
+    expect(grants.size).toBe(1);
+    expect(await next.runtime.start(owner, "linear")).toContain(LINEAR_AUTHORIZE_PATH);
+    expect(grants.size).toBe(0);
+    expect((await db.raw("SELECT 1 FROM matrix_linear_exchange_leases WHERE user_id=$1", [owner])).rows).toEqual([]);
+  });
+
+  it("retries a failed replacement cleanup before allowing the saved grant to disconnect", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const grants = liveRefreshTokens("refresh-token", "abandoned-refresh");
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "abandoned-access", refresh_token: "abandoned-refresh",
+      expires_in: 86400, token_type: "Bearer", scope: "read write" }));
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect((await attemptConsent(platform)).status).toBe(502);
+    expect(grants.size).toBe(2);
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(fixture().runtime.revoke(owner, "linear", saved.id)).rejects.toThrow();
+    expect(grants.size).toBe(2);
+    const calls = fetcher.mock.calls.length;
+    for (const [path, action] of [["/read-call", "list_issues"], ["/call", "create_issue"]]) {
+      const service = { service: "linear", action, label: fixtureLabel, connectionId: saved.id,
+        params: action === "create_issue" ? { teamId: "team", title: "Blocked" } : {} };
+      expect((await fixture().send(path!, "POST", service)).ok).toBe(false);
+    }
+    expect(fetcher.mock.calls).toHaveLength(calls);
+    expect((await db.googleWorkspaceStore!.getGrant(owner, "linear", saved.id))?.revoking).toBe(true);
+    expect(await fixture().runtime.revoke(owner, "linear", saved.id)).toBe(true);
+    expect(grants.size).toBe(0);
+  });
+
+  it.each(["distinct", "shared-refresh", "identity-outage"] as const)(
+    "keeps the original owner's grant intact during another owner's rejected exchange (%s)", async mode => {
+      const platform = fixture();
+      const saved = await connect(platform);
+      const token = mode === "distinct" ? "other-refresh" : "refresh-token";
+      const grants = liveRefreshTokens("refresh-token", token);
+      actor = other;
+      fetcher.mockResolvedValueOnce(Response.json({ access_token: "other-access", refresh_token: token,
+        expires_in: 86400, token_type: "Bearer", scope: "read write" }));
+      fetcher.mockResolvedValueOnce(mode === "identity-outage" ? new Response(null, { status: 503 }) : Response.json(accountResponse));
+      expect((await attemptConsent(platform, other)).status).toBe(502);
+      expect(await db.listConnectedServices(other)).toEqual([]);
+      expect([...grants]).toEqual(["refresh-token"]);
+      actor = owner;
+      fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+      expect((await platform.send("/read-call", "POST", {
+        service: "linear", action: "list_issues", label: fixtureLabel, connectionId: saved.id,
+      })).status).toBe(200);
+      expect((await platform.send("/" + saved.id, "DELETE")).status).toBe(200);
+      expect(grants.size).toBe(0);
+    });
+
+  it("isolates an unreadable legacy Linear grant without risking another owner's grant or stopping Drive", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const [row] = (await db.raw("SELECT encrypted FROM matrix_google_workspace_credentials WHERE connection_id=$1", [saved.id])).rows;
+    await db.raw("UPDATE matrix_google_workspace_credentials SET encrypted='invalid', linear_refs=NULL WHERE connection_id=$1", [saved.id]);
+    const configured = await createConfiguredGoogleWorkspace({ db,
+      googleDrive: { clientId: "123-test.apps.googleusercontent.com", clientSecret: "fixture", redirectUri: origin + GOOGLE_WORKSPACE_CALLBACK,
+        encryptionKey: Buffer.alloc(32, 55).toString("base64") },
+      linear: { clientId: "fixture-client", clientSecret: "fixture-secret", redirectUri: origin + LINEAR_CALLBACK_PATH,
+        encryptionKey: Buffer.alloc(32, 54).toString("base64") },
+      isEnabled: async () => true, admit: async (_, work) => work(),
+    });
+    try {
+      expect(await configured.runtime.start(other, "google_drive")).toContain(origin);
+      const grants = liveRefreshTokens("refresh-token");
+      actor = other;
+      fetcher.mockResolvedValueOnce(Response.json({ access_token: "new-access", refresh_token: "refresh-token",
+        expires_in: 86400, token_type: "Bearer", scope: "read write" }));
+      fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      expect((await attemptConsent(platform, other)).status).toBe(502);
+      await expect(platform.runtime.recoverLinearIssue(other)).rejects.toThrow();
+      expect(grants.size).toBe(1);
+      await db.raw("UPDATE matrix_google_workspace_credentials SET encrypted=$1 WHERE connection_id=$2", [row!.encrypted, saved.id]);
+      await configured.runtime.indexEarlierLinearGrants();
+      await platform.runtime.recoverLinearIssue(other);
+      expect(grants.size).toBe(1);
+      expect(await platform.runtime.revoke(owner, "linear", saved.id)).toBe(true);
+      expect(grants.size).toBe(0);
+    } finally { await configured.close(); }
+  });
+
+  it("rebuilds stale grant references after a rollback rotates a refresh token", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const refs = async () => (await db.raw(
+      "SELECT linear_refs AS markers FROM matrix_google_workspace_credentials WHERE connection_id=$1", [saved.id])).rows[0]!.markers;
+    const prior = await refs();
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "rotated-access", refresh_token: "rotated-refresh",
+      expires_in: 86400, token_type: "Bearer", scope: "read write" }));
+    await platform.runtime.refresh(owner, "linear", saved.id);
+    const rotated = await refs();
+    expect(rotated).not.toEqual(prior);
+    expect(JSON.stringify(rotated)).not.toContain("rotated-");
+    // Earlier code rotated the encrypted credential and revision together but left the old references untouched.
+    await db.raw("UPDATE matrix_google_workspace_credentials SET linear_refs=$1::text[] WHERE connection_id=$2", [prior, saved.id]);
+    await fixture().runtime.indexEarlierLinearGrants();
+    await fixture().runtime.indexEarlierLinearGrants();
+    expect(await refs()).toEqual(rotated);
+    const grants = liveRefreshTokens("rotated-refresh");
+    actor = other;
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "new-access", refresh_token: "rotated-refresh",
+      expires_in: 86400, token_type: "Bearer", scope: "read write" }));
+    fetcher.mockResolvedValueOnce(Response.json(accountResponse));
+    expect((await attemptConsent(fixture(), other)).status).toBe(502);
+    expect(grants.size).toBe(1);
+    expect(await platform.runtime.revoke(owner, "linear", saved.id)).toBe(true);
+    expect(grants.size).toBe(0);
+  });
 
   it("retires the replaced Linear grant and disconnects the new grant without losing the saved account", async () => {
     const platform = fixture();
