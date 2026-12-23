@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { WorktreeIdSchema } from "@matrix-os/contracts";
 import { Menu, nativeImage, Tray, type BaseWindow, type MenuItemConstructorOptions } from "electron";
 import { showMacActivityDialog } from "./dialog";
@@ -11,7 +12,8 @@ export interface MacActivityHandle {
   update(phase: MacActivityPhase): void;
   finish(phase: MacActivityPhase): void;
 }
-export type BeginMacActivity = (kind: MacActivityKind, worktreeId: string) => MacActivityHandle | undefined;
+/** `worktreeId` is required for every kind but `desktop-link` (spec 2716), which has none. */
+export type BeginMacActivity = (kind: MacActivityKind, worktreeId?: string) => MacActivityHandle | undefined;
 
 interface Options {
   userData: string;
@@ -22,7 +24,7 @@ interface Options {
 
 interface Activity {
   kind: MacActivityKind;
-  worktreeId: string;
+  worktreeId?: string;
   phase?: MacActivityPhase;
 }
 
@@ -33,6 +35,7 @@ const KIND_LABEL: Record<MacActivityKind, string> = {
   terminal: "Mac terminal check",
   "terminal-watch": "Mac terminal watch",
   "background-checks": "Background Mac checks",
+  "desktop-link": "Desktop link",
 };
 const PHASE_LABEL: Record<MacActivityPhase, string> = {
   "awaiting-approval": "Waiting for approval",
@@ -53,6 +56,12 @@ const PHASE_PRIORITY: Record<MacActivityPhase, number> = {
 const FINAL_PHASES: readonly MacActivityPhase[] = ["returned", "declined", "stopped", "expired", "failed", "revoked"];
 // A 16-point template glyph for the native menu bar. macOS supplies its tint.
 const TRAY_GLYPH = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAaklEQVR4nGNgGLYgHorJAvxA/B6KyQL1UM3/yXEFzHaQIfeBeD0xmkC27Ifi81ADQAblQ10hj0UdDMdjk4A5Wx5qQD6Sy87jUIsTrId6BRYu/MR4Cd17/xkQ4UIWgEUpybYju4LsRDUEAADQDSLnub5aqAAAAABJRU5ErkJggg==";
+
+export function macActivityAccountScope(session: { signedIn: false } | { signedIn: true; platformHost: string; userId: string }): string | null {
+  if (!session.signedIn) return null;
+  // Preserve the existing history key when the local owner switches computers.
+  return createHash("sha256").update(JSON.stringify([session.platformHost, session.userId, "primary"])).digest("hex");
+}
 
 export function createMacActivity(options: Options) {
   const history = createMacActivityHistory(options.userData);
@@ -80,7 +89,7 @@ export function createMacActivity(options: Options) {
   function log(scope: string, activity: Activity, phase: MacActivityPhase) {
     if (phase !== activity.phase) {
       activity.phase = phase;
-      void history.append(scope, { kind: activity.kind, worktreeId: activity.worktreeId, phase });
+      void history.append(scope, { kind: activity.kind, phase, ...(activity.worktreeId ? { worktreeId: activity.worktreeId } : {}) });
     }
   }
 
@@ -116,13 +125,13 @@ export function createMacActivity(options: Options) {
       refresh();
       if (request.signal.aborted || scope !== current) return;
       const detail = events?.slice(-MAX_SHOWN).reverse().map(event =>
-        `${new Date(event.at).toLocaleString()} · ${KIND_LABEL[event.kind]} · ${PHASE_LABEL[event.phase]}\nWorktree ${event.worktreeId}`,
+        `${new Date(event.at).toLocaleString()} · ${KIND_LABEL[event.kind]} · ${PHASE_LABEL[event.phase]}${event.worktreeId ? `\nWorktree ${event.worktreeId}` : ""}`,
       ).join("\n\n");
       await showMacActivityDialog(options.window?.() ?? null, {
         type: "info",
         title: "Matrix",
         message: "Recent Mac Activity",
-        detail: detail || (events ? "No recent activity for this account and computer." : "Activity history is unavailable."),
+        detail: detail || (events ? "No recent activity for this account on this Mac." : "Activity history is unavailable."),
         buttons: ["Done"],
         signal: request.signal,
       });
@@ -188,10 +197,14 @@ export function createMacActivity(options: Options) {
   const begin: BeginMacActivity = (kind, worktreeId) => {
     refresh();
     const current = scope;
-    if (!current || closed || active.size >= MAX_ACTIVE || !MacActivityKindSchema.safeParse(kind).success
-      || !WorktreeIdSchema.safeParse(worktreeId).success) return;
+    // The desktop link has a slot of its own (one link), so other work can never leave it unshown.
+    const full = kind === "desktop-link"
+      ? [...active].some((entry) => entry.kind === "desktop-link")
+      : [...active].filter((entry) => entry.kind !== "desktop-link").length >= MAX_ACTIVE;
+    if (!current || closed || full || !MacActivityKindSchema.safeParse(kind).success
+      || (kind === "desktop-link" ? worktreeId !== undefined : !WorktreeIdSchema.safeParse(worktreeId).success)) return;
     const admittedScope = current;
-    const activity: Activity = { kind, worktreeId };
+    const activity: Activity = { kind, ...(worktreeId ? { worktreeId } : {}) };
     active.add(activity);
     function change(phase: MacActivityPhase, finish: boolean) {
       refresh();

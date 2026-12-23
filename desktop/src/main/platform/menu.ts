@@ -48,6 +48,7 @@ export function installAppMenu(options: {
   openMacActivity?(): void;
   openMacPairing?(): void;
   openMacVerification?(): void;
+  desktopLinkAvailable: boolean;
   /** The bundled notices file, or null when this build ships no third-party binary. */
   thirdPartyNoticesPath: string | null;
   shortcuts: Pick<ShortcutService, "snapshot" | "onChange">;
@@ -115,6 +116,7 @@ export function installAppMenu(options: {
     openMacActivity: options.openMacActivity,
     openMacPairing: options.openMacPairing,
     openMacVerification: options.openMacVerification,
+    desktopLinkAvailable: options.desktopLinkAvailable,
     ...(options.thirdPartyNoticesPath ? {
       openThirdPartyNotices: () => {
         // openPath resolves to an error string instead of rejecting.
