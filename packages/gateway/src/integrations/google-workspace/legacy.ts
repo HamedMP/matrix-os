@@ -2,6 +2,7 @@ import { resolveIntegrationConnection } from "../connection-selection.js";
 import type { GoogleWorkspaceRuntime } from "./runtime.js";
 import { GOOGLE_WORKSPACE_SERVICES, isWorkspaceAccountId } from "./types.js";
 
+export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES];
 export const WORKSPACE_RECONNECT = { error: "Reconnect this account in Matrix to continue." };
 
 type LegacyPolicy = Pick<GoogleWorkspaceRuntime, "legacyRetired">;

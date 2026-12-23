@@ -96,6 +96,41 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     expect(revokeAccount).toHaveBeenCalledWith("apn_old_drive");
   });
 
+  it("never redirects a saved Drive label when the first of two accounts expires", async () => {
+    const { routes, workspace } = fixture();
+    const connect = async (subject: string) => {
+      const state = new URL(await workspace.start(owner, "google_drive", "Work")).searchParams.get("state")!;
+      const { proof } = await workspace.authorize(owner, state);
+      fetcher.mockResolvedValueOnce(Response.json({ access_token: subject + "-token", refresh_token: subject + "-refresh",
+        expires_in: 3600, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
+      fetcher.mockResolvedValueOnce(Response.json({ sub: subject, email: subject + "@example.test", email_verified: true }));
+      return (await workspace.complete(state, proof, "provider-code"))!.connection;
+    };
+    const request = (write: boolean, connectionId?: string) => routes.request(write ? "/call" : "/read-call", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        service: "google_drive", label: "Work", connectionId, action: write ? "share_file" : "list_files",
+        params: write ? { fileId: "doc", email: "recipient@example.test", role: "reader" } : {},
+      }),
+    });
+    const first = await connect("first");
+    const second = await connect("second");
+    expect((await request(false)).status).toBe(409);
+    fetcher.mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }));
+    expect((await routes.request(`/${first.id}/refresh`, { method: "POST" })).status).toBe(409);
+    expect((await db.listConnectedServices(owner)).map(row => row.id)).toEqual([second.id]);
+    fetcher.mockClear().mockImplementation(async () => Response.json({ files: [] }));
+    expect.soft((await request(false)).status).toBe(409);
+    expect.soft((await request(true)).status).toBe(409);
+    expect((await request(false, first.id)).ok).toBe(false);
+    expect.soft(fetcher.mock.calls.length).toBe(0);
+    expect.soft(await (await routes.request("/")).json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first.id, status: "reconnect_required" }),
+      expect.objectContaining({ id: second.id, status: "active" }),
+    ]));
+    expect((await request(false, second.id)).status).toBe(200);
+    expect((await connect("first")).id).toBe(first.id);
+  });
+
   it("keeps a saved Drive label ambiguous when retiring one of its accounts", async () => {
     await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_previous",
       accountLabel: "Work", accountEmail: "previous@example.test", scopes: [] });
