@@ -9,6 +9,8 @@ export interface ConnectedService {
   status: string;
   connected_at: string;
   connection_method?: GmailConnectionMethod;
+  outlook_connection?: "matrix" | "legacy";
+  outlook_authorization_id?: string;
 }
 
 /** Only fixed backend contracts get an explanatory partial-service notice. */

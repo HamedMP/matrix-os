@@ -34,6 +34,8 @@ export interface ConnectedIntegration {
   accountEmail: string | null;
   status: string;
   connectedAt: string;
+  outlookConnection?: "matrix" | "legacy";
+  outlookAuthorizationId?: string;
   connectionMethod?: GmailConnectionMethod;
 }
 
@@ -141,8 +143,13 @@ export function parseConnectedIntegrations(value: unknown): ConnectedIntegration
     const status = asTrimmedString(record.status, 32) ?? "active";
     const connectedAt = asTrimmedString(record.connected_at, 64) ?? "";
     const connectionMethod = parseIntegrationConnectionMethod(service, record.connection_method);
+    const outlookConnection = record.outlook_connection;
+    const outlookAuthorizationId = record.outlook_authorization_id;
     out.push({ id, service, accountLabel, accountEmail, status, connectedAt,
-      ...(connectionMethod ? { connectionMethod } : {}) });
+      ...(connectionMethod ? { connectionMethod } : {}),
+      ...(outlookConnection === "matrix" || outlookConnection === "legacy" ? { outlookConnection } : {}),
+      ...(outlookConnection === "matrix" && isValidConnectionId(outlookAuthorizationId) ? { outlookAuthorizationId } : {}),
+    });
   }
   return out;
 }
@@ -198,4 +205,18 @@ export function parseIntegrationAttemptStatus(value: unknown): IntegrationAttemp
 
 export function isCompletedIntegrationAttempt(receipt: IntegrationAttemptStatus, service: string, connections: readonly IntegrationConnectionSnapshot[]): boolean {
   return receipt.status === "succeeded" && connections.some(connection => connection.id === receipt.accountId && connection.service === service && connection.status === "active");
+}
+
+export function isMatrixOutlookConsentUrl(service: string, rawUrl: string, appUrl?: string): boolean {
+  if (service !== "microsoft_outlook" && service !== "microsoft_outlook_calendar") return false;
+  try {
+    const url = new URL(rawUrl);
+    const states = url.searchParams.getAll("state");
+    const app = new URL(appUrl || "https://app.matrix-os.com");
+    return app.protocol === "https:" && url.origin === app.origin && url.pathname === "/api/integrations/outlook/oauth/authorize"
+      && !url.username && !url.password && !url.hash && states.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(states[0] ?? "");
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
 }

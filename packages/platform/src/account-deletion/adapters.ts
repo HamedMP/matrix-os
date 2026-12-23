@@ -277,7 +277,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
             if (!await options.nativeGmail!.revoke({ userId: user.id, connectionId: row.id })) throw new Error('Gmail cleanup unavailable');
           }
           if ((services.rows.length !== native.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
-          if (options.pipedream && (services.rows.length || user.pipedream_external_id)) {
+          if (options.pipedream) {
             const accounts = await options.pipedream.listAccounts(user.pipedream_external_id ?? user.id);
             if (accounts.length > 1000) throw new Error('Integration cleanup capacity exceeded');
             const ids = [...new Set(accounts.map((account) => account.id))];

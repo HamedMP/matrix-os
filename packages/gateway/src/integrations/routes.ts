@@ -1,7 +1,7 @@
 import { createOutlookBrowserRoutes } from "./outlook/browser-routes.js";
 import type { OutlookRuntime } from "./outlook/runtime.js";
 import { isOutlookService } from "./outlook/oauth.js";
-import { isNativeOutlookConnection } from "./outlook/store.js";
+import { isNativeOutlookConnection, outlookConnectionMetadata } from "./outlook/store.js";
 import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { createPostHogConsentRoutes } from "./posthog-consent-routes.js";
@@ -447,7 +447,10 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       db.listConnectedServices(userId),
       mcpPresetBroker?.listConnections(userId) ?? [],
     ]);
-    return [...saved, ...managed].map(projectConnectedAccount);
+    return [...saved, ...managed].map(connection => ({
+      ...projectConnectedAccount(connection),
+      ...(outlook ? outlookConnectionMetadata(connection) : {}),
+    }));
   }
 
   app.get("/", async (c) => {

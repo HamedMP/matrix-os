@@ -1,3 +1,4 @@
+import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
 // Self-contained desktop settings section for third-party integrations.
 // Data flows through the gateway proxy routes /api/integrations* (see
 // features/integrations/integrations-store.ts). Connect opens the OAuth
@@ -76,7 +77,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const cancelPollRef = useRef<(() => void) | null>(null);
-  const previousConnectionsRef = useRef<ConnectedIntegration[] | null>(null);
+  const consentRef = useRef<{ matrixOwned: boolean; isLanded: () => boolean } | null>(null);
   const connectAttemptRef = useRef(0);
   const receiptRef = useRef<string | null>(null);
   const disconnectAttemptRef = useRef(0);
@@ -88,7 +89,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     disconnectAttemptRef.current += 1;
     cancelPollRef.current?.();
     cancelPollRef.current = null;
-    previousConnectionsRef.current = null;
+    consentRef.current = null;
     receiptRef.current = null;
     connectInFlight.current = false;
     setConnectingService(null);
@@ -120,7 +121,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     connectAttemptRef.current += 1;
     useIntegrations.getState().cancelPendingRefresh();
     receiptRef.current = null;
-    previousConnectionsRef.current = null;
+    consentRef.current = null;
     connectInFlight.current = false;
     cancelConnectPoll();
     setConnectingService(null);
@@ -132,7 +133,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     void useIntegrations.getState().refresh(api);
   };
 
-  const handleConnect = async (serviceId: string, connectionMethod?: GmailConnectionMethod): Promise<void> => {
+  const handleConnect = async (serviceId: string, connectionMethod?: GmailConnectionMethod, connectionId?: string): Promise<void> => {
     if (!api || connectingService || connectInFlight.current) return;
     connectInFlight.current = true;
     const attempt = ++connectAttemptRef.current;
@@ -142,11 +143,11 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     setManualNote(null);
     setConnectingService(serviceId);
     const previousConnections = useIntegrations.getState().connections.map(connection => ({ ...connection }));
-    previousConnectionsRef.current = previousConnections;
+    const previousAccount = previousConnections.find(connection => connection.id === connectionId);
 
     receiptRef.current = null;
     let receiptId: string | undefined;
-    const url = await useIntegrations.getState().startConnect(serviceId, api, connectionMethod, response => { receiptId = response.attemptId; });
+    const url = await useIntegrations.getState().startConnect(serviceId, api, connectionMethod, response => { receiptId = response.attemptId; }, connectionId);
     if (isCurrentAttempt()) receiptRef.current = receiptId ?? null;
     if (isCurrentAttempt()) connectInFlight.current = false;
     if (!isCurrentAttempt()) return;
@@ -154,7 +155,18 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
       settleConnect();
       return;
     }
+    let matrixOwned = false;
     try {
+      if (new URL(url).pathname === "/api/integrations/outlook/oauth/authorize") {
+        const preview = await invoke("app:get-preview", {});
+        if (!isCurrentAttempt()) return;
+        matrixOwned = isMatrixOutlookConsentUrl(serviceId, url, preview?.browserOrigin ?? import.meta.env.VITE_MATRIX_APP_ORIGIN);
+        if (!matrixOwned) {
+          useIntegrations.getState().showError(GENERIC_ERROR);
+          settleConnect();
+          return;
+        }
+      }
       await invoke("shell:open-external", { url });
     } catch (err: unknown) {
       if (!isCurrentAttempt()) return;
@@ -166,9 +178,17 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
     if (!isCurrentAttempt()) return;
 
     let receipt: IntegrationAttemptStatus = { status: "pending" };
-    const isLanded = () => receiptId
-      ? isCompletedIntegrationAttempt(receipt, serviceId, useIntegrations.getState().connections)
-      : hasCompletedIntegrationConnection(previousConnections, serviceId, useIntegrations.getState().connections);
+    const isLanded = () => {
+      const current = useIntegrations.getState().connections;
+      if (receiptId) return isCompletedIntegrationAttempt(receipt, serviceId, current);
+      if (!connectionId) return hasCompletedIntegrationConnection(previousConnections, serviceId, current);
+      return current.some(connection => connection.service === serviceId && connection.status === "active"
+        && connection.id === connectionId && connection.outlookConnection === "matrix"
+        && (previousAccount?.outlookConnection !== "matrix"
+          || (previousAccount.outlookAuthorizationId ?? previousAccount.connectedAt)
+            !== (connection.outlookAuthorizationId ?? connection.connectedAt)));
+    };
+    consentRef.current = { matrixOwned, isLanded };
 
     cancelConnectPoll();
     cancelPollRef.current = startConnectPoll({
@@ -189,7 +209,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
           }
           return;
         }
-        const result = await useIntegrations.getState().syncNow(api, serviceId);
+        const result = await useIntegrations.getState().syncNow(api, serviceId, matrixOwned);
         // A superseded tick means the user changed account/computer; stop
         // polling rather than keep asking on behalf of the previous one.
         if (result === "superseded") cancelConnectPoll();
@@ -230,11 +250,11 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
         } else setManualNote("Not connected yet — finish the sign-in in your browser, then try again.");
         return;
       }
-      const result = await useIntegrations.getState().syncNow(api, connectingService);
+      const consent = consentRef.current;
+      if (!consent) return;
+      const result = await useIntegrations.getState().syncNow(api, connectingService, consent.matrixOwned);
       if (!isCurrentAttempt()) return;
-      const landed = previousConnectionsRef.current !== null && hasCompletedIntegrationConnection(
-        previousConnectionsRef.current, connectingService, useIntegrations.getState().connections,
-      );
+      const landed = consent.isLanded();
       if (landed) {
         settleConnect();
         return;
@@ -298,6 +318,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true }: In
               disabled={connectingService !== null}
               connectDisabled={connectingService !== null || !available.some(app => app.id === service.id)}
               onConnect={() => { if (!isDeveloper) requestConnect(service.id); }}
+              onReconnect={target => void handleConnect(target.service, undefined, target.id)}
               onDisconnect={target => setConfirmId(target.id)}
               presentation={isDeveloper ? developer : undefined} />
           );

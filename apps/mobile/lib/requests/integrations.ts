@@ -1,5 +1,6 @@
 import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
+import { isMatrixOutlookConsentUrl } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
@@ -41,6 +42,7 @@ const ConnectedIntegrationWireSchema = z.object({
   status: z.string().min(1).max(32),
   connected_at: z.string().min(1).max(64),
   last_used_at: z.string().max(64).nullable().optional(),
+  outlook_connection: z.enum(["matrix", "legacy"]).optional(),
   connection_method: z.unknown().optional(),
 }).transform((value) => {
   const connectionMethod = parseIntegrationConnectionMethod(value.service, value.connection_method);
@@ -52,6 +54,7 @@ const ConnectedIntegrationWireSchema = z.object({
     status: value.status,
     connectedAt: value.connected_at,
     lastUsedAt: value.last_used_at ?? null,
+    ...(value.outlook_connection ? { outlookConnection: value.outlook_connection } : {}),
     ...(connectionMethod ? { connectionMethod } : {}),
   };
 });
@@ -171,7 +174,7 @@ export async function fetchGmailConnectionOptions(clerkToken: RequestToken, comp
     : GmailConnectionOptionsSchema.parse(await response.json()));
 }
 
-export interface IntegrationConnectOptions { connectionMethod?: GmailConnectionMethod; label?: string; onAttempt?: (attemptId: string) => void }
+export interface IntegrationConnectOptions { connectionId?: string; connectionMethod?: GmailConnectionMethod; label?: string; onAttempt?: (attemptId: string) => void }
 
 export async function createIntegrationConnectUrl(
   clerkToken: RequestToken,
@@ -180,7 +183,8 @@ export async function createIntegrationConnectUrl(
   options: IntegrationConnectOptions = {},
 ): Promise<string> {
   assertNativeCallbackTarget();
-  if (!SERVICE_ID.test(serviceId)) throw new Error(INTEGRATION_CONNECT_ERROR);
+  const { connectionId } = options;
+  if (!SERVICE_ID.test(serviceId) || (connectionId && !CONNECTION_ID.test(connectionId))) throw new Error(INTEGRATION_CONNECT_ERROR);
   if (options.connectionMethod && (serviceId !== "gmail" || !GmailConnectionMethodSchema.safeParse(options.connectionMethod).success)) throw new Error(INTEGRATION_CONNECT_ERROR);
   const label = options.label?.trim();
   if (label && label.length > 100) throw new Error(INTEGRATION_CONNECT_ERROR);
@@ -196,6 +200,7 @@ export async function createIntegrationConnectUrl(
       redirectUri: MOBILE_INTEGRATIONS_REDIRECT_URI,
       ...(options.connectionMethod ? { connectionMethod: options.connectionMethod } : {}),
       ...(label ? { label } : {}),
+      ...(connectionId ? { connectionId } : {}),
     }),
   }, async (result) => {
     const data: unknown = await result.json();
@@ -204,7 +209,8 @@ export async function createIntegrationConnectUrl(
     }
     if (!result.ok) throw new Error(INTEGRATION_CONNECT_ERROR);
     return ConnectIntegrationResponseSchema.refine(response =>
-      response.service === serviceId && isTrustedConnectUrl(response.url, serviceId)).parse(data);
+      response.service === serviceId && (isMatrixOutlookConsentUrl(serviceId, response.url, HOSTED_GATEWAY_URL)
+        || (!connectionId && isTrustedConnectUrl(response.url, serviceId)))).parse(data);
   });
   if (response === FIGMA_DISCONNECT_REQUIRED) throw new FigmaConnectionError(FIGMA_DISCONNECT_REQUIRED);
   if (response.attemptId) options.onAttempt?.(response.attemptId);

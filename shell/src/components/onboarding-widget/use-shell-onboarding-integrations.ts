@@ -6,6 +6,7 @@ import {
   isCompletedIntegrationAttempt,
   parseIntegrationAttemptStatus,
   parseIntegrationConnectResponse,
+  isMatrixOutlookConsentUrl,
   type AvailableIntegration,
   type ConnectedIntegration,
   type OnboardingWidgetEvent,
@@ -240,6 +241,10 @@ export function useShellOnboardingIntegrations(
       if (!isCurrent()) { popup.close(); return; }
       if (!started) throw new Error("InvalidConsentResponse");
       const { url, attemptId } = started;
+      const matrixConsent = isMatrixOutlookConsentUrl(serviceId, url, process.env.NEXT_PUBLIC_MATRIX_APP_URL);
+      if (new URL(url).pathname === "/api/integrations/outlook/oauth/authorize" && !matrixConsent) {
+        throw new Error("InvalidConsentResponse");
+      }
       popup.opener = null;
       popup.location.href = url;
       let completed = false;
@@ -269,7 +274,9 @@ export function useShellOnboardingIntegrations(
             completed = isCompletedIntegrationAttempt(receipt, serviceId, next);
             return;
           }
-          const synced = parseConnectedIntegrations(await readJson(fetchFn, `${gatewayUrl}/api/integrations/sync`, { method: "POST" }));
+          const synced = parseConnectedIntegrations(await readJson(
+            fetchFn, `${gatewayUrl}/api/integrations${matrixConsent ? "" : "/sync"}`, { method: matrixConsent ? "GET" : "POST" },
+          ));
           if (!isCurrent()) return;
           applyConnections(synced);
           completed = hasCompletedIntegrationConnection(previousConnections, serviceId, synced);
