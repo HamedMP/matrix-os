@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+import { INTEGRATION_CUTOVER_REASONS } from '../../packages/platform/src/integration-cutover-readiness.js';
 
 const workflow = parse(readFileSync('.github/workflows/platform-cloud-run.yml', 'utf8'));
 const steps = workflow.jobs.deploy.steps as { name: string; run?: string }[];
@@ -163,32 +164,77 @@ describe('Custom MCP Cloud Run deployment', () => {
     }
   });
 
+  const cutoverCheck = () => step('Smoke candidate revision').split('"$CANDIDATE_URL/vps/storage-check" >/dev/null')[1]
+    ?.split('if [ "$MATRIX_PUBLIC_SITES_ENABLED"')[0];
+  const runCutover = (body: string, code = 0) => spawnSync('bash', ['-c', `
+    set -euo pipefail
+    curl() {
+      [[ "$*" == *"--fail-with-body"* && "$*" == *"--max-time 20"* && "$*" == *"Authorization: Bearer fixture"* ]] || return 2
+      [[ "$*" == *"https://candidate.example/api/operator/launch-readiness?check=integration-cutover" ]] || return 3
+      printf '%s' "$BODY"
+      return "$CODE"
+    }
+    ${cutoverCheck()}
+  `], { encoding: 'utf8', env: { PATH: process.env.PATH, CANDIDATE_URL: 'https://candidate.example',
+    CANDIDATE_REVISION: 'matrix-123', platform_secret: 'fixture', BODY: body, CODE: String(code) } });
+  const cutoverFailed = 'Candidate integration cutover check failed. Traffic remains unchanged.';
+
   it('refuses an unavailable replacement, wrong revision or failed cutover check before promotion', () => {
-    const smoke = step('Smoke candidate revision');
-    const check = smoke.split('"$CANDIDATE_URL/vps/storage-check" >/dev/null')[1]
-      ?.split('if [ "$MATRIX_PUBLIC_SITES_ENABLED"')[0];
-    expect(check).toContain('/api/operator/launch-readiness?check=integration-cutover');
+    expect(cutoverCheck()).toContain('/api/operator/launch-readiness?check=integration-cutover');
     expect(steps.findIndex(s => s.name === 'Smoke candidate revision'))
       .toBeLessThan(steps.findIndex(s => s.name === 'Deploy production-role revision'));
-    const run = (body: string, code = 0) => spawnSync('bash', ['-c', `
-      set -euo pipefail
-      curl() {
-        [[ "$*" == *"--fail"* && "$*" == *"--max-time 20"* && "$*" == *"Authorization: Bearer fixture"* ]] || return 2
-        [[ "$*" == *"https://candidate.example/api/operator/launch-readiness?check=integration-cutover" ]] || return 3
-        printf '%s' "$BODY"
-        return "$CODE"
-      }
-      ${check}
-    `], { encoding: 'utf8', env: { PATH: process.env.PATH, CANDIDATE_URL: 'https://candidate.example',
-      CANDIDATE_REVISION: 'matrix-123', platform_secret: 'fixture', BODY: body, CODE: String(code) } });
     const ready = '{"status":"ok","revision":"matrix-123"}';
-    expect(run(ready).status).toBe(0);
-    expect(run(ready, 22).status).not.toBe(0);
-    for (const response of ['', '{}', ready + ready, ready.replace('123', '122'), ready.replace('ok', 'missing')]) {
-      const failure = run(response);
-      expect(failure.status).not.toBe(0);
+    const passed = runCutover(ready);
+    expect(passed.status).toBe(0);
+    expect(passed.stdout + passed.stderr).toBe('');
+    for (const [response, code] of [[ready, 22], [ready, 28], ['', 0], ['{}', 0], [ready + ready, 0],
+      [ready.replace('123', '122'), 0], [ready.replace('ok', 'missing'), 0]] as const) {
+      const failure = runCutover(response, code);
+      expect(failure.status).toBe(1);
+      expect(failure.stderr).toContain(cutoverFailed);
       expect(failure.stderr + failure.stdout).not.toContain('fixture');
     }
+  });
+
+  it('names listed cutover reasons and the Figma setting, and never echoes the reply', () => {
+    const failed = (reasons: unknown) => runCutover(JSON.stringify({ error: 'Launch readiness unavailable', reasons }), 22);
+    const figma = failed(['figma_client_not_configured']);
+    expect(figma.status).toBe(1);
+    expect(figma.stderr).toContain(cutoverFailed);
+    for (const text of ['figma_client_not_configured', 'FIGMA_OAUTH_CLIENT_ID', 'GitHub production environment', 'figma-oauth-client-secret']) {
+      expect(figma.stderr).toContain(text);
+    }
+    for (const reason of INTEGRATION_CUTOVER_REASONS) {
+      const result = failed([reason]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(reason);
+      expect(result.stderr).not.toMatch(/unrecognised|did not report/);
+    }
+    expect(failed(['routes_not_mounted', 'posthog_eu_not_configured']).stderr)
+      .toMatch(/routes_not_mounted[\s\S]*posthog_eu_not_configured/);
+    const secret = 'user_2PrivateOwner';
+    for (const [result, note] of [
+      [failed([secret, 'figma_client_not_configured']), 'FIGMA_OAUTH_CLIENT_ID'],
+      [failed([secret.toLowerCase()]), 'unrecognised'],
+      [failed(['user_privateowner', 'routes_not_mounted']), 'routes_not_mounted'],
+      [failed(['figma_client_not_configured\nuser_2privateowner']), 'unrecognised'],
+      [failed([{ code: secret }]), 'unrecognised'],
+      [failed(secret), 'did not report'],
+      [failed(Array(20).fill(secret)), 'unrecognised'],
+      [runCutover(JSON.stringify({ reasons: ['routes_not_mounted'], padding: secret.repeat(200) }), 22), 'did not report'],
+      [runCutover(`<html>${secret}</html>`, 22), 'did not report'],
+      [runCutover('', 28), 'did not report'],
+    ] as const) {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(cutoverFailed);
+      expect(result.stderr).toContain(note);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).not.toMatch(/privateowner/i);
+    }
+    expect(failed([secret, 'figma_client_not_configured']).stderr).toContain('unrecognised');
+    expect(failed(['figma_client_not_configured\nuser_2privateowner']).stderr).not.toContain('FIGMA_OAUTH_CLIENT_ID');
+    expect(runCutover(JSON.stringify({ reasons: ['routes_not_mounted'], padding: secret.repeat(200) }), 22).stderr)
+      .not.toContain('routes_not_mounted');
   });
 
   it('allows dynamic OAuth registration without a static client ID', () => {

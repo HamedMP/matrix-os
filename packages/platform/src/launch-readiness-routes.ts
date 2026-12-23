@@ -2,15 +2,18 @@ import { Hono } from 'hono';
 import { z } from 'zod/v4';
 import { timingSafeTokenEquals } from './platform-token.js';
 import type { LaunchReadinessService } from './launch-readiness.js';
+import { INTEGRATION_CUTOVER_REASONS, type IntegrationCutoverResult } from './integration-cutover-readiness.js';
 
 const CutoverCheck = z.tuple([z.literal('integration-cutover')]);
 const Revision = z.string().max(63).regex(/^[a-z][a-z0-9-]*-[a-z0-9]+$/);
+const CutoverResult = z.object({ ready: z.boolean(), reasons: z.array(z.unknown()).max(INTEGRATION_CUTOVER_REASONS.length * 2) });
+const UNAVAILABLE = { error: 'Launch readiness unavailable' } as const;
 
 export function createLaunchReadinessRoutes(options: {
   service: LaunchReadinessService;
   platformSecret: string;
   revision?: string;
-  checkIntegrationCutover?: () => Promise<boolean>;
+  checkIntegrationCutover?: () => Promise<IntegrationCutoverResult>;
 }): Hono {
   const app = new Hono();
 
@@ -26,15 +29,27 @@ export function createLaunchReadinessRoutes(options: {
     const check = c.req.queries('check');
     if (check !== undefined) {
       c.header('Cache-Control', 'no-store');
+      if (!CutoverCheck.safeParse(check).success) return c.json(UNAVAILABLE, 503);
       const revision = Revision.safeParse(options.revision);
+      let result: z.infer<typeof CutoverResult> | undefined;
       try {
-        if (CutoverCheck.safeParse(check).success && revision.success && await options.checkIntegrationCutover?.() === true) {
-          return c.json({ status: 'ok', revision: revision.data });
-        }
+        const parsed = CutoverResult.safeParse(await options.checkIntegrationCutover?.());
+        if (parsed.success) result = parsed.data;
+        else console.error('[launch-readiness] Integration cutover check returned no result');
       } catch (error: unknown) {
         console.error('[launch-readiness] Integration cutover check failed', error instanceof Error ? error.name : 'UnknownError');
       }
-      return c.json({ error: 'Launch readiness unavailable' }, 503);
+      if (!result) return c.json(UNAVAILABLE, 503);
+      const reported = result.reasons;
+      // Only the operator reaches this point; it gets fixed codes from the closed list and nothing else.
+      const reasons = INTEGRATION_CUTOVER_REASONS.filter(reason =>
+        reason === 'revision_unavailable' ? !revision.success : reported.includes(reason));
+      if (revision.success && result.ready && reported.length === 0) {
+        return c.json({ status: 'ok', revision: revision.data });
+      }
+      if (reasons.length === 0) return c.json(UNAVAILABLE, 503);
+      console.error('[launch-readiness] Integration cutover not ready:', reasons.join(','));
+      return c.json({ ...UNAVAILABLE, reasons }, 503);
     }
 
     try {
