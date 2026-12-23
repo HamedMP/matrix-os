@@ -22,7 +22,7 @@ Principles, in order of priority:
 6. **Every change is a revision.** Each patch is stored with its inverse, so undo and restore always work, at every rung of the ladder.
 7. **Beautiful by default, not by force.** Blocks read theme tokens, layouts snap to a spacing scale and charts follow the data shape. These are defaults Matrix follows when it generates. When the owner explicitly asks for something that breaks a taste rule, Matrix does it and says which rule it set aside.
 
-**Done means:** a new owner starts on an empty board, says what they want, and within 30 seconds sees a working view built from real data. They can change any part, including Matrix's own screens and blocks, by selecting it and talking. The Web Desktop and Web Canvas presentations, the Chats app, bots, Settings and the default apps can all be expressed as views the owner can reshape.
+**Done means:** a new owner starts on an empty board, says what they want, and within 30 seconds sees a working view built from real data. They can change any part, including Matrix's own screens and blocks, by selecting it and talking. The Web Desktop and Web Canvas presentations, the Chats app, bots and the default apps can all be expressed as views the owner can reshape. Settings stays the classic Settings window.
 
 ## The change ladder
 
@@ -33,7 +33,7 @@ Every request lands on the lowest rung that can satisfy it. Matrix climbs on its
 | 1 · Tune | Copy, props, theme tokens, the composer's look and position | Patch `props` or the space's `theme` and `composer` | "Make it warmer", "Move the composer to the left" |
 | 2 · Compose | Which blocks, their layout, sources, bindings and actions | JSON patch on the view | "Group agents by project and put PRs on the right" |
 | 3 · Make a block | A new block that does not exist yet | The kernel writes a sandboxed block with its own manifest; it joins the owner's catalog and is used like any other block from then on | "A radial clock that shows my meetings as arcs" |
-| 4 · Fork | Any built-in: a prebuilt block, a starter space, Chats, Settings, context menus, status labels | Copy the built-in into an owner-owned version, then change it at rung 1 to 3 | "Change how every table looks", "Add a Mute entry to the menu" |
+| 4 · Fork | Any built-in: a prebuilt block, a starter space, Chats, context menus, status labels | Copy the built-in into an owner-owned version, then change it at rung 1 to 3 | "Change how every table looks", "Add a Mute entry to the menu" |
 
 Rules:
 
@@ -48,7 +48,7 @@ These are the only parts the owner cannot remove. They can be restyled, moved an
 | Part | Why it is protected | What the owner can change |
 | --- | --- | --- |
 | A way to talk to Matrix (the composer) | Without it the owner cannot change anything else, including undoing a mistake | Look, size, position, resting state, voice mode, model, collapsing it to a small orb. It cannot be hidden entirely and no view may draw a copy |
-| The system button: one host control that opens Settings (all of it, including AI providers, accounts and billing) and switches between Desktop, Canvas and Blackboard | The owner must always reach Settings, for example to connect an AI subscription before the composer can work, and must always be able to leave the blackboard | Look, size and position. It cannot be hidden, and no view may draw a copy. Its menu grows with host features (Versions, safe mode) |
+| The system button: one host control that opens the classic Settings window (all of it, including AI providers, accounts and billing) and switches between Desktop, Canvas and Blackboard | The owner must always reach Settings, for example to connect an AI subscription before the composer can work, and must always be able to leave the blackboard | Look, size and position. It cannot be hidden, and no view may draw a copy. Its menu grows with host features (Versions, safe mode) |
 | Trust prompts: command approvals, decision gates, permission and install review, "Ask before commands" | A view that could draw these could trick the owner into approving something | Theme tokens apply. Layout, wording of the risk and the buttons that answer stay host-drawn |
 | Recovery: undo, Versions, safe mode | The owner must always be able to get back from any change | Where Versions opens, its theme. Safe mode cannot be disabled |
 | Credential and money screens in Settings: sign-in, sessions, tokens, app permissions, AI provider accounts and keys, plan and payment, delete account | They hold secrets or move money, so a reshaped or forked view must not be able to draw them | Theme tokens apply; the owner can place links to them anywhere in their views |
@@ -204,7 +204,7 @@ The first release ships these 116 blocks. Names match the labels on the System p
 | Charts (13) | `chart.line`, `chart.area`, `chart.bar`, `chart.stacked`, `chart.rank`, `chart.donut`, `chart.funnel`, `chart.spark`, `chart.heatmap`, `chart.ring`, `chart.bullet`, `chart.scatter`, `chart.number` (a single animated figure) |
 | Chat (10) | `chat.thread`, `chat.message`, `chat.tool`, `chat.thinking`, `chat.suggestions`, `chat.approval`, `chat.ask`, `chat.artifact`, `chat.header`, `chat.list` |
 | Agents and bots (5) | `agent.card`, `agent.board`, `agent.status`, `bot.card`, `routine.card` |
-| Apps and navigation (12) | `app.tile`, `app.live`, `app.shelf`, `app.grid`, `app.window`, `nav.rail`, `nav.tabs`, `nav.segmented`, `nav.spaces`, `command.palette`, `toast`, `notification.list` |
+| Apps and navigation (13) | `app.tile`, `app.live`, `app.shelf`, `app.grid`, `app.folder` (a named folder that opens to show the apps inside; added 2026-12-18 from an owner request), `app.window`, `nav.rail`, `nav.tabs`, `nav.segmented`, `nav.spaces`, `command.palette`, `toast`, `notification.list` |
 | Inputs (14) | `button`, `chip`, `switch`, `checkbox`, `radio`, `select`, `color`, `stepper`, `input.text`, `input.area`, `search`, `slider`, `date`, `form` |
 | Code and system (8) | `terminal`, `code`, `diff`, `files.tree`, `worktree.list`, `preview`, `integration.card`, `usage.meter` |
 
@@ -508,7 +508,7 @@ Everything the current shell shows can be expressed as a view spec. This is the 
 | Terminal | Panel view | `terminal` | `terminal.*` operations already exist |
 | Files | Panel view | `files.tree`, `preview` | None |
 | Notifications | Host layer plus an optional view | `toast` (host), `notification.list` | None |
-| Settings | A `kind: os` view the owner can reshape | `form`, `switch`, `select`, `keyvalue` | Security, account, billing, AI providers and keys, and recovery stay host-drawn (protected core); everything else is a view |
+| Settings | Not a view: the system button opens the classic Settings window (Web's Settings dialog, Electron Desktop's Settings) | None | None |
 | Publishing (`app-sites`) | `POST /api/blackboard/views/:id/publish` | `preview`, `keyvalue` | Server-side render of views |
 | Mobile (`apps/mobile`) | Out of scope for this spec | Blocks still work at phone width | A later spec decides how Web Mobile and Native Mobile render views |
 
@@ -631,7 +631,7 @@ matrix-os/
 4. **Compose.** Kernel tools, the skill, streaming drafts, ask and stop. Gate: the 50 eval prompts produce valid views, first block within 4 s on Auto, no design-rule failures in committed views.
 5. **Blackboard shell.** Empty board, composer states, selection, versions, safe mode, theme and composer changes (rung 1), and owner-made blocks (rung 3). Gate: a new owner goes from empty board to a working view in under 30 s; a request no block can meet produces a new owner-made block that renders in the sandbox with the owner's theme; and every composer state on the canvas exists in the product.
 6. **Rebuild today and Electron Desktop.** Web Desktop and Web Canvas as starter spaces; the blackboard in Electron Desktop from the shared blocks and host; Chats as a chat view; five suggested apps as gallery specs. Gate: the table in the section above has no open gaps (mobile row excepted), and Web Desktop, Web Canvas and Electron Desktop pass the surface matrix with matching behaviour.
-7. **Forks, remaining blocks, critic and publishing.** Rung 4 of the change ladder, including forking Settings, Chats and context menus. Gate: an owner can fork any built-in block and switch every use to it in one revision; safe mode recovers from a broken owner-made block; published views pass the contrast check.
+7. **Forks, remaining blocks, critic and publishing.** Rung 4 of the change ladder, including forking Chats and context menus. Gate: an owner can fork any built-in block and switch every use to it in one revision; safe mode recovers from a broken owner-made block; published views pass the contrast check.
 
 
 ### Stacks
@@ -643,7 +643,7 @@ The stages map to six GitHub native stacks of at most 6 layers each (`docs/dev/s
 | A · foundations | 1, 2 | contracts and `expr.ts`; themes in `packages/brand`; 30 core blocks in two layers; repository, tables and mirror; routes, WebSocket and validator |
 | B · data and compose | 3, 4 | App OS operations in two layers; kernel tools; `matrix-blackboard` skill and evals |
 | C · blackboard presentation | 5 | flag and presentation switch; host layer and composer; renderer and selection; versions, safe mode and rung 1; owner-made blocks (rung 3) |
-| D · rebuild today | 6 | starter spaces; Chats as a view; Settings as a view; Electron Desktop in two layers; suggested apps |
+| D · rebuild today | 6 | starter spaces; Chats as a view; Electron Desktop in two layers; suggested apps |
 | E · change everything | 7 | forks (rung 4); critic; publishing views, blocks and spaces |
 | F · remaining blocks | 7 | the rest of the catalog by category, beside D and E |
 
@@ -677,7 +677,8 @@ The stages map to six GitHub native stacks of at most 6 layers each (`docs/dev/s
 - **Owner-made blocks ship with the blackboard** (2026-12-15, Nima): rung 3 is part of stage 5, so the first release can already make new blocks. Forking built-ins (rung 4) stays in stage 7.
 - **Empty first board** (2026-12-15, Nima): a new owner lands on an empty board with the composer and three quiet suggestions; starter spaces (Desktop, Canvas, Daybook, Orbit) are offered among the suggestions, one tap each.
 - **Always-present system button** (2026-12-15, Nima): Settings and view switching stay reachable from the blackboard even though Settings is not part of a view, so the owner can connect an AI subscription or leave at any time.
-- **Settings is a view with a protected part** (2026-12-15, Nima): security, account, billing, AI providers and keys, and recovery stay host-drawn; the rest of Settings is a view the owner can reshape.
+- ~~**Settings is a view with a protected part**~~ (2026-12-15, Nima), replaced 2026-12-18: the Blackboard-only Settings panel could not be closed and duplicated Settings.
+- **Settings opens the classic Settings window** (2026-12-18, Nima): the system button's Settings opens the same Settings window Desktop opens, on Web and Electron Desktop, and nothing else. There is no Settings view, no `builtin:settings` template and no host-drawn Settings panel. Settings copies made before this stay the owner's data and are no longer opened.
 - **Gallery publishing** (2026-12-15, Nima): owners can publish single views, owner-made blocks and whole spaces; only design and bindings travel, never data.
 - **Web first, then Electron Desktop, no mobile** (2026-12-15, Nima): build and test on Web Desktop and Web Canvas first, then bring the same blocks and host to Electron Desktop and keep both in sync. Web Mobile and Native Mobile are out of scope for this spec.
 - **Reuse Matrix provider routing for compose** (2026-12-15, Nima): compose uses the owner's own subscription (ChatGPT, Claude) connected in Settings or the Matrix AI gateway (currently Bedrock), through the same routing, budgets and holds as Chat. No new model or credit system.

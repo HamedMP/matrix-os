@@ -207,7 +207,7 @@ Derived from spec.md → Purpose, Done means, and Decisions.
 - [ ] T093 [P] [US3] D2: write failing tests in `tests/blackboard/chats-view.test.tsx`: the `kind: chat` view streams through `chats.stream`, approvals route through the host prompt, the composer is the thread's input
 - [ ] T094 [US3] D2: implement `chat.header`, `chat.tool`, `chat.thinking`, `chat.approval`, `chat.ask`, `chat.artifact`, `chat.list`, `nav.rail` in `packages/blocks/src/{chat,nav}/` and the default Chats view in `home/shell-templates/chats.json`
 - [ ] T095 [P] [US3] D3: write failing tests in `tests/blackboard/settings-view.test.tsx`: security, account, billing, AI providers and keys, and recovery render host-drawn and cannot be replaced by a view node; the rest is a view
-- [ ] T096 [US3] D3: implement `switch`, `select`, `checkbox`, `radio` in `packages/blocks/src/input/` and the Settings view with host-drawn sections in `shell/src/blackboard/settings/`
+- [ ] T096 [US3] D3: implement `switch`, `select`, `checkbox`, `radio` in `packages/blocks/src/input/` (the Settings view this task first named was dropped 2026-12-18: the system button opens the classic Settings window)
 - [ ] T097 [P] [US3] D4: write failing parity tests in `tests/blackboard/electron-parity.test.tsx` comparing Web and Electron for the US1 journey
 - [ ] T098 [US3] D4: implement the blackboard presentation in `desktop/src/renderer/src/blackboard/`, moving any code both need into `packages/ui`
 - [ ] T099 [US3] D5: bring owner-made blocks, Versions and safe mode to `desktop/src/renderer/src/blackboard/` and extend the parity tests to US2
