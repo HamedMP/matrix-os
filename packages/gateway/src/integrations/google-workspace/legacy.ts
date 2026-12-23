@@ -1,3 +1,4 @@
+import { resolveIntegrationConnection } from "../connection-selection.js";
 import type { GoogleWorkspaceRuntime } from "./runtime.js";
 import { GOOGLE_WORKSPACE_SERVICES, isWorkspaceAccountId } from "./types.js";
 
@@ -17,6 +18,9 @@ export async function filterRetiredWorkspaceConnections<T extends Connection>(ru
 ) {
   const retired = await runtime?.legacyRetired(owner, service) ?? false;
   if (!retired) return { rows, retired, reconnect: false };
+  if (label && !connectionId && resolveIntegrationConnection(rows, service, label).kind === "ambiguous") {
+    return { rows, retired, reconnect: false };
+  }
   const legacy = (row: T) => row.service === service && !isWorkspaceAccountId(row.pipedream_account_id);
   const selectable = rows.filter(row => !legacy(row));
   const matches = (row: T) => row.service === service && (connectionId ? row.id === connectionId : !label || row.account_label === label);

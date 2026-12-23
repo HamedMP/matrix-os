@@ -96,6 +96,32 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     expect(revokeAccount).toHaveBeenCalledWith("apn_old_drive");
   });
 
+  it("keeps a saved Drive label ambiguous when retiring one of its accounts", async () => {
+    await db.connectService({ userId: owner, service: "google_drive", pipedreamAccountId: "apn_previous",
+      accountLabel: "Work", accountEmail: "previous@example.test", scopes: [] });
+    let retire = false;
+    const { routes, workspace } = fixture({ retire: () => retire });
+    const state = new URL(await workspace.start(owner, "google_drive", "Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(owner, state);
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "drive-token", refresh_token: "refresh-token",
+      expires_in: 3600, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
+    fetcher.mockResolvedValueOnce(Response.json({ sub: "provider-account", email: "current@example.test", email_verified: true }));
+    const { connection } = (await workspace.complete(state, proof, "provider-code"))!;
+    fetcher.mockClear().mockImplementation(async () => Response.json({ files: [] }));
+    const list = (connectionId?: string) => routes.request("/read-call", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "google_drive", action: "list_files", params: {}, label: "Work", connectionId }),
+    });
+    expect((await list()).status).toBe(409);
+    retire = true;
+    const blocked = await list();
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toEqual({ error: "Integration account label is ambiguous" });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect((await list(connection.id)).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a Google subject bound to one owner per service because Google revokes the project grant", async () => {
     const connect = (userId: string, service: "google_drive" | "google_calendar") => db.googleWorkspaceStore!.connect({
       owner: userId, service, subject: "same-provider-subject", email: "same@example.test", scopes: [GOOGLE_DRIVE_SCOPE],
