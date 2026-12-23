@@ -58,6 +58,23 @@ export function createGoogleWorkspaceRuntime(options: {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
   }
+  async function retireLinear(owner: string, id: string, provider: GoogleWorkspaceProvider, signal: AbortSignal,
+    disconnect = false) {
+    const read = (value: string) => WorkspaceCredentialsSchema.parse(decrypt("linear", value, owner, `grant:${id}`));
+    const revoked = new Set<string>(); // Scoped to one bounded retirement batch.
+    await store.retireLinear(owner, id, async (current, previous) => {
+      const active = read(current);
+      const old = read(previous);
+      if (!("refreshToken" in active) || !("refreshToken" in old) || !provider.oauth.revoke) throw new GoogleWorkspaceOAuthError();
+      // Do not revoke a reissued token or risk an overlapping active grant.
+      if (old.refreshToken === active.refreshToken || revoked.has(old.refreshToken)) return true;
+      if (!disconnect && old.accessToken === active.accessToken) return false;
+      signal.throwIfAborted();
+      await provider.oauth.revoke(old, signal);
+      revoked.add(old.refreshToken);
+      return true;
+    }, disconnect);
+  }
   async function requireEnabled(owner: string, service: WorkspaceOAuthService) {
     const provider = providers[service];
     if (!provider || !await isEnabled(owner, service)) throw new GoogleWorkspaceOAuthError("unavailable");
@@ -170,6 +187,13 @@ export function createGoogleWorkspaceRuntime(options: {
           encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
       };
       const connection = admit ? await admit(row.owner, persist) : await persist();
+      if (attempt.service === "linear") {
+        // Consent has committed. An outage during old-grant cleanup must not
+        // invalidate the replacement or turn a successful callback into a retry.
+        await retireLinear(row.owner, connection.id, provider, AbortSignal.timeout(10_000)).catch((error: unknown) => {
+          console.warn("[linear] Previous grant cleanup pending", error instanceof Error ? error.name : "UnknownError");
+        });
+      }
       return { connection, redirectUri: attempt.redirectUri };
     },
     async execute(owner: string, connection: Pick<ConnectedServicesTable, "id" | "user_id" | "service" | "pipedream_account_id">,
@@ -200,6 +224,7 @@ export function createGoogleWorkspaceRuntime(options: {
     },
     async revoke(owner: string, service: WorkspaceOAuthService, id: string) {
       const signal = AbortSignal.timeout(10_000);
+      if (service === "linear" && providers.linear) await retireLinear(owner, id, providers.linear, signal, true);
       const provider = providers[service];
       const row = await store.getGrant(owner, service, id);
       if (!provider || !row) return false;

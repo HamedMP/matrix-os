@@ -51,7 +51,8 @@ describe("Direct Linear through Connect Apps", () => {
     return { routes, send, runtime };
   }
 
-  async function connect({ routes, send }: ReturnType<typeof fixture>, verifyOwner = false, workspace = "workspace", redirectUri?: string) {
+  async function connect({ routes, send }: ReturnType<typeof fixture>, verifyOwner = false, workspace = "workspace",
+    redirectUri?: string, grant = { access_token: "owned-token", refresh_token: "refresh-token" }) {
     const response = await send("/connect", "POST", { service: "linear", label: fixtureLabel, redirectUri });
     expect(response.status).toBe(200);
     const { url } = await response.json();
@@ -72,7 +73,7 @@ describe("Direct Linear through Connect Apps", () => {
     const cookie = browser.headers.get("set-cookie")!.split(";", 1)[0]!;
     const callback = LINEAR_CALLBACK_PATH.slice(prefix.length) + launch.search + "&code=provider-code";
     expect((await routes.request(callback)).status).toBe(403);
-    fetcher.mockResolvedValueOnce(Response.json({ access_token: "owned-token", refresh_token: "refresh-token", expires_in: 86_400,
+    fetcher.mockResolvedValueOnce(Response.json({ ...grant, expires_in: 86_400,
       token_type: "Bearer", scope: "read write" }));
     fetcher.mockResolvedValueOnce(Response.json({ data: { ...accountResponse.data, organization: { id: workspace } } }));
     const finished = await routes.request(callback, { headers: { cookie } });
@@ -131,6 +132,166 @@ describe("Direct Linear through Connect Apps", () => {
     expect((await routes.request(`/${account.id}`, { method: "DELETE" })).status).toBe(200);
     expect(fetcher.mock.lastCall?.[0]).toBe("https://api.linear.app/oauth/revoke");
     expect(await db.listConnectedServices(owner)).toEqual([]);
+  });
+
+  function reconnect(platform: ReturnType<typeof fixture>, access: string, refresh: string) {
+    return connect(platform, false, "workspace", undefined, { access_token: access, refresh_token: refresh });
+  }
+
+  function liveRefreshTokens(...tokens: string[]) {
+    const grants = new Set(tokens);
+    fetcher.mockImplementation(async (url, options) => {
+      expect(String(url)).toBe("https://api.linear.app/oauth/revoke");
+      const form = new URLSearchParams(String(options?.body));
+      expect(form.get("token_type_hint")).toBe("refresh_token");
+      const token = form.get("token");
+      return new Response(null, { status: token && grants.delete(token) ? 200 : 400 });
+    });
+    return grants;
+  }
+
+  it("retires the replaced Linear grant and disconnects the new grant without losing the saved account", async () => {
+    const platform = fixture();
+    const grants = new Map([["refresh-token", "owned-token"], ["next-refresh", "next-access"]]);
+    fetcher.mockImplementation(async (url, options) => {
+      if (String(url) === "https://api.linear.app/oauth/revoke") {
+        const form = new URLSearchParams(String(options?.body));
+        expect(form.get("token_type_hint")).toBe("refresh_token");
+        return new Response(null, { status: grants.delete(form.get("token")!) ? 200 : 400 });
+      }
+      const access = new Headers(options?.headers).get("authorization");
+      return Array.from(grants.values()).some(token => access === `Bearer ${token}`)
+        ? Response.json(issueResponse) : new Response(null, { status: 401 });
+    });
+    const first = await connect(platform);
+    const second = await reconnect(platform, "next-access", "next-refresh");
+    expect(second.id).toBe(first.id);
+    expect([...grants.keys()]).toEqual(["next-refresh"]);
+    const saved = { service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id };
+    expect((await platform.send("/read-call", "POST", saved)).status).toBe(200);
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+    expect((await platform.send("/read-call", "POST", saved)).ok).toBe(false);
+  });
+
+  it("keeps the replacement usable through a cleanup outage and retries the earlier grant on disconnect after rotation", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    const grants = new Set(["refresh-token", "next-refresh"]);
+    let outage = true;
+    fetcher.mockImplementation(async (url, options) => {
+      const form = new URLSearchParams(String(options?.body));
+      if (String(url) === "https://api.linear.app/oauth/revoke") {
+        if (outage) return new Response(null, { status: 503 });
+        return new Response(null, { status: grants.delete(form.get("token")!) ? 200 : 400 });
+      }
+      if (String(url) === "https://api.linear.app/oauth/token") {
+        expect(form.get("grant_type")).toBe("refresh_token");
+        expect(grants.delete(form.get("refresh_token")!)).toBe(true);
+        grants.add("rotated");
+        return Response.json({ access_token: "rotated-access", refresh_token: "rotated", expires_in: 86_400,
+          token_type: "Bearer", scope: "read write" });
+      }
+      expect(new Headers(options?.headers).get("authorization")).toBe("Bearer next-access");
+      return Response.json(issueResponse);
+    });
+    const second = await reconnect(platform, "next-access", "next-refresh");
+    expect(second.id).toBe(first.id);
+    const saved = { service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id };
+    expect((await platform.send("/read-call", "POST", saved)).status).toBe(200);
+    await platform.runtime.refresh(owner, "linear", first.id);
+    expect([...grants]).toEqual(["refresh-token", "rotated"]);
+    outage = false;
+    // An independent runtime after a restart cannot rely on process memory.
+    expect((await fixture().send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect([...grants]).toEqual([]);
+  });
+
+  it("keeps the account fenced and retryable when a pending revocation fails during disconnect", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+    await reconnect(platform, "second", "next-refresh");
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(502);
+    const saved = { service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id };
+    const calls = fetcher.mock.calls.length;
+    expect((await platform.send("/read-call", "POST", saved)).ok).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+    const grants = liveRefreshTokens("refresh-token", "next-refresh");
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("defers a distinct refresh grant sharing the active access token until explicit removal", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    const grants = liveRefreshTokens("refresh-token", "next-refresh");
+    await reconnect(platform, "owned-token", "next-refresh");
+    expect(grants.size).toBe(2);
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("retries several interrupted replacements without revoking a reissued refresh token twice", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+    await reconnect(platform, "second", "next-refresh");
+    await reconnect(platform, "third", "next-refresh");
+    // A new migration pass must not drop the backlog during a rolling restart.
+    await db.googleWorkspaceStore!.migrate();
+    await db.googleWorkspaceStore!.migrate();
+    const grants = liveRefreshTokens("refresh-token", "next-refresh", "final-refresh");
+    const restarted = fixture();
+    await reconnect(restarted, "final", "final-refresh");
+    expect([...grants]).toEqual(["final-refresh"]);
+    expect((await restarted.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("does not retire a reused refresh grant or a grant on a cancelled consent", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    const grants = liveRefreshTokens("refresh-token");
+    const state = new URL(await platform.runtime.start(owner, "linear")).searchParams.get("state")!;
+    const consent = await platform.runtime.authorize(owner, state, "linear");
+    await expect(platform.runtime.complete(state, consent.proof, undefined, undefined, "linear")).resolves.toBeNull();
+    expect((await reconnect(platform, "reissued-access", "refresh-token")).id).toBe(first.id);
+    expect(grants.size).toBe(1);
+    fetcher.mockResolvedValueOnce(Response.json(issueResponse));
+    expect((await platform.send("/read-call", "POST", {
+      service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id,
+    })).status).toBe(200);
+    expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get("authorization")).toBe("Bearer reissued-access");
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
+  });
+
+  it("fences competing refresh and disconnect while the previous Linear grant is being retired", async () => {
+    const platform = fixture();
+    const first = await connect(platform);
+    const entered = Promise.withResolvers<void>();
+    const retired = Promise.withResolvers<Response>();
+    fetcher.mockImplementation(async (url, options) => {
+      expect(String(url)).toBe("https://api.linear.app/oauth/revoke");
+      expect(new URLSearchParams(String(options?.body)).get("token")).toBe("refresh-token");
+      entered.resolve();
+      return retired.promise;
+    });
+    const pending = reconnect(platform, "second", "next-refresh");
+    await entered.promise;
+    try {
+      const competing = fixture();
+      await expect(competing.runtime.refresh(owner, "linear", first.id)).rejects.toMatchObject({ code: "unavailable" });
+      expect((await competing.send(`/${first.id}`, "DELETE")).status).toBe(503);
+      await expect(competing.runtime.revoke(other, "linear", first.id)).resolves.toBe(false);
+    } finally {
+      retired.resolve(new Response(null));
+    }
+    expect((await pending).id).toBe(first.id);
+    const grants = liveRefreshTokens("next-refresh");
+    expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(200);
+    expect(grants.size).toBe(0);
   });
 
   it("keeps separate workspace grants and serializes refresh token rotation with revocation", async () => {
