@@ -265,3 +265,27 @@ describe('platform pre-VPS page on the Free plan', () => {
     expect(closed).toContain('Choose your cloud computer to see available trial offers and billing details.');
   });
 });
+
+describe('pre-VPS default installs: Antigravity', () => {
+  const openDoms: JSDOM[] = [];
+  afterEach(() => { for (const dom of openDoms.splice(0)) dom.window.close(); });
+
+  it('offers Antigravity unchecked with an inline mark and sends it only when the owner selects it', async () => {
+    const { dom, requests } = openAuthPage({ journey: paidJourney });
+    openDoms.push(dom);
+    await waitForCondition(() => Boolean(button(dom, 'Build VPS')));
+    const options = [...dom.window.document.querySelectorAll<HTMLLabelElement>('.developer-tool-option')];
+    expect(options.map((option) => option.querySelector('.developer-tool-name')?.textContent)).toEqual(['Codex', 'Claude Code', 'OpenCode', 'Pi', 'Antigravity']);
+    const antigravity = options[4]!;
+    expect(antigravity.classList.contains('selected')).toBe(false);
+    expect(antigravity.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+    expect(antigravity.querySelector('.developer-tool-logo svg title')?.textContent).toBe('Antigravity');
+    expect(antigravity.querySelector('.developer-tool-logo img')).toBeNull();
+
+    antigravity.querySelector<HTMLInputElement>('input')!.click();
+    button(dom, 'Build VPS')!.click();
+    await waitForCondition(() => requests.some((request) => request.url === '/api/auth/provision-runtime'));
+    const provision = requests.find((request) => request.url === '/api/auth/provision-runtime');
+    expect(JSON.parse(String(provision?.init?.body)).developerTools).toEqual(['codex', 'claude-code', 'opencode', 'pi', 'antigravity']);
+  });
+});

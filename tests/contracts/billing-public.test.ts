@@ -30,6 +30,16 @@ describe("public billing status contract", () => {
     })).toThrow();
   });
 
+  it("keeps an active checkout that selected every developer tool, including Antigravity", () => {
+    const activeCheckout = {
+      status: "open", planSlug: "matrix_starter", interval: "monthly", regionSlug: "region_nbg1",
+      developerTools: ["codex", "claude-code", "opencode", "pi", "antigravity"],
+    };
+    expect(MatrixBillingStatusSchema.parse({
+      entitlement: null, access: { runtimeProxyAllowed: false, reason: "no_entitlement" }, trialOffer: { eligible: true, durationDays: 3 }, activeCheckout,
+    }).activeCheckout).toEqual(activeCheckout);
+  });
+
   it("accepts provider-neutral entitlement metadata", () => {
     const result = MatrixBillingStatusSchema.parse({
       entitlement: {

@@ -1,10 +1,11 @@
 import { z } from 'zod/v4';
-import { getMatrixDeveloperToolPreinstallLimit } from '@matrix-os/contracts';
+import { MATRIX_DEVELOPER_TOOL_IDS, getMatrixDeveloperToolPreinstallLimit } from '@matrix-os/contracts';
 
-export const DEVELOPER_TOOL_IDS = ['codex', 'claude-code', 'opencode', 'pi'] as const;
+export const DEVELOPER_TOOL_IDS = MATRIX_DEVELOPER_TOOL_IDS;
 export type DeveloperToolId = (typeof DEVELOPER_TOOL_IDS)[number];
 
-export const DEFAULT_DEVELOPER_TOOLS: DeveloperToolId[] = [...DEVELOPER_TOOL_IDS];
+/** Antigravity is offered but opt-in: its native CLI is a ~300 MB download. */
+export const DEFAULT_DEVELOPER_TOOLS: DeveloperToolId[] = ['codex', 'claude-code', 'opencode', 'pi'];
 
 export const DeveloperToolIdSchema = z.enum(DEVELOPER_TOOL_IDS);
 
