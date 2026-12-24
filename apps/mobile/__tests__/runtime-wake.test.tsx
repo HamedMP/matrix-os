@@ -491,7 +491,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
     client.onRuntimeWake((event) => events.push(event));
     const startedAt = Date.now();
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(2_999);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1);
@@ -511,7 +511,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
       .mockResolvedValueOnce(apps());
     const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(6_000);
 
     await expect(result).resolves.toEqual([{ name: "Notes", path: "notes" }]);
@@ -522,7 +522,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
   });
 
   it.each([
-    ["gateway apps", () => new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token").getApps()],
+    ["gateway messages", () => new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token").getMessages()],
     ["authenticated Chat", () => fetchAuthenticatedResponse({
       url: "https://app.matrix-os.com/vm/alice/api/chats",
       token: "clerk-token",
@@ -558,7 +558,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
     const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
     client.onRuntimeWake((event) => events.push(event));
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(60_000);
 
     await expect(result).resolves.toEqual([]);
@@ -572,7 +572,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
     const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
     client.onRuntimeWake((event) => events.push(event));
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(9_999);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(60_000);
@@ -591,7 +591,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
     const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
     client.onRuntimeWake((event) => events.push(event));
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(2_999);
     expect(client.isWakeNoticeVisible).toBe(false);
     expect(events).toEqual([]);
@@ -616,7 +616,7 @@ describe("GatewayClient waits for a waking Matrix computer", () => {
     const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
     client.onRuntimeWake((event) => events.push(event));
 
-    const result = client.getApps();
+    const result = client.getMessages();
     await jest.advanceTimersByTimeAsync(3_000);
     await expect(result).resolves.toHaveLength(1);
     await jest.advanceTimersByTimeAsync(10_000);
