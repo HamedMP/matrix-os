@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import pg from "pg";
 import type { KyselyPGlite } from "kysely-pglite";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import {
@@ -18,6 +19,11 @@ describe("PlatformDb", () => {
 
   afterEach(async () => {
     await db.destroy();
+  });
+
+  it("preserves reused bind parameters in the shared Kysely query path", async () => {
+    await expect(db.raw("SELECT $1::text AS first, $1::text AS second", ["bound"]))
+      .resolves.toEqual({ rows: [{ first: "bound", second: "bound" }] });
   });
 
   describe("migrate()", () => {
@@ -505,4 +511,21 @@ describe("PlatformDb", () => {
       expect(result.rows[0].name).toBe("Matrix");
     });
   });
+});
+
+it.each(["unused", "failed lookup"])("closes the owned PostgreSQL pool once (%s)", async (mode) => {
+  const unavailable = new Error("database unavailable");
+  const connect = vi.spyOn(pg.Pool.prototype, "connect").mockRejectedValue(unavailable);
+  const end = vi.spyOn(pg.Pool.prototype, "end");
+  try {
+    const db = createPlatformDb("postgresql://localqa@127.0.0.1/platform_test");
+    if (mode === "failed lookup") {
+      await expect(db.getUserByClerkId("test")).rejects.toThrow(unavailable);
+    }
+    await expect(db.destroy()).resolves.toBeUndefined();
+    expect(end).toHaveBeenCalledTimes(1);
+  } finally {
+    connect.mockRestore();
+    end.mockRestore();
+  }
 });
