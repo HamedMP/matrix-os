@@ -595,6 +595,13 @@ export function useCanonicalChatRouteController({
     }
   }, [client, detail, reconcileStop]);
 
+  // An accepted queue change does not carry the new revision, and the gateway accepts it even when
+  // another device changed a different message first. Read the Chat instead of raising the revision
+  // here: a guessed one would let the next change replace an edit this device never showed.
+  const reloadAfterQueueChange = useCallback(async (chatId: string) => {
+    if (activeChatIdRef.current === chatId) await loadDetail(chatId, { background: true });
+  }, [loadDetail]);
+
   const steerActiveRun = useCallback(async (parts: CanonicalSteerChatRunRequest["parts"]) => {
     const current = detailRef.current;
     const activeRun = current?.record.activeRun;
@@ -624,7 +631,6 @@ export function useCanonicalChatRouteController({
             ...currentDetail.record,
             chat: {
               ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 2,
               messageCount: currentDetail.record.chat.messageCount + 1,
               updatedAt: response.message.createdAt,
             },
@@ -683,7 +689,6 @@ export function useCanonicalChatRouteController({
             ...currentDetail.record,
             chat: {
               ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 1,
               updatedAt: response.queuedTurn.updatedAt,
             },
           },
@@ -726,23 +731,15 @@ export function useCanonicalChatRouteController({
       updateDetail((currentDetail) => {
         if (!currentDetail || currentDetail.record.chat.id !== current.record.chat.id
           || currentDetail.record.chat.revision > current.record.chat.revision) return currentDetail;
-        const next = {
+        return {
           ...currentDetail,
-          record: {
-            ...currentDetail.record,
-            chat: {
-              ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 1,
-              updatedAt: response.queuedTurn.updatedAt,
-            },
-          },
           queuedTurns: (currentDetail.queuedTurns ?? []).map((turn) => (
             turn.id === queuedTurnId ? response.queuedTurn : turn
           )),
         };
-        return next;
       });
       setError(null);
+      await reloadAfterQueueChange(current.record.chat.id);
       return response;
     } catch (error: unknown) {
       console.warn("[canonical-chat] queue update failed:", diagnosticErrorKind(error));
@@ -752,7 +749,7 @@ export function useCanonicalChatRouteController({
       setError("The queued message could not be saved. Refresh and try again.");
       return null;
     }
-  }, [client, loadDetail, updateDetail]);
+  }, [client, loadDetail, reloadAfterQueueChange, updateDetail]);
 
   const steerQueuedTurn = useCallback(async (queuedTurnId: string) => {
     const current = detailRef.current;
@@ -788,7 +785,6 @@ export function useCanonicalChatRouteController({
             ...currentDetail.record,
             chat: {
               ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 2,
               messageCount: currentDetail.record.chat.messageCount + 1,
               updatedAt: response.message.createdAt,
             },
@@ -825,20 +821,10 @@ export function useCanonicalChatRouteController({
       updateDetail((currentDetail) => {
         if (!currentDetail || currentDetail.record.chat.id !== current.record.chat.id
           || currentDetail.record.chat.revision > current.record.chat.revision) return currentDetail;
-        const next = {
-          ...currentDetail,
-          record: {
-            ...currentDetail.record,
-            chat: {
-              ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 1,
-            },
-          },
-          queuedTurns: response.queuedTurns,
-        };
-        return next;
+        return { ...currentDetail, queuedTurns: response.queuedTurns };
       });
       setError(null);
+      await reloadAfterQueueChange(current.record.chat.id);
       return true;
     } catch (error: unknown) {
       console.warn("[canonical-chat] queue reorder failed:", diagnosticErrorKind(error));
@@ -847,7 +833,7 @@ export function useCanonicalChatRouteController({
       await loadDetail(current.record.chat.id);
       return false;
     }
-  }, [client, loadDetail, updateDetail]);
+  }, [client, loadDetail, reloadAfterQueueChange, updateDetail]);
 
   const cancelQueuedTurn = useCallback(async (queuedTurnId: string) => {
     const current = detailRef.current;
@@ -855,7 +841,7 @@ export function useCanonicalChatRouteController({
     const routeScope = routeScopeRef.current;
     const isCurrentScope = () => Boolean(routeScope?.active && routeScopeRef.current === routeScope);
     try {
-      const response = await client.cancelQueuedTurn(current.record.chat.id, queuedTurnId, {
+      await client.cancelQueuedTurn(current.record.chat.id, queuedTurnId, {
         clientRequestId: canonicalChatRequestId(),
         baseRevision: current.record.chat.revision,
       });
@@ -864,20 +850,13 @@ export function useCanonicalChatRouteController({
       updateDetail((currentDetail) => {
         if (!currentDetail || currentDetail.record.chat.id !== current.record.chat.id
           || currentDetail.record.chat.revision > current.record.chat.revision) return currentDetail;
-        const next = {
+        return {
           ...currentDetail,
-          record: response.cancellation === "cancelled" ? {
-            ...currentDetail.record,
-            chat: {
-              ...currentDetail.record.chat,
-              revision: currentDetail.record.chat.revision + 1,
-            },
-          } : currentDetail.record,
           queuedTurns: (currentDetail.queuedTurns ?? []).filter((turn) => turn.id !== queuedTurnId),
         };
-        return next;
       });
       setError(null);
+      await reloadAfterQueueChange(current.record.chat.id);
       return true;
     } catch (error: unknown) {
       console.warn("[canonical-chat] queue cancellation failed:", diagnosticErrorKind(error));
@@ -886,7 +865,7 @@ export function useCanonicalChatRouteController({
       await loadDetail(current.record.chat.id);
       return false;
     }
-  }, [client, loadDetail, updateDetail]);
+  }, [client, loadDetail, reloadAfterQueueChange, updateDetail]);
 
   const submitInput = useCanonicalInputSubmission({ client, detailRef, scopeRef: routeScopeRef, loadDetail, setError });
 

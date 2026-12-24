@@ -1459,7 +1459,9 @@ describe("canonical Chat route controller", () => {
       runs: [activeRunRecord],
       queuedTurns,
     });
-    const getDetail = vi.fn(async () => detailAt(5, [first, second]));
+    // The server moves on with each accepted change; the desktop only knows what it has read.
+    let server = detailAt(5, [first, second]);
+    const getDetail = vi.fn(async () => server);
     const steerRun = vi.fn(async () => ({
       runId: runningRecord.activeRun.runId,
       turnId: runningRecord.activeRun.turnId,
@@ -1477,12 +1479,14 @@ describe("canonical Chat route controller", () => {
       steering: "accepted" as const,
     }));
     const queueTurn = vi.fn(async () => ({ queuedTurn: third, queueDepth: 3 }));
-    const reorderQueuedTurns = vi.fn(async () => ({ queuedTurns: [second, first, third] }));
-    const cancelQueuedTurn = vi.fn(async () => ({
-      queuedTurnId: first.id,
-      queueDepth: 2,
-      cancellation: "cancelled" as const,
-    }));
+    const reorderQueuedTurns = vi.fn(async () => {
+      server = detailAt(9, [second, first, third]);
+      return { queuedTurns: [second, first, third] };
+    });
+    const cancelQueuedTurn = vi.fn(async () => {
+      server = detailAt(10, [second, third]);
+      return { queuedTurnId: first.id, queueDepth: 2, cancellation: "cancelled" as const };
+    });
     const sharedClient = client({
       list: vi.fn(async () => ({ items: [runningRecord] })),
       getDetail,
@@ -1517,16 +1521,17 @@ describe("canonical Chat route controller", () => {
       });
     });
     expect(queueTurn).toHaveBeenCalledWith(globalRecord.chat.id, expect.objectContaining({
-      baseRevision: 7,
+      baseRevision: 5,
       parts: third.parts,
     }));
+    expect(result.current.detail?.queuedTurns?.map((turn) => turn.id)).toEqual([first.id, second.id, third.id]);
 
     await act(async () => {
       await result.current.reorderQueuedTurns([second.id, first.id, third.id]);
     });
     expect(reorderQueuedTurns).toHaveBeenCalledWith(globalRecord.chat.id, {
       clientRequestId: expect.any(String),
-      baseRevision: 8,
+      baseRevision: 5,
       queuedTurnIds: [second.id, first.id, third.id],
     });
 
@@ -1537,7 +1542,8 @@ describe("canonical Chat route controller", () => {
       clientRequestId: expect.any(String),
       baseRevision: 9,
     });
-    expect(getDetail).toHaveBeenCalledTimes(1);
+    // Once to open the Chat, then after the move and after the delete.
+    expect(getDetail).toHaveBeenCalledTimes(3);
     expect(result.current.detail?.record.chat.revision).toBe(10);
     expect(result.current.detail?.queuedTurns?.map((turn) => turn.id)).toEqual([
       second.id,
