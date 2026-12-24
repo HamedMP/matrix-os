@@ -11,7 +11,7 @@ import {
   type TelegramMessage,
 } from "../../../packages/gateway/src/channels/telegram.js";
 import type { ChannelMessage } from "../../../packages/gateway/src/channels/types.js";
-import type { SttProvider } from "../../../packages/gateway/src/voice/stt/base.js";
+import type { SttProvider } from "../../../packages/gateway/src/speech/stt-provider.js";
 
 function createMockStt(overrides: Partial<SttProvider> = {}): SttProvider {
   return {

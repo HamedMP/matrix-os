@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import type { OwnerAudioTranscriber } from "@matrix-os/kernel";
-import type { SttProvider, SttResult } from "../voice/stt/base.js";
+import type { SttProvider, SttResult } from "./stt-provider.js";
 import type { PlatformSpeechClient } from "./platform-client.js";
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
