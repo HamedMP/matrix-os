@@ -89,6 +89,7 @@ function folderMeta({ isPending, isError, entries }: Folder): string {
 function searchMeta({ isSearching, isError, results, cutShort }: Search): string {
   if (isSearching) return "Searching…";
   if (isError && results.length === 0) return "Unavailable";
+  if (cutShort === "time" && results.length === 0) return "Incomplete";
   return `${results.length}${cutShort ? "+" : ""} ${results.length === 1 && !cutShort ? "result" : "results"}`;
 }
 

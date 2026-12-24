@@ -10,6 +10,7 @@ import {
   FILE_SEARCH_QUERY_MAX,
   searchFiles,
   type FileMatch,
+  type FileSearchResult,
 } from "@/lib/requests/file-search";
 import { showToast } from "@/lib/toast";
 
@@ -29,6 +30,18 @@ function mergeMatches(
   return [...here, ...found.filter((match) => matches(match) && !known.has(match.path))];
 }
 
+/**
+ * The answer to a search asked again. One that stopped early may have found
+ * less than the last, whose matches are still there: a change made from the
+ * phone is written to them at once.
+ */
+function withKnownMatches(answer: FileSearchResult, last: FileSearchResult | undefined, limit: number): FileSearchResult {
+  if (answer.cutShort !== "time" || !last) return answer;
+  const found = new Set(answer.matches.map(({ path }) => path));
+  const known = last.matches.filter(({ path }) => !found.has(path));
+  return { ...answer, matches: [...answer.matches, ...known].slice(0, limit) };
+}
+
 /** `text` once it has stayed the same for a moment. */
 function useSettled(text: string): string {
   const [settled, setSettled] = useState(text);
@@ -44,10 +57,11 @@ function useSearchOptions(query: string) {
   const { userId, computerKey, session } = useActiveGateway();
   return (limit: number) => queryOptions({
     queryKey: mobileQueryKeys.fileSearch(userId, computerKey, query, limit),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client, queryKey }) => {
       const gateway = await session();
       if (!gateway) throw new Error("Search unavailable.");
-      return searchFiles(gateway.getToken ?? gateway.token, gateway.gatewayUrl, query, { limit, signal });
+      const answer = await searchFiles(gateway.getToken ?? gateway.token, gateway.gatewayUrl, query, { limit, signal });
+      return withKnownMatches(answer, client.getQueryData<FileSearchResult>(queryKey), limit);
     },
     staleTime: STALE_MS,
   });
