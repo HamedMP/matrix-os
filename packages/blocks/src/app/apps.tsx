@@ -1,7 +1,7 @@
-/** app.shelf and app.grid: many apps as icons. Icons load only for slugs the gateway accepts. */
-import type { CSSProperties } from "react";
+/** app.shelf, app.grid and app.folder: many apps as icons. Icons load only for slugs the gateway accepts. */
+import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { SLUG } from "../manifests/app.js";
-import { appGridManifest, appShelfManifest } from "../manifests/navigation.js";
+import { appFolderManifest, appGridManifest, appShelfManifest } from "../manifests/navigation.js";
 import { defineBlock } from "../manifest.js";
 import { rowsOf } from "../format.js";
 import { surface } from "../styles.js";
@@ -79,5 +79,52 @@ export const appGrid = defineBlock({
         </li>
       ) : null}
     </ul>
+  ),
+});
+
+const PREVIEW_ICONS = 4;
+
+function FolderPreview({ apps, icons }: { apps: AppEntry[]; icons: AppIconStyle }) {
+  return (
+    <span aria-hidden style={{ width: 56, height: 56, boxSizing: "border-box", padding: 6, borderRadius: "var(--r3)", background: "var(--s3)", border: "1px solid var(--ln)", display: "grid", gridTemplateColumns: "repeat(2, 20px)", gridAutoRows: 20, gap: 4, alignContent: "center", justifyContent: "center" }}>
+      {apps.slice(0, PREVIEW_ICONS).map((app) => <AppIcon key={app.slug} slug={app.slug} name={app.name} size={20} variant={icons} />)}
+    </span>
+  );
+}
+
+/** A disclosure: the folder button opens and closes the apps inside; Escape closes and returns focus. */
+function AppFolder({ label, icons, startOpen, apps, onOpen }: { label: string; icons: AppIconStyle; startOpen: boolean; apps: AppEntry[]; onOpen: (slug: string) => void }) {
+  const [open, setOpen] = useState(startOpen);
+  const button = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    setOpen(false);
+    button.current?.focus();
+  };
+  return (
+    <div role="group" aria-label={label} style={{ ...surface, display: "grid", gap: "calc(var(--space) * 1)", padding: "calc(var(--space) * 1)" }}>
+      <button ref={button} type="button" aria-expanded={open} aria-controls={open ? listId : undefined} aria-label={`${label}, ${apps.length} ${apps.length === 1 ? "app" : "apps"}`} onClick={() => setOpen((value) => !value)} style={{ ...tileButton, justifySelf: "start", cursor: "pointer" }}>
+        <FolderPreview apps={apps} icons={icons} />
+        <span>{label}</span>
+      </button>
+      {open ? (
+        <ul id={listId} aria-label={label} onKeyDown={closeOnEscape} style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(76px, 1fr))", gap: "calc(var(--space) * 1.5)" }}>
+          {apps.map((app) => (
+            <li key={app.slug} style={{ display: "grid" }}>
+              <AppButton app={app} size={48} named icons={icons} onOpen={onOpen} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+export const appFolder = defineBlock({
+  manifest: appFolderManifest,
+  Component: ({ props, data, emit }) => (
+    <AppFolder label={props.label} icons={props.icons} startOpen={props.open} apps={appsOf(data.apps)} onOpen={(slug) => emit("open", { slug })} />
   ),
 });

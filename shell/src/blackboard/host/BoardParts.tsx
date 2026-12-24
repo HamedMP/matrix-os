@@ -5,7 +5,7 @@
  * view drawn with the built-in blocks and the host's app frames, and the
  * Versions panel of the open view.
  */
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import type { BlackboardView } from "@matrix-os/contracts/blackboard";
 import { useSelection } from "../select/store";
 import { Versions } from "../select/Versions";
@@ -18,14 +18,13 @@ export interface BoardViewsProps {
   width: number;
   drafted: boolean;
   selectedId: string | null;
-  wrap(views: ReactNode): ReactNode;
   onAction?: RendererProps["onAction"];
   owner?: RendererProps["owner"];
 }
 
-export function BoardViews({ view, results, width, drafted, selectedId, wrap, onAction, owner }: BoardViewsProps) {
+export function BoardViews({ view, results, width, drafted, selectedId, onAction, owner }: BoardViewsProps) {
   if (!view) return null;
-  return wrap(
+  return (
     <HostAppFrames>
       <Renderer
         view={view}
@@ -37,7 +36,7 @@ export function BoardViews({ view, results, width, drafted, selectedId, wrap, on
         onAction={onAction}
         owner={owner}
       />
-    </HostAppFrames>,
+    </HostAppFrames>
   );
 }
 

@@ -8,13 +8,17 @@
  *
  * At most three answers per turn. An answer that is not one JSON object in
  * the asked shape, or breaks a rule, is asked again with the reasons; after
- * the third the turn fails as `invalid` and the view is unchanged. Owner data
- * in the prompt stays fenced as untrusted content.
+ * the third the turn fails as `invalid` and the view is unchanged. The last
+ * ask tells the model to reply instead when no block can make the change, and
+ * a failed turn keeps an owner-safe reason (a fixed sentence per broken rule,
+ * never the model's words). Owner data in the prompt stays fenced as
+ * untrusted content.
  */
 import { z } from "zod/v4";
 import { BLACKBOARD_LIMITS, JsonPatchOpSchema, SpacePatchSchema, type JsonPatchOp, type SpacePatch } from "@matrix-os/contracts/blackboard";
 import { fenceBlackboardView, type BlackboardToolDeps, type BlackboardToolResult } from "@matrix-os/kernel";
 import { ComposeModelError } from "./compose-funded.js";
+import { ownerReason, UNREADABLE } from "./compose-reasons.js";
 import type { OwnComposeRoute } from "./compose-routing.js";
 
 export const SINGLE_SHOT_ANSWERS = 3;
@@ -35,6 +39,8 @@ export const SINGLE_SHOT_INSTRUCTIONS = [
   "- {\"reply\": \"…\"} to answer a question without changing anything.",
   "The summary is one line in sentence case and says only what changed on screen. Use only props a block lists; when nothing can make the change, reply and say so instead of claiming it. Every rule above is checked; a broken rule comes back to you once more with the reason.",
 ].join("\n");
+
+const LAST_TRY = "This is your last answer. If no block in the catalog can make this, answer {\"reply\": \"…\"} instead: say plainly what you cannot do and what you can make.";
 
 const Summary = z.string().trim().min(1).max(120);
 const Space = SpacePatchSchema.optional();
@@ -121,12 +127,15 @@ export async function runSingleShotComposeTurn(input: SingleShotInput): Promise<
   const done = (text: string) => ({ text, tokensIn: 0, tokensOut: 0 });
   const base = await prompt(input);
   let feedback: string | null = null;
+  let reason = UNREADABLE;
   for (let answers = 0; answers < SINGLE_SHOT_ANSWERS; answers += 1) {
     stillLive(input);
-    const raw = await input.complete({ selection: input.selection, prompt: feedback ? `${base}\n\n${feedback}` : base, signal: input.signal });
+    const asked = feedback ? `${base}\n\n${feedback}${answers === SINGLE_SHOT_ANSWERS - 1 ? `\n${LAST_TRY}` : ""}` : base;
+    const raw = await input.complete({ selection: input.selection, prompt: asked, signal: input.signal });
     stillLive(input);
     const answer = parseSingleShotAnswer(raw);
     if (!answer) {
+      reason = UNREADABLE;
       feedback = "Your last answer was not one JSON object in a shape above. Answer again with only that JSON object.";
       continue;
     }
@@ -134,6 +143,7 @@ export async function runSingleShotComposeTurn(input: SingleShotInput): Promise<
     if (answer.space) {
       const staged = await input.deps.drafts.patchSpace(answer.space as SpacePatch, "Single answer");
       if (staged.ok !== true) {
+        reason = ownerReason(staged);
         feedback = `Your last answer's space could not be applied:\n${issuesOf(staged)}\nAnswer again.`;
         continue;
       }
@@ -141,6 +151,7 @@ export async function runSingleShotComposeTurn(input: SingleShotInput): Promise<
     if ("ops" in answer || "view" in answer) {
       const patched = await input.deps.drafts.patch(input.viewId, "ops" in answer ? answer.ops : viewOps(answer.view), "Single answer");
       if (patched.ok !== true) {
+        reason = ownerReason(patched);
         feedback = `Your last answer could not be applied:\n${issuesOf(patched)}\nAnswer again with the whole view in the "view" shape.`;
         continue;
       }
@@ -148,7 +159,8 @@ export async function runSingleShotComposeTurn(input: SingleShotInput): Promise<
     stillLive(input);
     const committed = await input.deps.drafts.commit("ops" in answer || "view" in answer ? input.viewId : undefined, answer.summary);
     if (committed.ok === true || committed.stop === true) return done("");
+    reason = ownerReason(committed);
     feedback = `The view was not saved. Fix these rules:\n${issuesOf(committed)}\nAnswer again with the whole view in the "view" shape.`;
   }
-  throw new ComposeModelError("invalid");
+  throw new ComposeModelError("invalid", reason);
 }

@@ -20,6 +20,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { commitDraft } from "./compose-commit.js";
 import { emptyView, outline, TurnDraft } from "./compose-drafts.js";
 import { ComposeModelError } from "./compose-funded.js";
+import { invalidMessage, ownerReason } from "./compose-reasons.js";
 import { overrideIssues, summaryWithNotes, TASTE_RULE_LABELS, turnOverrides } from "./compose-overrides.js";
 import { checkSpaceTheme, READABILITY_WARNING } from "./space-theme.js";
 import { ComposeRefusal, composeWeight, hasMatrixBudget, listComposeRoutes, NO_OWN_ROUTES, ownFallback, resolveComposeRoute, type ComposeModel, type ComposeRoute, type OwnComposeRoutes } from "./compose-routing.js";
@@ -375,7 +376,7 @@ export class ComposeService implements TurnHost {
     }
     if (outcome.code === "nothing") return { ok: false, message: "Nothing to save. Patch the draft first, or reply without committing." };
     if (outcome.code === "invalid" && runtime.commits < MAX_COMMIT_ATTEMPTS) return { ok: false, issues: outcome.issues };
-    this.fail(turn, outcome.code);
+    this.fail(turn, outcome.code, outcome.code === "invalid" ? ownerReason({ issues: outcome.issues }) : undefined);
     return { ok: false, stop: true };
   }
 
@@ -449,12 +450,13 @@ export class ComposeService implements TurnHost {
 
   private settleError(turn: ComposeTurn, controller: AbortController, error: unknown): void {
     if (turn.controller !== controller || turn.state !== "running") return;
-    if (error instanceof ComposeModelError) return this.fail(turn, error.code);
+    if (error instanceof ComposeModelError) return this.fail(turn, error.code, error.reason);
     this.deps.log.warn("[blackboard/compose] turn failed", { error: errorName(error) });
     this.fail(turn, "unavailable");
   }
 
-  private fail(turn: ComposeTurn, code: string): void {
+  /** `reason` is an owner-safe sentence (see compose-single-shot) kept in the message and the turn's outcome. */
+  private fail(turn: ComposeTurn, code: string, reason?: string): void {
     if (turn.state !== "running" && turn.state !== "waiting") return;
     const runtime = this.runtimes.get(turn);
     if (runtime?.committing) {
@@ -470,7 +472,7 @@ export class ComposeService implements TurnHost {
     }
     this.registry.end(turn, code === "stopped" ? "stopped" : "failed");
     this.clearClock(turn);
-    turn.error = { code, message: COMPOSE_MESSAGES[code] ?? COMPOSE_MESSAGES.unavailable! };
+    turn.error = { code, message: reason && code === "invalid" ? invalidMessage(reason) : COMPOSE_MESSAGES[code] ?? COMPOSE_MESSAGES.unavailable! };
     turn.ask?.resolve?.(null);
     turn.ask = null;
     turn.controller.abort();

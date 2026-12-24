@@ -3,9 +3,8 @@
 // imported like features/app-sites imports the shell's share popover); this
 // file supplies only what Electron Desktop owns: the gateway path through the
 // trusted core, its view store, its Settings, its Chat client and its
-// notification host. The Settings view (Web's protected Settings sections drawn
-// in the board) is Web's for now: here the system button opens Electron
-// Desktop's own Settings.
+// notification host. The system button's Settings opens Electron Desktop's
+// classic Settings window, as Web opens its own.
 //
 // Apps inside a view (`app.window`, `app.live`) draw the blocks' "Opens in
 // Matrix" placeholder here: Electron runs apps in main-process native views,
@@ -72,9 +71,7 @@ function chatClientOf(api: ApiClient): BlackboardChatClient {
 
 function ElectronBoard({ gatewayUrl }: { gatewayUrl: string }) {
   const board = useBlackboardBoard(gatewayUrl);
-  // Settings opens Electron Desktop's own Settings, never a Settings view without its protected part.
-  const { chats, home } = board.chats.places;
-  return <BlackboardFrame board={board} ownerBlockFrames={false} places={{ chats, home }} notice={<><BoardNotice text={board.alert} /><BoardToast toast={board.toast} /></>} />;
+  return <BlackboardFrame board={board} ownerBlockFrames={false} notice={<><BoardNotice text={board.alert} /><BoardToast toast={board.toast} /></>} />;
 }
 
 export interface ElectronBlackboardProps {

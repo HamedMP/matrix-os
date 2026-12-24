@@ -114,6 +114,7 @@ export const BLOCK_SAMPLES: Readonly<Record<string, BlockSample>> = Object.freez
   date: { props: { label: "Due" }, data: { value: "2026-12-15" } },
   "app.shelf": { props: {}, data: { apps: apps.slice(0, 4) } },
   "app.grid": { props: {}, data: { apps } },
+  "app.folder": { props: { label: "Everyday", open: true }, data: { apps: apps.slice(0, 4) } },
   "nav.tabs": { props: { label: "Money", options: [{ value: "overview", label: "Overview" }, { value: "expenses", label: "Expenses" }, { value: "budgets", label: "Budgets" }] }, data: {} },
   "nav.segmented": { props: { label: "Period", options: [{ value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }], selected: "week" }, data: {} },
   "nav.spaces": { props: {}, data: { spaces: [{ id: "home", name: "Home", color: "c1" }, { id: "recipes", name: "Recipe box", color: "c3" }, { id: "matrix", name: "Matrix OS", color: "c4" }], current: "home" } },

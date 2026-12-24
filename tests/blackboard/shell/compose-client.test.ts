@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BlackboardSocket } from "../../../shell/src/blackboard/compose/socket";
 import { ComposeClient } from "../../../shell/src/blackboard/compose/client";
 import { FakeSocket, respond, TURN_ID, VIEW_ID } from "./realtime-fakes";
+import { INVALID_MESSAGES } from "../../../packages/gateway/src/blackboard/compose-reasons.js";
 
 const GENERIC = "Something went wrong. Try again.";
 const OP = { op: "add", path: "/root/children/-", value: { id: "n_new", type: "text", props: { text: "Drafted" } } };
@@ -106,6 +107,18 @@ describe("following a turn over the socket", () => {
     socket.emit({ type: "compose.failed", turnId: TURN_ID, code: "view_changed", message: "This view changed while Matrix was working." });
     expect(state(client).draft).toBeNull();
     expect(state(client).phase).toEqual({ kind: "error", message: "This view changed while Matrix was working." });
+  });
+
+  it("shows every reason the gateway gives for a view it could not build", async () => {
+    expect(INVALID_MESSAGES.length).toBeGreaterThan(5);
+    for (const message of INVALID_MESSAGES) {
+      const { client } = await setup();
+      await client.send({ text: "show my AI usage on the left", context: {} });
+      FakeSocket.latest().emit({ type: "compose.failed", turnId: TURN_ID, code: "invalid", message });
+      expect(state(client).phase).toEqual({ kind: "error", message });
+      client.dispose();
+      FakeSocket.reset();
+    }
   });
 
   it("replaces a failure message that is not on the allowlist with the generic one", async () => {

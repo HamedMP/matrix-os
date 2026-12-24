@@ -110,6 +110,39 @@ describe("single-shot compose", () => {
     expect((await harness.repository.getView(OWNER, id)).revision).toBe(1);
   });
 
+  it("makes openable app folders from the owner's own words", async () => {
+    // "folders should be openable and then I see what apps are inside" failed as invalid: no block opened a group.
+    const folders = JSON.stringify({
+      view: { name: "Apps", sources: { apps: { op: "apps.list" } }, root: { id: "n_root", type: "layout.grid", children: [
+        { id: "n_games", type: "app.folder", props: { label: "Games" }, bind: { apps: "apps | filter:category=games" }, actions: { open: { op: "apps.open", input: { slug: "{{ slug }}" } } } },
+        { id: "n_work", type: "app.folder", props: { label: "Work" }, bind: { apps: "apps | filter:category=productivity" }, actions: { open: { op: "apps.open", input: { slug: "{{ slug }}" } } } },
+      ] } },
+      summary: "Put your apps in folders",
+    });
+    const own = await setup([folders]);
+    const { turnId } = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "folders should be openable and then I see what apps are inside", model: "auto", context: {} });
+    expect(await finished(turnId)).toMatchObject({ status: "done", summary: "Put your apps in folders" });
+    expect(own.prompts[0]).toContain("app.folder");
+  });
+
+  it("keeps an owner-safe reason when every answer breaks a rule, and asks for a reply on the last try", async () => {
+    const unknown = (n: number) => JSON.stringify({
+      view: { name: "Apps", sources: { apps: { op: "apps.list" } }, root: { id: "n_root", type: "layout.stack", children: [{ id: `n_${n}`, type: "app.drawer", props: { secret: "sk-live-123" }, bind: { apps: "apps" } }] } },
+      summary: "Made folders",
+    });
+    const own = await setup([unknown(1), unknown(2), unknown(3)]);
+    const { turnId } = await harness.compose.start({ ownerId: OWNER, principal: PRINCIPAL, text: "folders should be openable", model: "auto", context: {} });
+    const state = await finished(turnId);
+    expect(state).toMatchObject({ status: "failed", error: { code: "invalid" } });
+    expect(state.error!.message).toBe("Matrix could not build that view: it used a block Matrix does not have. Try saying it another way.");
+    expect(own.prompts[2]).toContain("This is your last answer");
+    expect(own.prompts[2]).toContain("\"reply\"");
+    await until(async () => (await harness.compose.history(OWNER, { limit: 10 })).some((turn) => turn.status === "failed"));
+    const [turn] = await harness.compose.history(OWNER, { limit: 10 });
+    expect(turn!.outcome).toBe(state.error!.message);
+    expect(JSON.stringify(turn)).not.toMatch(/app\.drawer|sk-live/);
+  });
+
   it("answers a question without changing the view", async () => {
     await setup([JSON.stringify({ reply: "You spent most on food." })]);
     const { id } = await harness.createMoney();

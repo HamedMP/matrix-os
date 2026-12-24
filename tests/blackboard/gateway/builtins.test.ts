@@ -84,12 +84,9 @@ describe("built-in views", () => {
     expect((await repository.listViews(OWNER, {})).length).toBe(1);
   });
 
-  it("makes Settings a kind: os view the same way", async () => {
-    const response = await post("settings");
-    expect(response.status).toBe(201);
-    const { viewId } = (await response.json()) as { viewId: string };
-    expect((await repository.getView(OWNER, viewId)).view).toMatchObject({ kind: "os", name: "Settings" });
-    expect(((await (await post("settings")).json()) as { viewId: string }).viewId).toBe(viewId);
+  it("has no Settings view: the system button opens the classic Settings window", async () => {
+    expect((await post("settings")).status).toBe(400);
+    await expect(builtins.load("settings" as never)).rejects.toThrow();
   });
 
   it("keeps each owner's copy to that owner, and makes a fresh one after a delete", async () => {

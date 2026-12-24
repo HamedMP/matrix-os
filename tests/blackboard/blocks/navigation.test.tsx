@@ -52,6 +52,40 @@ describe("app.shelf and app.grid", () => {
   });
 });
 
+describe("app.folder", () => {
+  // "folders should be openable and then I see what apps are inside": no block opened or closed a group.
+  const games = [{ slug: "chess", name: "Chess" }, { slug: "snake", name: "Snake" }, { slug: "../etc", name: "Bad" }];
+
+  it("opens to show the apps inside, and closes from the same spot or with Escape", () => {
+    const { onEvent } = show({ id: "n_games", type: "app.folder", props: { label: "Games" }, bind: { apps: "apps" } }, { apps: games });
+    const folder = screen.getByRole("button", { name: "Games, 3 apps" });
+    expect(folder.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Open Chess" })).toBeNull();
+    fireEvent.click(folder);
+    expect(folder.getAttribute("aria-expanded")).toBe("true");
+    const inside = screen.getByRole("list", { name: "Games" });
+    expect(within(inside).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Open Chess", "Open Snake", "Open Bad"]);
+    expect(within(inside).getByRole("button", { name: "Open Bad" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(within(inside).getByRole("button", { name: "Open Snake" }));
+    expect(onEvent).toHaveBeenCalledWith("open", { slug: "snake" });
+    fireEvent.click(folder);
+    expect(screen.queryByRole("list", { name: "Games" })).toBeNull();
+    fireEvent.click(folder);
+    fireEvent.keyDown(screen.getByRole("list", { name: "Games" }), { key: "Escape" });
+    expect(screen.queryByRole("list", { name: "Games" })).toBeNull();
+    expect(document.activeElement).toBe(folder);
+  });
+
+  it("can start open, and shows the empty state with no apps", () => {
+    show({ id: "n_games", type: "app.folder", props: { label: "Games", open: true } }, { apps: games });
+    expect(screen.getByRole("list", { name: "Games" })).toBeTruthy();
+    cleanup();
+    // No apps: the block's own empty state, like every block.
+    show({ id: "n_empty", type: "app.folder", props: { label: "Work" } }, { apps: [] });
+    expect(screen.getByText("No apps in this folder")).toBeTruthy();
+  });
+});
+
 describe("nav.tabs and nav.segmented", () => {
   const props = { label: "Money", options: [{ value: "overview", label: "Overview" }, { value: "expenses", label: "Expenses" }, { value: "budgets", label: "Budgets" }] };
 
