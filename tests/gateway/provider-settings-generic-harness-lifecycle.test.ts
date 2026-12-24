@@ -219,6 +219,7 @@ describe("generic provider harness lifecycle coordinator", () => {
     expect(coordinator.supportedHarnessKinds).toEqual([
       "claude",
       "codex",
+      "antigravity",
       "hermes",
       "openclaw",
       "pi",

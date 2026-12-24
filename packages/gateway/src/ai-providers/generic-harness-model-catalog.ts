@@ -8,6 +8,7 @@ import {
   type ProviderAccessSource,
   type ProviderGenericHarnessKind,
   type ProviderModelProvider,
+  type ProviderNativeProfileHarnessKind,
 } from "@matrix-os/contracts";
 import { buildAgentRuntimeEnvironment } from "../agent-launcher.js";
 import {
@@ -30,10 +31,10 @@ export interface GenericHarnessModelRoute {
 }
 
 export interface GenericHarnessModelCatalog {
-  nativeDefaults?: Partial<Record<"pi" | "opencode" | "hermes" | "openclaw", string>>;
+  nativeDefaults?: Partial<Record<ProviderNativeProfileHarnessKind, string>>;
   providers: ProviderModelProvider[];
   accessSources: ProviderAccessSource[];
-  failures: Array<Extract<ProviderGenericHarnessKind, "pi" | "opencode" | "hermes" | "openclaw">>;
+  failures: ProviderNativeProfileHarnessKind[];
 }
 
 type CodingHarness = Extract<ProviderGenericHarnessKind, "pi" | "opencode">;

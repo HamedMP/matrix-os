@@ -1,4 +1,5 @@
 import type { MatrixOpenAiConnection } from "@matrix-os/contracts";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 import type { NativeObservationReadScope } from "./hermes-observation-renewal.js";
 import type { CanonicalNativeHarnessCatalogReader } from "./native-harness-canonical-projection.js";
 import type { ProviderSnapshotReadOptions } from "./snapshot-read-options.js";
@@ -68,13 +69,15 @@ interface AiProviderServiceOptions {
   nativeHarnessCatalogReader?: GenericHarnessModelCatalogReader;
   hermesRuntimeSource?: AgentRuntimeSource;
   openclawRuntimeSource?: AgentRuntimeSource;
+  /** Shared bounded `agy models` probe; the same instance feeds driver inventory. */
+  antigravityProbe?: AntigravityCliProbe;
   homePath: string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
   healthProbe?: AiProviderHealthProbe;
   healthCache?: ProviderHealthCache<AiProviderReadiness>;
   healthTimeoutMs?: number;
-  driverInventory?: (signal: AbortSignal) => Promise<AiProviderSnapshotV3["drivers"]>;
+  driverInventory?: (signal: AbortSignal, options?: { refresh?: boolean }) => Promise<AiProviderSnapshotV3["drivers"]>;
   fundedCredentialProvider?: MatrixFundedCredentialProvider;
   fundedReadinessReader?: FundedAiReadinessReader;
   codexNativeKeyReadiness?: () => Promise<AiProviderReadiness | null>;
@@ -243,7 +246,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     );
     this.#driverInventory = options.driverInventory;
     this.#nativeHarnessCatalogReader = options.nativeHarnessCatalogReader ? createCanonicalNativeHarnessCatalogReader(options.nativeHarnessCatalogReader,
-      { hermesRuntimeSource: options.hermesRuntimeSource, openclawRuntimeSource: options.openclawRuntimeSource, now: this.#now }) : undefined;
+      { hermesRuntimeSource: options.hermesRuntimeSource, openclawRuntimeSource: options.openclawRuntimeSource, antigravityProbe: options.antigravityProbe, now: this.#now }) : undefined;
     this.#fundedReadiness = options.fundedReadinessReader;
     this.#codexNativeKeyReadiness = options.codexNativeKeyReadiness;
     this.#codexLocalObservation = options.codexLocalObservation;
@@ -301,7 +304,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     } finally { if (onAbort) signal.removeEventListener("abort", onAbort); }
   }
 
-  async #drivers(managedMatrixOnly = false): Promise<AiProviderSnapshotV3["drivers"]> {
+  async #drivers(managedMatrixOnly = false, refresh = false): Promise<AiProviderSnapshotV3["drivers"]> {
     const kernel = AiProviderDriverViewSchema.parse({
       id: "kernel",
       displayName: "Claude SDK",
@@ -322,7 +325,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
         }, 6_000);
       });
       const discovered = AiProviderDriverViewSchema.array().max(19).parse(
-        await Promise.race([this.#driverInventory(controller.signal), deadline]),
+        await Promise.race([this.#driverInventory(controller.signal, { refresh }), deadline]),
       );
       const seen = new Set([kernel.id]);
       const unique = discovered.filter((driver) => {
@@ -422,7 +425,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     // These observations are independent. A slow CLI must not serialize the
     // funding and credential checks behind its bounded inventory deadline.
     const [drivers, funded, apiKeyReadiness, profileReadiness, observedNativeCatalog] = await Promise.all([
-      this.#drivers(managedMatrixOnly),
+      this.#drivers(managedMatrixOnly, options.refresh === true),
       !options.suppressFundedProbes && credentials.matrixIncluded.state === "ready" && this.#fundedReadiness
         ? this.#fundedReadiness.read()
         : undefined,
