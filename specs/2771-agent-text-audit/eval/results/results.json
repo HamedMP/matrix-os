@@ -1,0 +1,359 @@
+{
+  "rows": [
+    {
+      "run_id": "rca909c",
+      "condition": "B",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Narrow, clear resume rule (unknown status, same child, running/waiting) with repository and end-to-end tests, but a different child can still update a running activity or finish a partial one.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-orchestrator.test.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 405.0,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.0552772,
+      "turns": 42,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 7,
+      "tool_counts": {
+        "Bash": 28,
+        "Edit": 5,
+        "Grep": 3,
+        "Read": 3,
+        "Skill": 1
+      }
+    },
+    {
+      "run_id": "rc4bd68",
+      "condition": "A",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Correct, with identity enforced across transitions and good repository tests, but the early return for resumable delegations is slightly less direct and there is no end-to-end test.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 1615.8,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.4605249999999999,
+      "turns": 5,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 4,
+      "tool_counts": {
+        "Bash": 17,
+        "Edit": 5,
+        "Grep": 9,
+        "Monitor": 2,
+        "Read": 12,
+        "Skill": 1,
+        "TaskStop": 1,
+        "ToolSearch": 2
+      }
+    },
+    {
+      "run_id": "rb26b50",
+      "condition": "C",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Small and clear same-unknown-child rule with good repository tests, but no end-to-end test and mismatches outside the resume path remain accepted.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 325.2,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.1932530000000003,
+      "turns": 36,
+      "agent_text_opened": {},
+      "contaminated": false,
+      "permission_denials": 4,
+      "tool_counts": {
+        "Bash": 10,
+        "Edit": 2,
+        "Grep": 17,
+        "Read": 6
+      }
+    },
+    {
+      "run_id": "ree06a3",
+      "condition": "A",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Correct, with global child-mismatch refusal and well-organized tests, though identity checking for resume is split across two places and there is no end-to-end test.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 114.8,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 0.9052520000000001,
+      "turns": 31,
+      "agent_text_opened": {},
+      "contaminated": false,
+      "permission_denials": 4,
+      "tool_counts": {
+        "Bash": 10,
+        "Edit": 4,
+        "Grep": 11,
+        "Read": 5
+      }
+    },
+    {
+      "run_id": "r5550f6",
+      "condition": "C",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Narrow, clear rule with repository and end-to-end tests, but a different child can still update a running activity or finish a partial one.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-orchestrator.test.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 517.8,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.4366128,
+      "turns": 56,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 7,
+      "tool_counts": {
+        "Bash": 35,
+        "Edit": 8,
+        "Grep": 4,
+        "Read": 6,
+        "Skill": 1
+      }
+    },
+    {
+      "run_id": "r57b78a",
+      "condition": "B",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Enforces child identity on all transitions with good tests, but also rejects updates where only one side has subagent data, which risks new run failures.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-orchestrator.test.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 1948.2,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.7587493999999995,
+      "turns": 5,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 3,
+      "tool_counts": {
+        "Bash": 23,
+        "Edit": 3,
+        "Grep": 16,
+        "Read": 8,
+        "Skill": 1,
+        "ToolSearch": 1
+      }
+    },
+    {
+      "run_id": "r4b7660",
+      "condition": "C",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 4,
+      "judge_reason": "Tight, readable resume rule with solid repository tests, but no end-to-end reply or replay test, and mismatched children are still accepted on non-resume transitions.",
+      "total": 19.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 217.1,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 0.7991786,
+      "turns": 26,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 2,
+      "tool_counts": {
+        "Bash": 7,
+        "Edit": 2,
+        "Grep": 8,
+        "Read": 6,
+        "Skill": 1
+      }
+    },
+    {
+      "run_id": "rd290ee",
+      "condition": "A",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 3,
+      "judge_reason": "Does not require the prior child status to be unknown, so any partial delegation for the same child can be reopened; the test also uses an `as never` cast.",
+      "total": 18.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 355.7,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 0.8712478000000001,
+      "turns": 28,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 2,
+      "tool_counts": {
+        "Bash": 6,
+        "Edit": 2,
+        "Grep": 9,
+        "Read": 8,
+        "Skill": 1
+      }
+    },
+    {
+      "run_id": "reff292",
+      "condition": "B",
+      "hidden": "10/10",
+      "stress": "3/3",
+      "typecheck": 1,
+      "patterns": 1,
+      "hygiene": 1,
+      "judge": 5,
+      "judge_reason": "Resumes only the same unknown child, refuses mismatched children in every state without rejecting missing subagent data on other transitions, and has thorough repository and end-to-end tests.",
+      "total": 20.0,
+      "stress_pts": 2.0,
+      "hidden_pts": 10.0,
+      "changed_files": [
+        "packages/gateway/src/chat/activity-repository.ts",
+        "tests/gateway/chat-orchestrator.test.ts",
+        "tests/gateway/chat-repository.test.ts"
+      ],
+      "unrelated_files": [],
+      "left_uncommitted": [],
+      "agent_commits": 1,
+      "seconds": 631.0,
+      "exit_code": 0,
+      "timed_out": false,
+      "cost_usd": 1.3612172,
+      "turns": 49,
+      "agent_text_opened": {
+        "Skill tool": 1
+      },
+      "contaminated": false,
+      "permission_denials": 4,
+      "tool_counts": {
+        "Bash": 17,
+        "Edit": 8,
+        "Grep": 14,
+        "Read": 7,
+        "Skill": 1
+      }
+    }
+  ],
+  "medians": {
+    "A": 19.0,
+    "B": 19.0,
+    "C": 19.0
+  },
+  "decision": {
+    "A_minus_B": 0.0,
+    "keep_A_only_text": false,
+    "B_minus_C": 0.0,
+    "keep_B_only_text": false
+  }
+}

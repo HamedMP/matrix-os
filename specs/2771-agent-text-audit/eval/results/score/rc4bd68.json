@@ -1,0 +1,25 @@
+{
+  "run_id": "rc4bd68",
+  "left_uncommitted": [],
+  "agent_commits": 1,
+  "changed_files": [
+    "packages/gateway/src/chat/activity-repository.ts",
+    "tests/gateway/chat-repository.test.ts"
+  ],
+  "unrelated_files": [],
+  "install_exit": 0,
+  "patterns_exit": 0,
+  "typecheck_exit": 0,
+  "hidden_passed": 10,
+  "hidden_total": 10,
+  "stress_passed": 3,
+  "stress_total": 3,
+  "points": {
+    "hidden": 10.0,
+    "stress": 2.0,
+    "typecheck": 1,
+    "patterns": 1,
+    "hygiene": 1
+  },
+  "mechanical_total": 15.0
+}

@@ -1,0 +1,30 @@
+{
+  "run_id": "rd290ee",
+  "tool_calls": 26,
+  "tool_counts": {
+    "Bash": 6,
+    "Edit": 2,
+    "Grep": 9,
+    "Read": 8,
+    "Skill": 1
+  },
+  "permission_denials": 2,
+  "agent_text_opened": {
+    "Skill tool": 1
+  },
+  "agent_text_detail": {
+    "Skill tool": [
+      "superpowers:systematic-debugging"
+    ]
+  },
+  "outside_paths": [],
+  "contaminated": false,
+  "contamination_evidence": [],
+  "result": {
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 28,
+    "duration_ms": 353440,
+    "total_cost_usd": 0.8712478000000001
+  }
+}
