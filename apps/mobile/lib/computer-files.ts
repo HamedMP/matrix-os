@@ -21,6 +21,13 @@ const HOME_FOLDER = "/home/matrix/home/";
 const OWNER_PATH = /^(?:file:\/\/)?(?:\/home\/matrix\/home\/|~\/|\/files\/)/i;
 /** `#section` or `#L42` after a file name. A `#` anywhere else belongs to the path. */
 const FRAGMENT = /^(.*\.[A-Za-z0-9]{1,12}(?::\d+){0,2})#[^/]*$/;
+/** A folder may be written with a slash at its end, which is not part of its path. */
+const FOLDER_SLASH = /([^/~])\/$/;
+/**
+ * The folder the computer makes for a chat without a project, where its agent
+ * works. The gateway names it only beside the commands an agent ran.
+ */
+const CHAT_FOLDER = /^Working directory: (?:~|\/home\/matrix\/home)\/(temporary\/root-chat-workspaces\/sess_[A-Za-z0-9_-]{1,128})(?:\/|$)/;
 /** A folder and a name with an extension, perhaps with a line: what Desktop takes for a file in code. */
 const FILE_CODE = /^\S*\/[^\s/]+\.[A-Za-z0-9]{1,12}(?::\d+){0,2}$/;
 
@@ -33,7 +40,7 @@ const FILE_CODE = /^\S*\/[^\s/]+\.[A-Za-z0-9]{1,12}(?::\d+){0,2}$/;
 function readFileLink(target: string): { path: string; fromHome: boolean } | null {
   const written = target.trim();
   if (written.startsWith("#")) return null;
-  const address = FRAGMENT.exec(written)?.[1] ?? written;
+  const address = (FRAGMENT.exec(written)?.[1] ?? written).replace(FOLDER_SLASH, "$1");
   const link = resolveChatMessageLink(address);
   if (link?.kind !== "file") return null;
   // The contract decoded it already, so this cannot throw.
@@ -59,10 +66,23 @@ export function isDocumentFileCode(code: string): boolean {
   return FILE_CODE.test(code) && readFileLink(code)?.fromHome === true;
 }
 
+/** The chat's own folder, as the commands of one of these runs name it. The first run that names one decides. */
+function chatFolder(detail: CanonicalChatDetailResponse, runIds: readonly string[]): string | undefined {
+  for (const runId of runIds) {
+    for (const activity of detail.activities) {
+      if (activity.type !== "agent.activity" || activity.runId !== runId) continue;
+      const folder = CHAT_FOLDER.exec(activity.detail ?? "")?.[1];
+      if (folder) return folder;
+    }
+  }
+  return undefined;
+}
+
 /**
- * The file a link in a reply opens, as Desktop finds it. A relative path starts
- * where the reply was written: the project or worktree of its run, which stays
- * the same when the chat moves, or the chat's own. Null when that is not known.
+ * The file a link in a reply opens. A relative path starts where the reply was
+ * written: the project or worktree of its run, which stays the same when the
+ * chat moves, or the folder of a chat without a project. When a chat names no
+ * such folder, it starts in the home, as on Desktop. Null when that is not known.
  */
 export function resolveChatFile(
   target: string,
@@ -74,11 +94,21 @@ export function resolveChatFile(
   const { path } = link;
   if (link.fromHome) return { path };
   const runId = detail?.messages.find((message) => message.id === messageId)?.runId;
-  const root = runId ? detail?.runs.find((run) => run.id === runId)?.executionRoot : undefined;
+  const position = detail?.runs.findIndex((run) => run.id === runId) ?? -1;
+  const root = detail?.runs[position]?.executionRoot;
   if (root && root.kind !== "bot_workspace") {
     return { path, projectId: root.projectId, ...(root.kind === "worktree" ? { worktreeId: root.worktreeId } : {}) };
   }
   const scope = canonicalChatFileScope(detail);
+  if (detail && position >= 0 && !root) {
+    const runIds = detail.runs.map((run) => run.id);
+    // A chat keeps its folder, so a run without commands of its own shares it with the runs around it.
+    const nearest = scope.kind === "home"
+      ? [...runIds.slice(0, position + 1).reverse(), ...runIds.slice(position + 1)]
+      : runIds.slice(position, position + 1);
+    const folder = chatFolder(detail, nearest);
+    if (folder) return { path: `${folder}/${path}` };
+  }
   if (scope.kind === "home") return { path };
   if (scope.kind === "unavailable" || root) return null;
   return { path, projectId: scope.projectId, ...(scope.worktreeId ? { worktreeId: scope.worktreeId } : {}) };
