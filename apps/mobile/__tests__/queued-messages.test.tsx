@@ -24,8 +24,7 @@ function propsWith(overrides: Partial<QueuedMessagesProps> = {}): QueuedMessages
 
 function renderQueue(overrides: Partial<QueuedMessagesProps> = {}) {
   const props = propsWith(overrides);
-  const view = render(<QueuedMessages {...props} keyboardOpen={false} />);
-  return { props, ...view };
+  return { props, ...render(<QueuedMessages {...props} keyboardOpen={false} />) };
 }
 
 const rows = () => screen.getAllByRole("button", { name: /^Queued message/ });

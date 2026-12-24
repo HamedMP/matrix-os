@@ -2,8 +2,8 @@ import type { CanonicalChatDetailResponse, CanonicalChatRunSteeringResponse, Can
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
-  hasArrived, hasSteeredMessage, MAX_QUEUED_MESSAGES, withoutQueuedTurn, withQueuedTurn, withQueueOrder, withSteeredMessage,
-  withUpdatedQueuedTurn, type QueuedTurnParts, type SteerEvidence, type SteerTarget,
+  editOf, hasArrived, hasSteeredMessage, MAX_QUEUED_MESSAGES, withoutQueuedTurn, withQueuedTurn, withQueueOrder, withSteeredMessage,
+  withUpdatedQueuedTurn, type SteerEvidence, type SteerTarget,
 } from "@/lib/chat-queue";
 import { admitChatTurn, fetchChatDetail } from "@/lib/requests/canonical-chat";
 import {
@@ -28,11 +28,12 @@ const MAX_CHANGE_RETRY_MS = 600;
  * - `run_ended`: the run a message was for has ended, or another has taken its place.
  * - `maybe_delivered`: a repeat was refused, which does not say whether the first one reached the agent.
  * - `started`: the queued message has left the queue.
+ * - `changed`: the queued message no longer says what the person was editing.
  * - `busy`: the chat kept moving on for as long as the change was tried.
  */
 export type ChatQueueFailure =
   | "unconfirmed" | "rejected" | "refused" | "queue_full" | "run_ended" | "not_steerable" | "not_delivered" | "maybe_delivered"
-  | "started" | "busy";
+  | "started" | "changed" | "busy";
 
 export class ChatQueueError extends Error {
   constructor(readonly failure: ChatQueueFailure) {
@@ -108,9 +109,7 @@ export async function queueMessage(chat: QueuedChat, message: Omit<CanonicalQueu
   throw new ChatQueueError("refused");
 }
 
-const isQueued = (detail: CanonicalChatDetailResponse, queuedTurnId: string) => (
-  Boolean(detail.queuedTurns?.some((turn) => turn.id === queuedTurnId))
-);
+const isQueued = (detail: CanonicalChatDetailResponse, id: string) => Boolean(detail.queuedTurns?.some((turn) => turn.id === id));
 
 interface SteerRequest {
   clientRequestId: string;
@@ -171,18 +170,24 @@ export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, qu
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** Makes a change to the queue at the chat's newest revision, however often that moves on, for a while. */
-async function changeQueue(chat: QueuedChat, { attempt, isDone, isTooLate = () => false }: {
+async function changeQueue(chat: QueuedChat, { attempt, isDone, obstacle = () => null }: {
   attempt: (detail: CanonicalChatDetailResponse) => Promise<void>;
   /** The chat already is as the change would leave it. */
   isDone: (detail: CanonicalChatDetailResponse) => boolean;
-  isTooLate?: (detail: CanonicalChatDetailResponse) => boolean;
+  /** Why the change no longer applies to the chat, looked for before every try. */
+  obstacle?: (detail: CanonicalChatDetailResponse) => ChatQueueFailure | null;
 }): Promise<void> {
   const deadline = Date.now() + CHANGE_WINDOW_MS;
   let retryMs = FIRST_CHANGE_RETRY_MS;
   let detail = chat.current() ?? await readChat(chat);
+  let verdict: Verdict | null = null;
   for (;;) {
     if (!detail) throw new ChatQueueError("unconfirmed");
-    let verdict: Verdict;
+    const failure = obstacle(detail);
+    if (failure) throw new ChatQueueError(failure);
+    if (isDone(detail)) return;
+    if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
+    if (Date.now() >= deadline) throw new ChatQueueError("busy");
     try {
       await attempt(detail);
       return;
@@ -195,28 +200,33 @@ async function changeQueue(chat: QueuedChat, { attempt, isDone, isTooLate = () =
     // The chat's events usually bring the newer revision by themselves.
     const current = chat.current();
     detail = verdict === "conflict" && current && current.record.chat.revision > refusedAt ? current : await readChat(chat);
-    if (!detail) throw new ChatQueueError("unconfirmed");
-    if (isTooLate(detail)) throw new ChatQueueError("started");
-    if (isDone(detail)) return;
-    if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
-    if (Date.now() >= deadline) throw new ChatQueueError("busy");
     retryMs = Math.min(retryMs * 1.5, MAX_CHANGE_RETRY_MS);
   }
 }
 
 interface ChangeRequest { clientRequestId: string; queuedTurnId: string }
 
-export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, parts }: ChangeRequest & { parts: QueuedTurnParts }): Promise<void> {
-  const content = JSON.stringify(parts);
+export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, original, text }: ChangeRequest & {
+  /** What the message said when the person last saw it. Anything else is someone's newer edit, and is not written over. */
+  original: string;
+  text: string;
+}): Promise<void> {
+  const words = text.trim();
+  // Taken from the newest copy for every try, since its attachments can change too.
+  const editIn = (detail: CanonicalChatDetailResponse) => editOf(detail, queuedTurnId, words);
   await changeQueue(chat, {
     attempt: async (detail) => {
       const { queuedTurn } = await updateQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, queuedTurnId, {
-        clientRequestId, baseRevision: detail.record.chat.revision, parts,
+        clientRequestId, baseRevision: detail.record.chat.revision, parts: editIn(detail)!.parts!,
       });
       chat.show((current) => withUpdatedQueuedTurn(current, queuedTurn));
     },
-    isDone: (detail) => JSON.stringify(detail.queuedTurns?.find((turn) => turn.id === queuedTurnId)?.parts) === content,
-    isTooLate: (detail) => !isQueued(detail, queuedTurnId),
+    isDone: (detail) => editIn(detail)?.now === words,
+    obstacle: (detail) => {
+      const edit = editIn(detail);
+      if (!edit) return "started";
+      return edit.parts && (edit.now === original || edit.now === words) ? null : "changed";
+    },
   });
 }
 
@@ -230,7 +240,7 @@ export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, q
       chat.show((current) => withoutQueuedTurn(current, queuedTurnId));
     },
     isDone: (detail) => !isQueued(detail, queuedTurnId),
-    isTooLate: (detail) => detail.turns.some((turn) => turn.clientRequestId === queuedAs),
+    obstacle: (detail) => (detail.turns.some((turn) => turn.clientRequestId === queuedAs) ? "started" : null),
   });
 }
 

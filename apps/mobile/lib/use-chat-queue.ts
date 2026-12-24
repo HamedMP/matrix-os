@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
-  editedQueueParts, hasArrived, hasSteeredMessage, lastMessageSeq, movedQueueOrder, queuedMessages, steerTarget, withQueueOrder,
+  editOf, hasArrived, hasSteeredMessage, lastMessageSeq, movedQueueOrder, queuedMessages, steerTarget, withQueueOrder,
 } from "@/lib/chat-queue";
 import {
   ChatQueueError, deleteQueuedMessage, editQueuedMessage, moveQueuedMessage, queueMessage, steerMessage, steerQueuedMessage,
@@ -199,19 +199,19 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     update(chatId, { listNotice: null, edit: { queuedTurnId, original: message.text, text: message.text, notice: null } });
   };
 
-  const editedTurn = edit ? detail?.queuedTurns?.find((turn) => turn.id === edit.queuedTurnId) : undefined;
-  const editedParts = edit && editedTurn ? editedQueueParts(editedTurn, edit.text) : null;
+  const canSaveEdit = Boolean(edit && editOf(detail, edit.queuedTurnId, edit.text)?.parts);
   const saveEdit = () => {
-    if (!chatId || !edit || !editedParts) return;
-    if (edit.text.trim() === edit.original.trim()) {
-      update(chatId, { edit: null });
-      return;
-    }
+    if (!chatId || !edit || !canSaveEdit) return;
+    if (edit.text.trim() === edit.original.trim()) return update(chatId, { edit: null });
     changeQueue(edit.queuedTurnId, "edit", {
-      run: (chat) => editQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), queuedTurnId: edit.queuedTurnId, parts: editedParts }),
+      run: (chat) => editQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), ...edit }),
       done: { edit: null },
-      // Once the message has left the queue, the effect below takes its words over.
-      failed: (_failure, message) => ({ edit: { ...edit, notice: message } }),
+      // Once the message has left the queue, the effect below takes its words over. One that changed is on
+      // screen with its new words now, so saving again is meant to replace them.
+      failed: (failure, notice) => {
+        const now = failure === "changed" ? editOf(queuedChat(chatId).current(), edit.queuedTurnId, edit.text)?.now : undefined;
+        return { edit: { ...edit, notice, original: now ?? edit.original } };
+      },
     });
   };
 
@@ -271,7 +271,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
       text: edit.text,
       hasAttachments: messages.find((message) => message.id === edit.queuedTurnId)?.hasAttachments ?? false,
       setText: (text: string) => update(chatId, (current) => ({ edit: current.edit && { ...current.edit, text, notice: null } })),
-      canSave: editedParts !== null && change === null,
+      canSave: canSaveEdit && change === null,
       saving: change?.action === "edit",
       onSave: saveEdit,
       onCancel: () => { if (change?.action !== "edit") update(chatId, { edit: null }); },

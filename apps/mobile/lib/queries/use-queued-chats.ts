@@ -41,10 +41,7 @@ export function useQueuedChats() {
     return parts;
   }, [getToken, userId, gatewayUrl]);
 
-  return {
-    /** The account and computer the chats belong to, once known. */
-    scope: computer ? `${userId}:${computerKey}` : null,
-    queuedChat,
-    putAttachments,
-  };
+  /** The account and computer the chats belong to, once known. */
+  const scope = computer ? `${userId}:${computerKey}` : null;
+  return { scope, queuedChat, putAttachments };
 }

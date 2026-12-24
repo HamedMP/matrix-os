@@ -51,25 +51,18 @@ async function settle<T>(work: Promise<T>): Promise<T | { failure: string }> {
 }
 
 describe("sending while a run works", () => {
-  it("sends it as a normal message under the same id when the run has just ended", async () => {
-    const chat = openChat(chatDetail(), chatDetail({ status: "completed", revision: 9 }));
-    gateway.on("POST", "/queued-turns", refusal("chat_busy"));
-    gateway.on("POST", "/turns", admitted(chatDetail({ revision: 10, turnRequestId: "req_two" })));
+  it.each([
+    ["sends it as a normal message when the run has just ended", "running", "completed", ["POST /queued-turns", "POST /turns"]],
+    ["queues it when another message started first", "completed", "running", ["POST /turns", "POST /queued-turns"]],
+  ])("%s, under the same id", async (_label, shown, stored, sent) => {
+    const chat = openChat(chatDetail({ status: shown }), chatDetail({ status: stored, revision: 9 }));
+    const busy = refusal("chat_busy");
+    gateway.on("POST", "/queued-turns", stored === "running" ? queued : busy);
+    gateway.on("POST", "/turns", stored === "running" ? busy : admitted(chatDetail({ revision: 10, turnRequestId: "req_two" })));
 
-    await settle(queueMessage(chat, message));
-
-    expect(paths()).toEqual(["POST /queued-turns", "POST /turns"]);
+    expect(await settle(queueMessage(chat, message))).toBeUndefined();
+    expect(paths()).toEqual(sent);
     expect(gateway.sent[1]!.body).toMatchObject({ clientRequestId: "req_two", baseRevision: 9 });
-  });
-
-  it("queues it when another message started first", async () => {
-    const chat = openChat(chatDetail({ status: "completed" }), chatDetail({ revision: 9 }));
-    gateway.on("POST", "/turns", refusal("chat_busy"));
-    gateway.on("POST", "/queued-turns", queued);
-
-    await settle(queueMessage(chat, message));
-
-    expect(paths()).toEqual(["POST /turns", "POST /queued-turns"]);
   });
 
   it.each([["no answer", "no_answer" as const], ["408", { status: 408 }], ["503", { status: 503 }]])(
@@ -81,15 +74,6 @@ describe("sending while a run works", () => {
       expect(paths()).toEqual(["POST /queued-turns"]);
     },
   );
-
-  it("leaves it unconfirmed when the chat does not show it, or cannot be read", async () => {
-    const chat = openChat(chatDetail());
-    gateway.on("POST", "/queued-turns", "no_answer");
-    expect(await settle(queueMessage(chat, message))).toEqual({ failure: "unconfirmed" });
-
-    gateway.offline = true;
-    expect(await settle(queueMessage(chat, message))).toEqual({ failure: "unconfirmed" });
-  });
 
   it("does not queue again a message that already started its own run", async () => {
     // The answer was lost; by the time it is sent again the queue has moved on and that run has ended too.
@@ -181,11 +165,29 @@ describe("changing the queue while the agent writes", () => {
     const chat = openChat(chatDetail({ queuedTurns: two }));
     gateway.on("PATCH", "/queued-turns/qturn_one", refuseUntil(3, { body: { queuedTurn: queuedTurn("one", 1, "New words") } }));
 
-    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_edit", queuedTurnId: "qturn_one", parts: text("New words") }))).toBeUndefined();
+    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_edit", queuedTurnId: "qturn_one", original: "A", text: "New words" }))).toBeUndefined();
 
     expect(gateway.sent.map((request) => request.body.baseRevision)).toEqual([7, 8, 9, 10]);
     expect(new Set(gateway.sent.map((request) => request.body.clientRequestId)).size).toBe(1);
     expect(held.queuedTurns?.[0]?.parts).toEqual(text("New words"));
+  });
+
+  it("does not write over words that changed elsewhere between two tries", async () => {
+    const chat = openChat(chatDetail({ queuedTurns: two }), chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "Theirs"), two[1]!] }));
+    gateway.on("PATCH", "/queued-turns/qturn_one", refusal());
+
+    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "Mine" }))).toEqual({ failure: "changed" });
+    expect(gateway.sent).toHaveLength(1);
+  });
+
+  it("keeps an attachment that was added elsewhere between two tries", async () => {
+    const photo = { type: "attachment_reference", attachmentId: "att_map", kind: "image", label: "map.png", mimeType: "image/png", sizeBytes: 3 };
+    const withPhoto = queuedTurn("one", 1, "A", { parts: [...text("A"), photo] });
+    const chat = openChat(chatDetail({ queuedTurns: two }), chatDetail({ revision: 9, queuedTurns: [withPhoto, two[1]!] }));
+    gateway.on("PATCH", "/queued-turns/qturn_one", refusal(), { body: { queuedTurn: withPhoto } });
+
+    await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "Mine" }));
+    expect(gateway.sent[1]?.body.parts).toEqual([...text("Mine"), photo]);
   });
 
   it("stops after a while and says the chat is busy", async () => {
@@ -217,7 +219,7 @@ describe("changing the queue while the agent writes", () => {
     const chat = openChat(chatDetail({ queuedTurns: two }), started);
     gateway.on("PATCH", "/queued-turns/qturn_one", refusal());
 
-    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", parts: text("C") }))).toEqual({ failure: "started" });
+    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "C" }))).toEqual({ failure: "started" });
     expect(gateway.sent).toHaveLength(1);
   });
 

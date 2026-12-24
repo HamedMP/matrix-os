@@ -68,6 +68,7 @@ async function openChat(detail: CanonicalChatDetailResponse) {
 type OpenChat = Awaited<ReturnType<typeof openChat>>;
 
 const type = (chat: OpenChat, text: string) => act(() => { chat.result.current.composer.setDraft(text); });
+const send = (chat: OpenChat, text: string) => { type(chat, text); act(() => { chat.result.current.queue.send(); }); };
 const draftOf = (chat: OpenChat) => chat.result.current.composer.draft;
 const labels = (chat: OpenChat) => chat.result.current.queue.queued.messages.map((message) => message.label);
 const paths = () => gateway.sent.map((request) => `${request.method} ${request.path}`);
@@ -81,11 +82,12 @@ function accept(body: Record<string, unknown>): GatewayAnswer {
   return { status: 201, body: { queuedTurn: turn, queueDepth: queuedTurns.length + 1 } };
 }
 
-/** An answer that comes when the test says so. */
-function later() {
+/** Holds the answer to a change until the test gives it. */
+function answerLater(method: string, path: string) {
   let answer: (value: GatewayAnswer) => void = () => {};
   const promise = new Promise<GatewayAnswer>((resolve) => { answer = resolve; });
-  return { script: () => promise, answer: (value: GatewayAnswer) => act(async () => { answer(value); await promise; }) };
+  gateway.on(method, path, () => promise);
+  return (value: GatewayAnswer) => act(async () => { answer(value); await promise; });
 }
 
 /** Another device or the agent changed the chat, and its event reached this phone. */
@@ -113,8 +115,7 @@ afterEach(async () => {
 describe("Send while the agent works", () => {
   it("queues the message once however fast it is tapped, and clears the composer only once the computer has it", async () => {
     const chat = await openChat(chatDetail());
-    const answer = later();
-    gateway.on("POST", "/queued-turns", answer.script);
+    const answer = answerLater("POST", "/queued-turns");
     type(chat, " And a hotel ");
     expect(chat.result.current.queue.canSend).toBe(true);
 
@@ -124,7 +125,7 @@ describe("Send while the agent works", () => {
     expect(draftOf(chat)).toBe(" And a hotel ");
     expect(gateway.sent[0]!.body).toMatchObject({ baseRevision: 7, parts: [{ type: "text", text: "And a hotel" }], selection, ...turnModes });
 
-    await answer.answer(accept(gateway.sent[0]!.body));
+    await answer(accept(gateway.sent[0]!.body));
     await waitFor(() => expect(labels(chat)).toEqual(["And a hotel"]));
     expect(draftOf(chat)).toBe("");
     expect(chat.result.current.queue).toMatchObject({ sending: null, notice: null });
@@ -133,14 +134,12 @@ describe("Send while the agent works", () => {
 
   it.each(["\nThen trains", "Then trains"])("leaves what was typed meanwhile (%j)", async (added) => {
     const chat = await openChat(chatDetail());
-    const answer = later();
-    gateway.on("POST", "/queued-turns", answer.script);
-    type(chat, "And a hotel");
-    act(() => { chat.result.current.queue.send(); });
+    const answer = answerLater("POST", "/queued-turns");
+    send(chat, "And a hotel");
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
     type(chat, `And a hotel${added}`);
 
-    await answer.answer(accept(gateway.sent[0]!.body));
+    await answer(accept(gateway.sent[0]!.body));
 
     await waitFor(() => expect(draftOf(chat)).toBe("Then trains"));
   });
@@ -148,8 +147,7 @@ describe("Send while the agent works", () => {
   it("does not take sent words back from an input that was typed in as they went out", async () => {
     const chat = await openChat(chatDetail());
     gateway.on("POST", "/queued-turns", accept);
-    type(chat, "No");
-    act(() => { chat.result.current.queue.send(); });
+    send(chat, "No");
     await waitFor(() => expect(draftOf(chat)).toBe(""));
 
     // The input had a key pressed before it was cleared, so it reports its old text with that key.
@@ -168,8 +166,7 @@ describe("Send while the agent works", () => {
     const chat = await openChat(chatDetail());
     gateway.on("POST", "/queued-turns", "no_answer");
     act(() => { chat.result.current.composer.addAttachments([photo]); });
-    type(chat, "What is this?");
-    act(() => { chat.result.current.queue.send(); });
+    send(chat, "What is this?");
 
     await waitFor(() => expect(chat.result.current.queue.notice).toBe(UNCONFIRMED));
     expect(draftOf(chat)).toBe("What is this?");
@@ -189,8 +186,7 @@ describe("Send while the agent works", () => {
   it("clears the composer by itself when the message turns out to have arrived", async () => {
     const chat = await openChat(chatDetail());
     gateway.on("POST", "/queued-turns", "no_answer");
-    type(chat, "And a hotel");
-    act(() => { chat.result.current.queue.send(); });
+    send(chat, "And a hotel");
     await waitFor(() => expect(chat.result.current.queue.notice).toBe(UNCONFIRMED));
 
     await arrive(chatDetail({ revision: 8, queuedTurns: [{ ...queuedTurn("two", 1, "And a hotel"), clientRequestId: ids()[0] as string }] }));
@@ -203,8 +199,7 @@ describe("Send while the agent works", () => {
   it("treats other words as another message", async () => {
     const chat = await openChat(chatDetail());
     gateway.on("POST", "/queued-turns", "no_answer", accept);
-    type(chat, "And a hotel");
-    act(() => { chat.result.current.queue.send(); });
+    send(chat, "And a hotel");
     await waitFor(() => expect(chat.result.current.queue.notice).toBe(UNCONFIRMED));
 
     type(chat, "And a hostel");
@@ -220,8 +215,7 @@ describe("Send while the agent works", () => {
     const chat = await openChat(chatDetail());
     gateway.detail = chatDetail({ queuedTurns: full });
     gateway.on("POST", "/queued-turns", refusal("chat_busy"));
-    type(chat, "One more");
-    act(() => { chat.result.current.queue.send(); });
+    send(chat, "One more");
 
     await waitFor(() => expect(chat.result.current.queue.notice).toBe(
       "The queue is full (20 messages). Delete one, or wait until the next one starts.",
@@ -242,10 +236,8 @@ describe("Send while the agent works", () => {
 
   it("answers in the chat it was sent from, not the one on screen", async () => {
     const chat = await openChat(chatDetail());
-    const answer = later();
-    gateway.on("POST", "/queued-turns", answer.script);
-    type(chat, "And a hotel");
-    act(() => { chat.result.current.queue.send(); });
+    const answer = answerLater("POST", "/queued-turns");
+    send(chat, "And a hotel");
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
 
     gateway.detail = chatDetail({ chatId: "chat_two" });
@@ -254,7 +246,7 @@ describe("Send while the agent works", () => {
     type(chat, "Something else");
     expect(chat.result.current.queue).toMatchObject({ sending: null, canSend: true });
     gateway.offline = true;
-    await answer.answer("no_answer");
+    await answer("no_answer");
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
 
     expect(draftOf(chat)).toBe("Something else");
@@ -268,17 +260,14 @@ describe("Send while the agent works", () => {
 
   it("offers nothing during a run in a shared chat, where the computer takes none", async () => {
     const detail = chatDetail({ queuedTurns: [queuedTurn("two", 1, "A")] });
-    const collaboration = { scopeId: "scope_1", role: "owner" };
     const chat = await openChat(detail);
-    await act(async () => {
-      queryClient.setQueryData(mobileQueryKeys.canonicalChatDetail("user_1", "alice:primary", "chat_one"), {
-        ...detail, record: { chat: { ...detail.record.chat, collaboration } },
-      });
-    });
+    const collaboration = { scopeId: "scope_1", role: "owner" };
+    await arrive({ ...detail, record: { chat: { ...detail.record.chat, collaboration } } } as never);
     type(chat, "Hello");
-    await waitFor(() => expect(chat.result.current.queue.sendsDuringRun).toBe(false));
 
-    expect(chat.result.current.queue).toMatchObject({ canSend: false, canSteer: false, steerable: false, sendsDuringRun: false, queued: { messages: [] } });
+    await waitFor(() => expect(chat.result.current.queue).toMatchObject({
+      canSend: false, canSteer: false, steerable: false, sendsDuringRun: false, queued: { messages: [] },
+    }));
   });
 });
 
@@ -313,23 +302,21 @@ describe("the queue", () => {
 
   it("shows a new order at once, and the computer's when it refuses", async () => {
     const chat = await openChat(chatDetail({ queuedTurns: three }));
-    const answer = later();
-    gateway.on("PATCH", "/queued-turns/order", answer.script);
+    const answer = answerLater("PATCH", "/queued-turns/order");
 
     act(() => { chat.result.current.queue.queued.onMove("qturn_three", "up"); });
     expect(labels(chat)).toEqual(["A", "C", "B"]);
     expect(chat.result.current.queue.queued.change).toEqual({ queuedTurnId: "qturn_three", action: "move" });
     await waitFor(() => expect(gateway.sent[0]?.body.queuedTurnIds).toEqual(["qturn_one", "qturn_three", "qturn_two"]));
 
-    await answer.answer({ status: 400 });
+    await answer({ status: 400 });
     await waitFor(() => expect(labels(chat)).toEqual(["A", "B", "C"]));
     expect(chat.result.current.queue.queued.notice).toBe("The order could not be saved. Try again.");
   });
 
   it("makes one change at a time", async () => {
     const chat = await openChat(chatDetail({ queuedTurns: three }));
-    const answer = later();
-    gateway.on("DELETE", "/queued-turns/qturn_one", answer.script);
+    const answer = answerLater("DELETE", "/queued-turns/qturn_one");
 
     act(() => { chat.result.current.queue.queued.onDelete("qturn_one"); chat.result.current.queue.queued.onDelete("qturn_two"); });
     await waitFor(() => expect(gateway.sent).toHaveLength(1));
@@ -337,7 +324,7 @@ describe("the queue", () => {
     expect(labels(chat)).toEqual(["A", "B", "C"]);
 
     gateway.detail = chatDetail({ revision: 8, queuedTurns: three.slice(1) });
-    await answer.answer({ body: { queuedTurnId: "qturn_one", queueDepth: 2, cancellation: "cancelled" } });
+    await answer({ body: { queuedTurnId: "qturn_one", queueDepth: 2, cancellation: "cancelled" } });
     await waitFor(() => expect(labels(chat)).toEqual(["B", "C"]));
     expect(chat.result.current.queue.queued.change).toBeNull();
     expect(paths()).toEqual(["DELETE /queued-turns/qturn_one"]);
@@ -388,15 +375,21 @@ describe("editing a queued message", () => {
     expect(gateway.sent).toEqual([]);
   });
 
-  it("stays open with its words when saving fails", async () => {
+  it("replaces words that changed elsewhere only when asked again", async () => {
     const chat = await openChat(chatDetail({ queuedTurns: waiting }));
     act(() => { chat.result.current.queue.queued.onEdit("qturn_one"); });
     act(() => { chat.result.current.queue.editing!.setText("Find a hostel"); });
-    gateway.on("PATCH", "/queued-turns/qturn_one", { status: 400 });
-    act(() => { chat.result.current.queue.editing!.onSave(); });
+    await arrive(chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "Find a flat")] }));
+    gateway.on("PATCH", "/queued-turns/qturn_one", { body: { queuedTurn: queuedTurn("one", 1, "Find a hostel") } });
 
-    await waitFor(() => expect(chat.result.current.queue.editing!.notice).toBe("The message could not be saved. Try again."));
-    expect(chat.result.current.queue.editing!.text).toBe("Find a hostel");
+    act(() => { chat.result.current.queue.editing!.onSave(); });
+    const notice = "This message changed since you opened it. Save again to replace it.";
+    await waitFor(() => expect(chat.result.current.queue.editing).toMatchObject({ text: "Find a hostel", notice }));
+    expect(labels(chat)).toEqual(["Find a flat"]);
+
+    act(() => { chat.result.current.queue.editing!.onSave(); });
+    await waitFor(() => expect(chat.result.current.queue.editing).toBeNull());
+    expect(gateway.sent.map((request) => request.body.parts)).toEqual([[{ type: "text", text: "Find a hostel" }]]);
   });
 
   it.each([
@@ -418,10 +411,8 @@ describe("editing a queued message", () => {
 
 it("drops everything in progress when the account changes", async () => {
   const chat = await openChat(chatDetail());
-  const answer = later();
-  gateway.on("POST", "/queued-turns", answer.script);
-  type(chat, "And a hotel");
-  act(() => { chat.result.current.queue.send(); });
+  const answer = answerLater("POST", "/queued-turns");
+  send(chat, "And a hotel");
   await waitFor(() => expect(gateway.sent).toHaveLength(1));
 
   mockUserId = "user_2";
@@ -429,7 +420,7 @@ it("drops everything in progress when the account changes", async () => {
   await waitFor(() => expect(chat.result.current.detail).not.toBeNull());
   type(chat, "And a hotel");
   gateway.offline = true;
-  await answer.answer("no_answer");
+  await answer("no_answer");
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });
 
   expect(chat.result.current.queue).toMatchObject({ notice: null, sending: null });

@@ -27,6 +27,7 @@ export type QueueAction = "steer" | "edit" | "move" | "delete";
 
 export interface QueueEdit {
   queuedTurnId: string;
+  /** What the message said when the person last saw it. */
   original: string;
   text: string;
   notice: string | null;
@@ -105,6 +106,7 @@ export function changeNotice(failure: ChatQueueFailure, action: QueueAction): st
       return action === "steer" ? "Your computer didn't answer. Try again. It won't arrive twice." : "Your computer didn't answer. Try again.";
     case "busy": return "The queue can't change while the agent is writing. Try again in a moment.";
     case "started": return "This message has already started.";
+    case "changed": return "This message changed since you opened it. Save again to replace it.";
     case "run_ended":
     case "not_steerable":
     case "not_delivered": return "The agent can't take this message right now. It is still queued.";

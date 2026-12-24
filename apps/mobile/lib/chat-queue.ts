@@ -107,6 +107,12 @@ export function movedQueueOrder(
   });
 }
 
+/** What a queued message says now, and its parts with new words. Null once it has left the queue. */
+export function editOf(detail: CanonicalChatDetailResponse | null | undefined, queuedTurnId: string, text: string) {
+  const turn = detail?.queuedTurns?.find((queued) => queued.id === queuedTurnId);
+  return turn ? { now: textOf(turn.parts), parts: editedQueueParts(turn, text) } : null;
+}
+
 /** A queued message with new words. Null when it would be left empty. */
 export function editedQueueParts(turn: CanonicalChatQueuedTurn, text: string): QueuedTurnParts | null {
   const words = text.trim();

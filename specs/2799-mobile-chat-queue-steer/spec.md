@@ -37,6 +37,7 @@ The server's queue is the only truth. The app stores no copy: the list comes fro
 | Steer not confirmed, then refused on the repeat | It may have arrived. The app says so and does not resend by itself. |
 | 20 messages already queued | "The queue is full" and the message stays in the composer |
 | Edit, delete or reorder at an old revision | Streaming text moves the revision many times a second, so the change is repeated at the newest one for up to 10 seconds, then reported as failed |
+| The words of a message change on another device while it is edited | Save does not write over them: the app says that the message changed, and a second Save replaces it. An attachment added there is kept. |
 | A message starts while it is edited or deleted | Editing ends and changed words go to the draft; for a delete, a short note says it has started |
 | Another chat is opened meanwhile | The answer, the error and the cleared draft belong to the chat it was sent from |
 | Another account or computer is chosen | Everything in progress is dropped |
