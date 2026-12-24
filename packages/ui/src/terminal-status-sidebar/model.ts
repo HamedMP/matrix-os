@@ -176,10 +176,15 @@ export function terminalSinceLabel(statusAt: string | undefined, now: number): s
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** Every terminal in sidebar order, for the narrow rail and next/previous. */
-export function terminalSidebarOrder(sections: readonly TerminalSidebarSection[]): TerminalSidebarEntry[] {
+/** Terminals in sidebar order, optionally skipping rows hidden by a fold. */
+export function terminalSidebarOrder(sections: readonly TerminalSidebarSection[], folded: readonly string[] = []): TerminalSidebarEntry[] {
   const out: TerminalSidebarEntry[] = [];
-  const walk = (entry: TerminalSidebarEntry) => { out.push(entry); entry.children.forEach(walk); };
-  sections.forEach((section) => section.rows.forEach(walk));
+  const walk = (entry: TerminalSidebarEntry) => {
+    out.push(entry);
+    if (!folded.includes(entry.key)) entry.children.forEach(walk);
+  };
+  for (const section of sections) {
+    if (!folded.includes(section.id)) section.rows.forEach(walk);
+  }
   return out;
 }

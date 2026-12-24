@@ -417,9 +417,9 @@ describe("Terminal window computers", () => {
     await stream("primary", [tabFacts(TAB_1, "build")]);
     fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
     act(() => emit("terminal-window:command", { command: "rename" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename terminal" });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Terminal name" }), { target: { value: "renamed" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    const input = await within(sidebar()).findByRole("textbox", { name: "Terminal name" });
+    fireEvent.change(input, { target: { value: "renamed" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(requests()).toContain(`PATCH ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`));
     const patch = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PATCH")!;
     expect(JSON.parse(String((patch[1] as RequestInit).body))).toEqual({ name: "renamed", baseRevision: 7 });
@@ -434,9 +434,9 @@ describe("Terminal window computers", () => {
     await stream("primary", [tabFacts(TAB_1, "build")]);
     fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
     act(() => emit("terminal-window:command", { command: "rename" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename terminal" });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Terminal name" }), { target: { value: "renamed" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    const input = await within(sidebar()).findByRole("textbox", { name: "Terminal name" });
+    fireEvent.change(input, { target: { value: "renamed" } });
+    fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText("Couldn't rename that terminal. Try again.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("db01");
   });

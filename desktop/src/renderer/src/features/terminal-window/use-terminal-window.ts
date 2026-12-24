@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   terminalSidebarOrder,
   terminalStatusSections,
+  type TerminalRenameSelection,
   type TerminalSidebarEntry,
   type TerminalSidebarRow,
 } from "@matrix-os/ui/terminal-status-sidebar";
@@ -62,7 +63,12 @@ export function useTerminalWindow() {
   const [pickerOpen, setPickerOpen] = useState(false);
   // The overview of every terminal in the active space, in place of the panes.
   const [overviewOpen, setOverviewOpen] = useState(false);
-  const [renaming, setRenaming] = useState<{ key: string; name: string } | null>(null);
+  const [renameEdit, setRenameEdit] = useState<{ key: string; name: string; value: string } | null>(null);
+  const renameSelection = useRef<TerminalRenameSelection | null>(null);
+  const renameKey = renameEdit?.key;
+  useLayoutEffect(() => {
+    if (!renameKey) renameSelection.current = null;
+  }, [renameKey]);
   // A terminal about to be ended: its friendly name, and whether it is one pane of a split.
   const [closing, setClosing] = useState<{ key: string; name: string; pane: boolean } | null>(null);
   // The last computer action that did not take effect, shown until the next one.
@@ -89,11 +95,14 @@ export function useTerminalWindow() {
     : cloud.active ? `${computerMachineId(cloud.active.slot)}|${cloud.active.refKey}` : null;
   // Next, previous and numbers follow the agents list as shown, with a machine opened as its own tab.
   const visibleRows = useMemo(() => filterRows(status.rows, sidebar.prefs.filter), [status.rows, sidebar.prefs.filter]);
-  const order = useMemo(
-    // The order the agents list shows, pinned terminals first, so Cmd+] / Cmd+[ and the picker follow it.
-    () => terminalSidebarOrder(terminalStatusSections(visibleRows, { view: sidebar.prefs.view, pinned: sidebar.prefs.pinned })),
+  const sections = useMemo(
+    () => terminalStatusSections(visibleRows, { view: sidebar.prefs.view, pinned: sidebar.prefs.pinned }),
     [visibleRows, sidebar.prefs.view, sidebar.prefs.pinned],
   );
+  // Cmd+] / Cmd+[ and the picker follow the sidebar's order, even when sections are folded.
+  const order = useMemo(() => terminalSidebarOrder(sections), [sections]);
+  const inlineRename = !sidebar.prefs.rail && renameEdit &&
+    terminalSidebarOrder(sections, sidebar.prefs.folded).some((entry) => entry.key === renameEdit.key);
   // The signed-in session now, for work that finishes after it may have changed.
   const sessionRef = useRef(ready?.sessionKey ?? "");
   useEffect(() => { sessionRef.current = ready?.sessionKey ?? ""; }, [ready?.sessionKey]);
@@ -194,6 +203,19 @@ export function useTerminalWindow() {
       setComputerNotice("rename-failed");
     });
   }, [cloud, local]);
+
+  const startRename = useCallback((key: string) => {
+    const row = status.rows.find((entry) => entry.key === key);
+    if (row) setRenameEdit((current) => current?.key === key ? current : { key, name: row.name, value: row.name });
+  }, [status.rows]);
+  const changeRename = (value: string) => setRenameEdit((current) => current && { ...current, value });
+  const finishRename = (save: boolean) => {
+    if (save && renameEdit) {
+      const name = renameEdit.value.trim().slice(0, 64);
+      if (name && name !== renameEdit.name) rename(renameEdit.key, name);
+    }
+    setRenameEdit(null);
+  };
 
   // The machines Spaces lists, in the person's order: this device, its ssh machines, then every computer
   // not unavailable (a starting one too, as the sidebar shows it). Only available ones take Ctrl+1…9.
@@ -447,7 +469,7 @@ export function useTerminalWindow() {
       case "next-tab": setOverviewOpen(false); stepTab(1); return;
       case "previous-tab": setOverviewOpen(false); stepTab(-1); return;
       case "rename":
-        if (selectedRow) setRenaming({ key: selectedRow.key, name: selectedRow.name });
+        if (selectedKey) startRename(selectedKey);
         return;
       case "toggle-sidebar": sidebar.toggleRail(); return;
       case "picker": setPickerOpen(true); return;
@@ -458,7 +480,7 @@ export function useTerminalWindow() {
         setFind((current) => ({ request: current.request + 1, key: selectedKey }));
         return;
     }
-  }, [chooseSpace, createCloud, createInSpace, createLocal, panes, requestClose, select, selectedKey, selectedRow, shownTabs, sidebar, spaces, step, stepTab, visibleRows]);
+  }, [chooseSpace, createCloud, createInSpace, createLocal, panes, requestClose, select, selectedKey, shownTabs, sidebar, spaces, startRename, step, stepTab, visibleRows]);
   // One listener for the window's life that runs the handler of the last commit: a shortcut pressed
   // right after a selection change must act on the new selection, not wait for a passive effect.
   const latestRun = useRef(run);
@@ -481,7 +503,9 @@ export function useTerminalWindow() {
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),
     picker: { open: pickerOpen, close: () => setPickerOpen(false) },
-    renaming, setRenaming, closing, setClosing,
+    sidebarRename: { edit: inlineRename ? renameEdit : null, selection: renameSelection, start: startRename, change: changeRename, finish: finishRename },
+    dialogRename: { edit: inlineRename ? null : renameEdit, change: changeRename, finish: finishRename },
+    closing, setClosing,
     select: show, createLocal: startLocal, createCloud: startCloud, rename, close, requestClose, openInTab: showInTab, paneButton,
     tabs: shownTabs, closeTab, chooseSpace,
     overview: {

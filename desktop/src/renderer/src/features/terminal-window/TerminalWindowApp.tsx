@@ -422,6 +422,7 @@ export default function TerminalWindowApp() {
           onSpaceOrder={view.sidebar.setSpaceOrder}
           pinned={prefs.pinned}
           onTogglePin={view.sidebar.togglePin}
+          rename={view.sidebarRename}
           onCloseTerminal={view.requestClose}
           localCreating={view.local.creating}
           onCreateLocal={view.createLocal}
@@ -464,7 +465,7 @@ export default function TerminalWindowApp() {
       <StatusBar view={view} />
       <TerminalPicker open={view.picker.open} entries={view.order} onClose={view.picker.close}
         onPick={(key) => { view.picker.close(); view.select(key); }} />
-      <RenameTerminalDialog target={view.renaming} onRename={view.rename} onClose={() => view.setRenaming(null)} />
+      <RenameTerminalDialog {...view.dialogRename} />
       <CloseTerminalDialog target={view.closing} onConfirm={view.close} onClose={() => view.setClosing(null)} />
       <AddMachineDialog open={adding} onAdd={view.ssh.add} onOpenSsh={view.openSshLogin} loadPeers={view.ssh.tailscalePeers}
         onInstall={view.ssh.install} onClose={() => setAdding(false)} />
