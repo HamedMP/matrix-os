@@ -195,6 +195,43 @@ it("says when the computer stopped searching before it had looked everywhere", a
   expect(screen.queryByRole("button", { name: "Show more results" })).toBeNull();
 });
 
+it("keeps what it had found when the same search stops early the next time, until Search again finishes", async () => {
+  await openFiles();
+  type("plan");
+  await screen.findByText("3 results");
+  const found = results();
+
+  computer.searchTimesOut = true;
+  await act(() => client.invalidateQueries({ queryKey: ["mobile", "files", "search"] }));
+
+  expect(await screen.findByText("3+ results")).toBeTruthy();
+  expect(results()).toEqual(found);
+
+  computer.searchTimesOut = false;
+  computer.write("projects/planner.txt", "new");
+  fireEvent.press(screen.getByRole("button", { name: "Search again" }));
+
+  expect(await screen.findByText("4 results")).toBeTruthy();
+  expect(results()).toContain("Open planner.txt file in projects");
+  expect(screen.queryByText(/stopped early/)).toBeNull();
+});
+
+it("does not say that nothing matches when the search stopped before it found anything", async () => {
+  computer.searchTimesOut = true;
+  await openFiles();
+  type("launch");
+
+  expect(await screen.findByText("The search took too long and stopped early. Some files may be missing.")).toBeTruthy();
+  expect(screen.queryByText(/No files match/)).toBeNull();
+  expect(screen.getByText("Incomplete")).toBeTruthy();
+
+  computer.searchTimesOut = false;
+  fireEvent.press(screen.getByRole("button", { name: "Search again" }));
+
+  expect(await screen.findByLabelText("Open launch plan.md file in projects/site/docs")).toBeTruthy();
+  expect(screen.getByText("1 result")).toBeTruthy();
+});
+
 it("goes back to the folder when the search is cleared", async () => {
   await openFiles();
   type("plan");
