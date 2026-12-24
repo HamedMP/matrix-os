@@ -1,0 +1,96 @@
+import { randomUUID } from "node:crypto";
+import { Kysely, PostgresDialect, sql } from "kysely";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AGENTS_MIGRATIONS, bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { appendAgentEvent } from "../../../packages/gateway/src/agents/events.js";
+import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
+import { createAgentsStreamHub } from "../../../packages/gateway/src/agents/stream-hub.js";
+import { OWNER, terminalItem } from "./support.js";
+
+/**
+ * Concurrency guards on independent real PostgreSQL connections (PGlite has one
+ * session, so it cannot show these). Runs in the Postgres CI lane.
+ */
+const postgresUrl = process.env.MATRIX_TEST_POSTGRES_URL;
+const postgres = postgresUrl ? describe : describe.skip;
+
+postgres("agents on real PostgreSQL connections", () => {
+  const schema = `agents_${randomUUID().replaceAll("-", "")}`;
+  let admin: pg.Pool;
+  let db: Kysely<AgentsDatabase>;
+  let other: Kysely<AgentsDatabase>;
+  const connect = (application: string) => new Kysely<AgentsDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({
+    connectionString: postgresUrl, max: 4, application_name: application,
+    options: `-c search_path=${schema} -c statement_timeout=5000 -c lock_timeout=4000`,
+  }) }) });
+
+  beforeAll(async () => {
+    if (!new URL(postgresUrl!).pathname.toLowerCase().includes("test")) throw new Error("A test database is required");
+    admin = new pg.Pool({ connectionString: postgresUrl, max: 1 });
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+    db = connect(`${schema}_a`);
+    other = connect(`${schema}_b`);
+  });
+  afterAll(async () => {
+    await Promise.all([db?.destroy(), other?.destroy()]);
+    if (admin) {
+      await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await admin.end();
+    }
+  });
+
+  it("two gateways bootstrapping together apply each version once", async () => {
+    const [first, second] = await Promise.all([bootstrapAgentsDatabase(db), bootstrapAgentsDatabase(other)]);
+    expect([...first.applied, ...second.applied].sort()).toEqual(AGENTS_MIGRATIONS.map((m) => m.version).sort());
+  });
+
+  it("the same (source, sourceRef) upserted concurrently on two connections leaves one row", async () => {
+    const a = createInboxService({ db });
+    const b = createInboxService({ db: other });
+    await Promise.all([a.upsert(OWNER, terminalItem("w9:race")), b.upsert(OWNER, terminalItem("w9:race", { preview: "other" }))]);
+    const rows = await db.selectFrom("agent_inbox_items").select("id").where("source_ref", "=", "w9:race").execute();
+    expect(rows).toHaveLength(1);
+  });
+
+  it("seq order equals commit order: a later writer waits for an open event transaction", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let firstAppended!: () => void;
+    const appended = new Promise<void>((resolve) => { firstAppended = resolve; });
+    const first = db.transaction().execute(async (trx) => {
+      const seq = await appendAgentEvent(trx, { ownerId: "order", type: "inbox.read", subjectKind: "owner", subjectId: "order", revision: 0, payload: { itemIds: [], readAt: new Date().toISOString(), device: "a" } });
+      firstAppended();
+      await gate;
+      return seq;
+    });
+    await appended;
+    let secondDone = false;
+    const second = other.transaction().execute((trx) => appendAgentEvent(trx, { ownerId: "order", type: "inbox.read", subjectKind: "owner", subjectId: "order", revision: 0, payload: { itemIds: [], readAt: new Date().toISOString(), device: "b" } }))
+      .then((seq) => { secondDone = true; return seq; });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(secondDone).toBe(false);
+    const visible = await sql<{ n: string }>`SELECT count(*) AS n FROM agent_events WHERE owner_id='order'`.execute(other);
+    expect(Number(visible.rows[0]!.n)).toBe(0);
+    release();
+    const [seqA, seqB] = await Promise.all([first, second]);
+    expect(seqB).toBeGreaterThan(seqA);
+    const hub = createAgentsStreamHub({ db: other });
+    const frames: number[] = [];
+    await hub.subscribe("order", 0, { send: (frame) => { if (frame.type === "event") frames.push(frame.seq); }, close() {} });
+    expect(frames).toEqual([seqA, seqB]);
+    hub.shutdown();
+  });
+
+  it("two concurrent dismisses on the same revision: exactly one wins", async () => {
+    const service = createInboxService({ db });
+    const item = (await service.upsert(OWNER, terminalItem("w9:cas")))!;
+    const peer = createInboxService({ db: other });
+    const results = await Promise.allSettled([
+      service.act(OWNER, item.id, { type: "dismiss", baseRevision: item.revision }),
+      peer.act(OWNER, item.id, { type: "snooze", baseRevision: item.revision, hours: 24 }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  });
+});
