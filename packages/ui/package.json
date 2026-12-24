@@ -26,6 +26,7 @@
     "./matrix-agent.css": "./src/matrix-agent/matrix-agent.css",
     "./voice": "./src/voice/index.ts",
     "./voice-settings": "./src/voice-settings/index.ts",
+    "./voice-settings.css": "./src/voice-settings/voice-settings.css",
     "./styles.css": "./src/styles.css",
     "./chat-composer.css": "./src/chat/composer/chat-composer.css",
     "./browser.css": "./src/browser/browser.css",

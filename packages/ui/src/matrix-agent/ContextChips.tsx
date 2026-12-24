@@ -1,11 +1,11 @@
 "use client";
 
-import { AppWindow, File, Folder, Monitor, SquareTerminal, TextSelect, X } from "lucide-react";
+import { AppWindow, File, Folder, Globe, Monitor, SquareTerminal, TextSelect, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { activeContext, contextKey, type AgentContextRef } from "./context.js";
 
 const ICON: Record<AgentContextRef["kind"], LucideIcon> = {
-  project: Folder, tab: SquareTerminal, computer: Monitor, file: File, selection: TextSelect, app: AppWindow,
+  project: Folder, tab: SquareTerminal, computer: Monitor, file: File, selection: TextSelect, app: AppWindow, page: Globe,
 };
 
 /** "Context follows what you are looking at" (18.4 callout 3081:33053). A removed chip skips the next message only. */
