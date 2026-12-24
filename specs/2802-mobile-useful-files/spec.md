@@ -13,7 +13,7 @@ People can open the files their agents talk about, find any file on their comput
 | Written as | Opens |
 | --- | --- |
 | `/home/matrix/home/…`, `file:///home/matrix/home/…`, `~/…`, `/files/…` | The file in the owner's home |
-| `docs/plan.md`, `./docs/plan.md` | The file in the folder the reply was written in: its project or worktree, or the home for a chat without a project |
+| `docs/plan.md`, `./docs/plan.md` | The file in the folder the reply was written in: its project or worktree, or the chat's own folder when it has no project. The phone knows that folder from the commands in the chat; without one it starts in the home, as Desktop does |
 | Any of these with `:42`, `:42:7` or `#L42` | The same file; the line is dropped |
 | `` `docs/plan.md` `` (code with a folder and an extension) | The same file, as on Desktop. Other code still copies on a tap. |
 
@@ -61,6 +61,7 @@ The server is the only truth: a change shows in the lists after the computer con
 | A picture that does not load | "This file could not be opened." with Try again |
 | Offline, no answer, 503 | "Your computer did not answer." with Try again. Anything already on screen stays, with a note that it could not be refreshed |
 | Search could not finish | "Other folders could not be searched." with Try again. Matches in the open folder stay |
+| The computer stopped a search early (5 seconds) | The matches it found, and those from the same search before, stay with a note that some may be missing, and Search again |
 | Folder deleted elsewhere | "This folder could not be found." |
 | Name already taken, also when taken a moment ago (409) | The dialog says so and stays open |
 | Renamed or deleted elsewhere (404) | "This file is no longer there." It leaves the list |
