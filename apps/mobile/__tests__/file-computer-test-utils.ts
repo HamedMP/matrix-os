@@ -63,7 +63,7 @@ export function fileComputer() {
     slowReads: undefined as Promise<void> | undefined,
     /** Requests that were called off. */
     aborted: [] as string[],
-    /** Ends every search early, as the gateway does when it takes too long. */
+    /** Ends every search before it finds anything, as the gateway can when it takes too long. */
     searchTimesOut: false,
     write(path: string, content: string) {
       const target = join(home, path);
@@ -115,7 +115,7 @@ export function fileComputer() {
         if (!q || q.length > 500 || !(limit >= 1 && limit <= 500)) return answer({ error: "Invalid search" }, 400);
         const found = await fileSearch(home, { q, limit });
         await computer.slowSearches[q];
-        return answer(computer.searchTimesOut ? { ...found, truncated: true } : found);
+        return answer(computer.searchTimesOut ? { ...found, results: [], truncated: true } : found);
       }
       case "/api/files/blob":
         return computer.exists(path) ? answer(readFileSync(join(home, path), "utf8")) : answer({ error: "Not found" }, 404);

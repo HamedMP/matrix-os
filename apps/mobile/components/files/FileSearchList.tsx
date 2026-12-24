@@ -63,7 +63,7 @@ export function FileSearchFooter({ search, retrying, onRetry }: { search: FileSe
   }
   return (
     <View style={styles.footer}>
-      {results.length === 0 ? <Text style={styles.note}>No files match “{query}”.</Text> : null}
+      {results.length === 0 && cutShort !== "time" ? <Text style={styles.note}>No files match “{query}”.</Text> : null}
       {canShowMore ? (
         <Button variant="text" label="Show more results" loading={isLoadingMore} onPress={() => void showMore()} />
       ) : null}
@@ -71,7 +71,10 @@ export function FileSearchFooter({ search, retrying, onRetry }: { search: FileSe
         <Text style={styles.note}>Only the first {FILE_SEARCH_MAX_LIMIT} are shown. Type more of the name to find the rest.</Text>
       ) : null}
       {cutShort === "time" ? (
-        <Text style={styles.note}>The search took too long and stopped early. Some files may be missing.</Text>
+        <>
+          <Text style={styles.note}>The search took too long and stopped early. Some files may be missing.</Text>
+          <Button variant="text" label="Search again" loading={retrying} onPress={onRetry} />
+        </>
       ) : null}
     </View>
   );
