@@ -164,6 +164,29 @@ it("restores a chat to its place by activity", async () => {
   expect(result.current.chats.map(({ chat }) => chat.id)).toEqual(ALL);
 });
 
+it("does not say there are no archived chats from an answer older than the visit", async () => {
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  let shown: string[] = [];
+  const visit = () => renderHook(() => {
+    const { chats, isPending } = useArchivedChats("");
+    shown.push(isPending ? "loading" : `${chats.length} chats`);
+    return { chats, isPending };
+  }, { wrapper });
+  const first = visit();
+  await waitFor(() => expect(first.result.current.isPending).toBe(false));
+  expect(shown.at(-1)).toBe("0 chats");
+  first.unmount();
+
+  server.chats[1] = chatRecord("chat_b", 12, { lifecycle: "archived" });
+  shown = [];
+  const second = visit();
+  unmount = second.unmount;
+  await waitFor(() => expect(second.result.current.chats).toHaveLength(1));
+
+  expect(shown).toContain("loading");
+  expect(shown).not.toContain("0 chats");
+});
+
 it("shows a pin and an unread mark at once", async () => {
   const { result, chat } = await openLists();
   const release = held();
