@@ -45,6 +45,7 @@ const AGENT_COMMANDS: Record<LocalTerminalAgent, string> = {
   codex: "codex --no-daemon",
   opencode: "opencode",
   pi: "pi",
+  antigravity: "agy",
 };
 // Runs the agent in the user's interactive login shell, so PATH entries from
 // `.zshrc` or `.bashrc` apply as in their own terminal, then leaves that shell

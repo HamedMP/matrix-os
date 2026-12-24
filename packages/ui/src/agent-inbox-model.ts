@@ -3,7 +3,7 @@ import { terminalFactsKey, type TerminalTabFacts } from "./terminal-agents/atten
 
 export type AgentInboxGroup = "needs" | "running" | "done";
 export type AgentInboxPill = "Approval" | "Question" | "Needs you" | "Failed" | "Stalled" | "Running" | "Done" | "Stopped" | "App";
-export type AgentInboxAvatar = "claude" | "codex" | "hermes" | "pi" | "opencode" | "cursor" | "agent" | "app";
+export type AgentInboxAvatar = "claude" | "codex" | "hermes" | "pi" | "opencode" | "antigravity" | "cursor" | "agent" | "app";
 /** Where a row leads: a coding-agent thread (its chat), or one exact terminal tab. */
 export type AgentInboxTarget =
   | { kind: "thread"; threadId: string; terminalKey?: string }
@@ -62,7 +62,7 @@ function terminalPlacement(facts: TerminalTabFacts): ThreadPlacement {
 
 const AVATAR_WORDS: ReadonlyArray<[RegExp, AgentInboxAvatar]> = [
   [/\bclaude\b/i, "claude"], [/\bcodex\b/i, "codex"], [/\bhermes\b/i, "hermes"],
-  [/\bopencode\b/i, "opencode"], [/\bcursor\b/i, "cursor"], [/\bpi\b/i, "pi"],
+  [/\bopencode\b/i, "opencode"], [/\b(?:antigravity|agy)\b/i, "antigravity"], [/\bcursor\b/i, "cursor"], [/\bpi\b/i, "pi"],
 ];
 
 function avatarFromText(text: string): AgentInboxAvatar {

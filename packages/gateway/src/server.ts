@@ -1705,7 +1705,7 @@ export async function createGateway(config: GatewayConfig) {
       startSession: nativeCodexRuntime.startSession,
       beforeProjectSessionRemove: nativeCodexRuntime.beforeProjectSessionRemove,
       homePath, backgroundRuntime: backgroundAgentRuntime, terminalRuntime: terminalWorkspaceRuntime,
-      agentLauncher: agentCredentialLauncher, terminalHermesStatus: terminalLaunchRuntime.hermesStatus, sessionRuntimeBridge: workspaceSessionRuntimeBridge,
+      agentLauncher: agentCredentialLauncher, terminalNativeStatuses: terminalLaunchRuntime.nativeStatuses, sessionRuntimeBridge: workspaceSessionRuntimeBridge,
       eventStore: workspaceEventStore, eventPublisher: workspaceEventPublisher,
       reviewStore, codingAgentThreadStore,
       getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),

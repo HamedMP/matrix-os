@@ -28,7 +28,7 @@ export interface ShellSessionSummary {
   visualStatus?: ShellVisualStatus;
   /** Live agent status from the terminal events stream; wins over `visualStatus`. Never persisted. */
   agentVisualStatus?: ShellVisualStatus;
-  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi";
+  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
   subtitle?: string;
   lastAction?: string;
   agentUpdatedAt?: string;

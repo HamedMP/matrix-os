@@ -70,6 +70,9 @@ const DEFAULT_IGNORE_PATH_PREFIXES = [
   ".config/gh",
   ".config/gcloud",
   ".config/opencode",
+  // Antigravity CLI: Google OAuth token, conversations and self-updated binaries.
+  ".gemini/antigravity-cli",
+  ".config/antigravity",
   ".pi/agent/auth.json",
   ".cargo/credentials",
   ".cargo/credentials.toml",

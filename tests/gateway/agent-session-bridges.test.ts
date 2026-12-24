@@ -408,3 +408,11 @@ describe("agent session bridge ingestion", () => {
       .toMatchObject({ status: "working", source: "hook" });
   });
 });
+
+it("does not reinterpret events for agents without a bridge, such as Antigravity, as Pi events", () => {
+  for (const eventName of ["agent_start", "agent_end", "session_shutdown", "SessionStart"]) {
+    expect(normalizeAgentBridgeEvents({
+      sessionName: "main", agent: "antigravity", eventName, occurredAt: "2026-12-06T00:00:00.000Z", payload: {},
+    } as never)).toEqual([]);
+  }
+});
