@@ -144,7 +144,7 @@ export const NotificationClientFrameSchema = z.discriminatedUnion("type", [
 
 export const NotificationViewSchema = z.object({
   id: NotificationIdSchema,
-  kind: z.enum(["reply_finished", "run_failed", "approval", "question"]),
+  kind: z.enum(["reply_finished", "run_failed", "approval", "question", "guardian_tip"]),
   title: z.string().max(80),
   body: z.string().max(180).optional(),
   target: z.discriminatedUnion("type", [

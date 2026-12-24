@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChatAttachments, type ChatMessageAttachment } from "@matrix-os/ui";
 import { ConversationItem } from "./conversation";
 import { Bubble, BubbleContent } from "./bubble";
+import { GuardianStopTips } from "./guardian-stop-tips";
 import { Message, MessageContent, MessageMetadata, MessageResponse } from "./message";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "./presentation";
 
@@ -94,6 +95,7 @@ export function ResponseMessage({
                 renderCredentialMarker={callbacks.renderCredentialMarker ? (offset, marker, number) => callbacks.renderCredentialMarker?.(message, offset, marker, number) : undefined}>{visibleMarkdown}</MessageResponse>
             </BubbleContent>
           </Bubble>
+          {message.role === "assistant" ? <GuardianStopTips messageId={message.id} client={callbacks.guardianTips} /> : null}
           {showMetadata ? (
             <MessageMetadata
               content={message.copyText}

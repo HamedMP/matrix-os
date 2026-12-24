@@ -1,6 +1,7 @@
 import { canonicalChatApprovals, canonicalChatInputs, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId } from "@matrix-os/contracts";
 import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatRunActivity, CanonicalChatTurn } from "@matrix-os/contracts";
 import { chatAgentAttribution, routineReceiptMessage, slackReviewFailureNotice, slackRuleReceiptMessage } from "@matrix-os/ui";
+import { isGuardianTipMessageId } from "@matrix-os/contracts/onboarding-guardian";
 import { isNativeScheduledInput, isPrivateAutomationInput, isSlackReviewInput, isSlackSummaryInput, nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 import type { ConversationTurnPresentation, ConversationWorkPresentation } from "../../components/conversation/presentation";
 import { historicalChatPresentation } from "./historical-chat-presentation";
@@ -209,6 +210,13 @@ export function canonicalChatPresentation(input: {
         markdown: (slackReceipt.detail ?? "") + (slackReceipt.sourceUrl ? `\n\n[View Slack message](${slackReceipt.sourceUrl})` : ""),
         ...(slackReceipt.plainText ? { bodyFormat: "plain" as const } : {}), timestamp } } : {}),
     });
+  }
+  // Guardian tips are appended by the gateway without a turn or run (spec 2711).
+  for (const message of input.messages) {
+    if (message.turnId || message.role !== "assistant" || !isGuardianTipMessageId(message.id)) continue;
+    const timestamp = Date.parse(message.createdAt);
+    views.push({ id: message.id, startedAt: timestamp, endedAt: timestamp, active: false, work: [], standalone: true,
+      final: messagePresentation(message, "final") });
   }
   const seqFor = (view: ConversationTurnPresentation) => {
     const turn = input.turns.find(turn => turn.id === view.id);

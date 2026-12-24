@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { getGatewayUrl } from "@/lib/gateway";
 import { PrivateNetworkSection } from "./PrivateNetworkSection";
+import { GuardianTipsSetting } from "./GuardianTipsSetting";
 import { MonitorIcon, ActivityIcon, InfoIcon, ArrowUpCircleIcon, CloudIcon, Code2Icon, AlertTriangleIcon } from "@/lib/hugeicons";
 
 const GATEWAY = getGatewayUrl();
@@ -746,6 +747,8 @@ export function SystemSection({ billingActive = true }: { billingActive?: boolea
           )}
         </CardContent>
       </Card>
+
+      <GuardianTipsSetting />
 
       <Card>
         <CardHeader>

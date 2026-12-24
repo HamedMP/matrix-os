@@ -6,6 +6,7 @@ import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../../s
 import { AlertTriangle, ArrowUpCircleIcon, LoaderCircle, RefreshCw } from "../../../lib/hugeicons";
 import { Card, Empty, Row, SettingsSectionHeader } from "./section-kit";
 import PrivateNetworkSection from "./PrivateNetworkSection";
+import GuardianTipsSetting from "./GuardianTipsSetting";
 
 const RELEASE_CHANNELS = ["stable", "canary", "beta", "dev"] as const;
 type ReleaseChannel = typeof RELEASE_CHANNELS[number];
@@ -325,6 +326,7 @@ export default function SystemSection() {
       </Card>
 
       <PrivateNetworkSection />
+      <GuardianTipsSetting />
     </>
   );
 }

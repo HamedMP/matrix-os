@@ -157,7 +157,7 @@ Every person who signs up for Matrix should finish onboarding without getting st
 - If the diagnosis is below the confidence threshold, the case goes to Slack only.
 - Every sent message is mirrored to Slack.
 - Messages never contain provider names, raw errors, paths or internal hostnames.
-- **Mute:** "Stop these tips" in the Guardian thread or on the card, or the Settings toggle, sets `muted`. Both the platform and the VPS respect it.
+- **Mute:** "Stop these tips" in the Guardian thread or on the card, or the Settings toggle, sets `muted`. Both the platform and the VPS respect it. On a Matrix computer the change is saved locally and on the account together: if the account save fails, the local change is undone and the surface shows a retryable error, so a mute never looks saved while other computers would still send tips.
 - **Launch gate:** the onboarding notice ("Matrix watches for setup problems and may send you tips; turn off in Settings") and the Settings toggle must be live before any automatic send is turned on.
 
 ## Security architecture
@@ -170,7 +170,7 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | VPS → platform (central pulls) | `POST /internal/guardian/incidents` | Existing per-handle `verifyInternalToken` + owner binding; `bodyLimit` 4 KB; fixed Zod summary schema |
 | PostHog → central | `POST /ingest/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
 | Pub/Sub → central | `POST /ingest/pubsub` | Google OIDC token, audience pinned to the endpoint |
-| Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing `x-platform-verified` proof; no new VPS key; `bodyLimit` 4 KB |
+| Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing per-handle bearer (`UPGRADE_TOKEN`), like other platform-to-VPS calls; owner sessions refused; no new VPS key; `bodyLimit` 4 KB |
 | User → platform | `POST /api/journey/guardian-message/:id/dismiss` | Clerk session; the message must belong to the caller; `bodyLimit` |
 
 - Clerk IDs and handles are validated (Clerk ID format / `SAFE_SLUG`) at every boundary. Loki selectors are built only from validated handles.

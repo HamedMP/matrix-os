@@ -12,6 +12,17 @@ import {
 import { deliverGuardianMessageToVps } from '../../packages/platform/src/guardian/vps-delivery.js';
 import { startGuardianPurgeTimer } from '../../packages/platform/src/guardian/purge-timer.js';
 import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
+import { verifyGuardianMessageProof } from '../../packages/gateway/src/guardian/proof.js';
+
+/** The proof must verify with the gateway's own checker over the exact body sent. */
+function expectVerifiableProof(init: RequestInit, handle: string) {
+  const headers = new Headers(init.headers);
+  const rawBody = new TextEncoder().encode(String(init.body));
+  const key = buildPlatformVerificationToken(handle, PLATFORM_SECRET);
+  expect(verifyGuardianMessageProof({ header: headers.get('x-matrix-guardian-proof') ?? undefined, key, rawBody, nowMs: Date.now() })).toBe(true);
+  expect(verifyGuardianMessageProof({ header: headers.get('x-matrix-guardian-proof') ?? undefined, key,
+    rawBody: new TextEncoder().encode(`${String(init.body)} `), nowMs: Date.now() })).toBe(false);
+}
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 import { createJourneyLoader } from '../../packages/platform/src/journey-loader.js';
 import { createJourneyRoutes } from '../../packages/platform/src/journey-routes.js';
@@ -263,7 +274,9 @@ describe('platform/guardian internal routes', () => {
       expect(url).toBe('https://metal-host-1.example:8443/api/guardian/message');
       const headers = new Headers(init.headers);
       expect(headers.get('x-matrix-host-auth')).toBe('host-cred');
-      expect(headers.get('x-platform-verified')).toBe(buildPlatformVerificationToken('alice', PLATFORM_SECRET));
+      expect(headers.get('authorization')).toBe(`Bearer ${buildPlatformVerificationToken('alice', PLATFORM_SECRET)}`);
+      expect(headers.has('x-platform-verified')).toBe(false);
+      expectVerifiableProof(init, 'alice');
       expect(init.redirect).toBe('error');
     });
 
@@ -363,7 +376,9 @@ describe('platform/guardian internal routes', () => {
         expect(url).toBe('https://203.0.113.10:443/api/guardian/message');
         expect(init.redirect).toBe('error');
         expect(init.signal).toBeInstanceOf(AbortSignal);
-        expect(new Headers(init.headers).get('x-platform-verified')).toBe(buildPlatformVerificationToken('alice', PLATFORM_SECRET));
+        expect(new Headers(init.headers).get('authorization')).toBe(`Bearer ${buildPlatformVerificationToken('alice', PLATFORM_SECRET)}`);
+        expect(new Headers(init.headers).has('x-platform-verified')).toBe(false);
+        expectVerifiableProof(init, 'alice');
         expect(JSON.parse(String(init.body))).toMatchObject({ incidentId: 'inc-1', text: 'Your computer is still starting.' });
         const message = await db.executor.selectFrom('onboarding_guardian_messages').selectAll().executeTakeFirstOrThrow();
         expect(message.surface).toBe('vps');
