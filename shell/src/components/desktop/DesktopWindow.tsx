@@ -25,6 +25,7 @@ import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
+import { DiscoverWindow } from "@/components/discovery/DiscoverWindow";
 
 export function hasActiveWindowInteraction(
   drag: unknown | null,
@@ -228,6 +229,7 @@ export function DesktopWindow({
               },
             }}
           />
+        ) : win.path === "__discover__" ? (<DiscoverWindow />
         ) : win.path === "__file-browser__" ? (
           <FileBrowser windowId={win.id} onOpenApp={onOpenWindow} />
         ) : win.path === "__editor__" ? (
