@@ -12,6 +12,7 @@ import {
   type CanonicalSteerChatRunRequest,
 } from "@matrix-os/contracts";
 import { hasPinnedTurnContext } from "./queued-context.js";
+import { closeQueueGap } from "./queue-positions.js";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ChatDatabase } from "./database.js";
 import {
@@ -446,13 +447,7 @@ export class ChatSteeringRepository {
             .where("chat_id", "=", chatId)
             .where("status", "=", "queued")
             .executeTakeFirstOrThrow();
-          await trx.updateTable("chat_queued_turns").set({
-            position: sql<number>`position - 1`,
-            updated_at: acceptedAt,
-          }).where("chat_id", "=", chatId)
-            .where("status", "=", "queued")
-            .where("position", ">", queuedPosition)
-            .execute();
+          await closeQueueGap(trx, { chatId, removedPosition: queuedPosition, at: acceptedAt });
         }
       }
       await trx.updateTable("chat_run_steers").set({

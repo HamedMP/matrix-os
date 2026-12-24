@@ -6,6 +6,7 @@ import type { ChatDatabase } from "./database.js";
 import type { ChatOwner } from "./records.js";
 import { ChatConflictError } from "./errors.js";
 import { markPrivateSlackChat } from "./drive-sharing-guard.js";
+import { closeQueueGap } from "./queue-positions.js";
 
 type Executor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 
@@ -116,8 +117,7 @@ export async function cancelNonPrivateRoutineQueue(executor: Executor, input: {
   }).where("id", "=", input.queuedTurnId).where("chat_id", "=", input.chatId).where("status", "=", "queued")
     .returning("id").executeTakeFirst();
   if (!cancelled) throw new ChatConflictError(input.chatId, input.baseRevision);
-  await executor.updateTable("chat_queued_turns").set({ position: sql<number>`position - 1`, updated_at: input.at })
-    .where("chat_id", "=", input.chatId).where("status", "=", "queued").where("position", ">", input.position).execute();
+  await closeQueueGap(executor, { chatId: input.chatId, removedPosition: input.position, at: input.at });
   const revision = input.baseRevision + 1;
   const chat = await executor.updateTable("chats").set({ revision, updated_at: input.at })
     .where("id", "=", input.chatId).where("revision", "=", input.baseRevision).returning("id").executeTakeFirst();

@@ -3,6 +3,7 @@ import { ChatRunContextSchema, CanonicalOwnerScopeSchema, CanonicalChatIdSchema,
 import { sql, type Kysely , type Transaction } from 'kysely';
 import { z } from 'zod/v4';
 import type { ChatDatabase } from '../../chat/database.js';
+import { closeQueueGap } from '../../chat/queue-positions.js';
 import type { ChatOwner } from '../../chat/records.js';
 import type { AssistantDeltaExecutor, AssistantDeltaTransact } from '../../chat/assistant-delta-repository.js';
 import type { ChatContextWriteKey } from '../../chat/context-write-hook.js';
@@ -198,8 +199,8 @@ export function createGoogleContextSnapshotAdapter(db: Kysely<ChatDatabase>, opt
         if (queued && ['queued', 'claimed'].includes(queued.status)) {
           await tx.updateTable('chat_queued_turns').set({ status: 'cancelled', cancelled_at: sql`now()`, updated_at: sql`now()` })
             .where('id', '=', queued.id).where('chat_id', '=', currentSource.chat_id).where('status', '=', queued.status).execute();
-          if (queued.status === 'queued') await tx.updateTable('chat_queued_turns').set({ position: sql`position-1`, updated_at: sql`now()` })
-            .where('chat_id', '=', currentSource.chat_id).where('status', '=', 'queued').where('position', '>', Number(queued.position)).execute(); changed = true;
+          if (queued.status === 'queued') await closeQueueGap(tx, { chatId: currentSource.chat_id, removedPosition: Number(queued.position), at: sql<string>`now()` });
+          changed = true;
         }
         if (changed) await tx.updateTable('chats').set({ revision: sql`revision+1`, attention: 'none', updated_at: sql`now()` }).where('id', '=', currentSource.chat_id).where('owner_id', '=', ownerId).execute();
         check(signal); return { quiesced: true as const, missing: false };

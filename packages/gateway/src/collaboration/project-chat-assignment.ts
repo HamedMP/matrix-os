@@ -1,7 +1,9 @@
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
-import { sql, type Kysely, type Transaction } from "kysely";
+import type { Kysely, Transaction } from "kysely";
+import type { ChatDatabase } from "../chat/database.js";
 import { hasAudienceRestrictedChatMaterial } from "../chat/drive-sharing-guard.js";
+import { closeQueueGap } from "../chat/queue-positions.js";
 import type { ChatOwner, ChatOutboxEvent, ChatRecord } from "../chat/records.js";
 import type { ChatRepository } from "../chat/repository.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
@@ -303,13 +305,10 @@ export function createProjectChatAssignmentCoordinator(options: {
       .where("status", "=", "queued")
       .execute();
     for (const [index, cancelled] of cancelledPositions.entries()) {
-      const compactAfter = Number(cancelled.position) - index;
-      await trx.updateTable("chat_queued_turns")
-        .set({ position: sql<number>`position - 1`, updated_at: at })
-        .where("chat_id", "=", chatId)
-        .where("status", "=", "queued")
-        .where("position", ">", compactAfter)
-        .execute();
+      // Each gap already closed moved the remaining ones up by one.
+      await closeQueueGap(trx as unknown as Transaction<ChatDatabase>, {
+        chatId, removedPosition: Number(cancelled.position) - index, at: at.toISOString(),
+      });
     }
   }
 
