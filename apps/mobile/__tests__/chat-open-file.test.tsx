@@ -17,6 +17,7 @@ function chat(projectId: string | null, executionRoot?: unknown) {
   return {
     record: { projectId, chat: { id: "chat_1", ownerScope: { type: "personal", ownerId: "user_a" } } },
     runs: [{ id: "run_1", ...(executionRoot ? { executionRoot } : {}) }],
+    activities: [],
     messages: [{ id: "msg_1", role: "assistant", runId: "run_1", parts: [{ type: "text", text }] }],
   } as unknown as CanonicalChatDetailResponse;
 }
