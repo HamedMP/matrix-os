@@ -45,6 +45,7 @@
     "./layering": "./src/layering.ts",
     "./ai-usage-select": "./src/ai-usage/UsageSelect.tsx",
     "./ai-usage-load": "./src/ai-usage/load-matrix-usage.ts",
+    "./messaging": "./src/messaging/index.ts",
     "./routine-destination": "./src/routine-destination/index.ts",
     "./routine-action": "./src/routine-action/index.ts",
     "./terminal-launch": "./src/terminal/agent-launch.ts",

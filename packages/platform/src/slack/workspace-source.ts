@@ -23,7 +23,7 @@ const MAX_CHANNEL_PAGES = 5;
 const unavailable = { available: false } as const;
 type LinkedWorkspace = NonNullable<Awaited<ReturnType<SlackRepository["getLinkedOwnerWorkspace"]>>>;
 type WorkspaceOptions = Pick<SlackAppRouteOptions,
-  "api" | "authenticateRuntime" | "config" | "isCurrentMember" | "repository" | "dispatchWorkspace" | "workspaceRuntimeCurrent" | "now">;
+  "api" | "authenticateRuntime" | "config" | "isCurrentMember" | "repository" | "dispatchWorkspace" | "workspaceRuntimeCurrent" | "now" | "sharedPreview">;
 
 function sameWorkspace(before: LinkedWorkspace, after: LinkedWorkspace | null): boolean {
   return after !== null && before.installation.teamId === after.installation.teamId
@@ -77,6 +77,11 @@ export function createSlackWorkspaceSource(options: WorkspaceOptions) {
   async function currentWorkspace(ownerId: string, teamId?: string) {
     const read = () => options.repository.getLinkedOwnerWorkspace({ appId: options.config.appId, ownerId, teamId });
     const before = await read();
+    // A previously linked employee can leave the approved preview roster independently of Matrix membership.
+    const preview = options.sharedPreview;
+    if (preview && (!before || before.installation.teamId !== preview.teamId
+      || before.installation.organizationId !== preview.organizationId || !preview.slackUserIds.includes(before.slackUserId)
+      || preview.actorIdBySlackUserId[before.slackUserId] !== ownerId)) return null;
     if (!before || !await options.isCurrentMember({ actorId: ownerId, organizationId: before.installation.organizationId })) {
       return null;
     }

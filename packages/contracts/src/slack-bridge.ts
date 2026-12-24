@@ -1,8 +1,13 @@
 import { z } from "zod/v4";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { CanonicalChatIdSchema } from "#canonical-chat";
+import { PRIVATE_PREVIEW_HANDLE_PATTERN } from "#private-preview";
 
 export { ROUTED_REVIEW_INSTRUCTION } from "#bots/pr-review";
+
+export const SLACK_INSTALL_PATH = '/slack/install';
+export const SLACK_INSTALL_URL = 'https://app.matrix-os.com/slack/install';
+export const SlackInstallRequestSchema = z.object({ organizationId: z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/) }).strict();
 
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
 export const SLACK_DEV_OAUTH_BROWSER_ORIGIN = 'https://app.matrix-os.com';
@@ -19,6 +24,11 @@ export const SlackDevOAuthTicketSchema = z.strictObject({
 });
 
 const Actor = z.string().regex(/^user_[A-Za-z0-9_-]{1,123}$/);
+// Operator-only binding. A private machine's source PR and the callback tag are independent.
+export const SlackPrivatePreviewTargetSchema = z.strictObject({
+  ownerId: Actor, handle: z.string().regex(PRIVATE_PREVIEW_HANDLE_PATTERN), machineId: z.uuid().lowercase(),
+  platformOrigin: z.string().max(255).regex(/^https:\/\/pr-[1-9][0-9]{0,8}---matrix-platform-preview-[a-z0-9]+(?:-[a-z0-9]+)*\.a\.run\.app$/),
+});
 const Organization = z.string().regex(/^org_[A-Za-z0-9_-]{1,124}$/);
 export const SlackDevHandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,58}-dev$/);
 export const SlackDevOAuthBrowserConfigSchema = z.strictObject({

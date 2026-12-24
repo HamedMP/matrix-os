@@ -53,6 +53,7 @@ export function isPublicShellPath(pathname: string, search = ""): boolean {
     pathname === "/favicon.ico" ||
     pathname === "/runtime" ||
     pathname === "/slack/oauth/complete" ||
+    pathname === "/slack/install" ||
     pathname === "/onboarding/computer" ||
     // Org-link hand-off (spec 2693): no data, only a desktop deep link; membership is checked on open.
     /^\/open\/shared-app\/[0-9a-f-]{36}$/i.test(pathname) ||

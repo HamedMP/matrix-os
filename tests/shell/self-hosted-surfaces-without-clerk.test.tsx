@@ -42,6 +42,7 @@ import { RoutineActionCompletion } from "../../shell/src/components/auth/Routine
 import { BillingGate } from "../../shell/src/components/BillingGate";
 import { OrganizationStateProvider } from "../../shell/src/lib/collaboration-organization-state";
 import SlackOAuthCompletionPage from "../../shell/src/app/slack/oauth/complete/page";
+import SlackInstallPage from "../../shell/src/app/slack/install/page";
 import RuntimePage from "../../shell/src/app/runtime/page";
 import SignInPage from "../../shell/src/app/sign-in/[[...sign-in]]/page";
 import SignUpPage from "../../shell/src/app/sign-up/[[...sign-up]]/page";
@@ -89,6 +90,12 @@ it.each([
 ])("explains that %s is hosted-only on a self-hosted computer", async (feature, Page) => {
   render(await Page());
   expect(screen.getByRole("heading").textContent).toBe(`${feature} isn't available here.`);
+  expect(screen.getByRole("link", { name: "Back to your computer" }).getAttribute("href")).toBe("/");
+});
+
+it("explains that the Slack install entry is hosted-only without invoking Clerk", async () => {
+  render(await SlackInstallPage());
+  expect(screen.getByRole("heading").textContent).toBe("Slack installation isn't available here.");
   expect(screen.getByRole("link", { name: "Back to your computer" }).getAttribute("href")).toBe("/");
 });
 

@@ -4,7 +4,7 @@ import { createSlackAgentRouteLane } from "./slack-agent-route-lane.js";
 import { createSlackPilotReviewRules, type SlackPilotReviewRules } from "../slack/pilot-review-rules.js";
 import { withSlackPilotReviewGrants } from "./slack-pilot-review-grants.js";
 import { createSlackWorkspaceRouteResolver } from "../slack/agent-routes.js";
-import type { SlackBotPlatform } from "./slack-platform.js";
+import { isSlackBotEnrolled, type SlackBotPlatform } from "./slack-platform.js";
 import { retireRevokedSlackJobs } from "../slack/rule-revocation.js";
 import { createSlackRuleTools, type SlackRuleTools } from "../slack/rule-tools.js";
 import { createEnrolledSlackReadSource, type EnrolledSlackReadSource } from "../slack/enrolled-read-source.js";
@@ -325,11 +325,7 @@ export async function startBots(options: {
   const enrolledPlatform: SlackBotPlatform | null | undefined = options.slackPlatform === undefined
     ? options.routineActionPlatform : options.slackPlatform;
   const devTarget = enrolledPlatform?.devTarget;
-  const enrolledSlackEnabled = enrolledPlatform && (devTarget
-    ? enrolledPlatform.runtimeSlot === "dev" && enrolledPlatform.handle === devTarget.handle
-      && enrolledPlatform.machineId === devTarget.machineId && options.runtimeOwnerId === devTarget.ownerId
-      && options.computerId === devTarget.handle
-    : /^pr-[1-9][0-9]{0,8}$/.test(enrolledPlatform.runtimeSlot) && enrolledPlatform.handle === enrolledPlatform.runtimeSlot);
+  const enrolledSlackEnabled = enrolledPlatform && isSlackBotEnrolled(enrolledPlatform, options.runtimeOwnerId, options.computerId);
   const corePlatform = options.routineActionPlatform;
   const corePreview = corePlatform && options.runtimeOwnerId && /^pr-[1-9][0-9]{0,8}$/.test(corePlatform.runtimeSlot) && corePlatform.handle === corePlatform.runtimeSlot;
   const integrationClient = options.integrations || corePreview || (enrolledSlackEnabled && options.runtimeOwnerId)
