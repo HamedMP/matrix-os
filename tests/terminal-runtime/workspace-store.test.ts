@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -173,6 +173,117 @@ describe("terminal workspace store", () => {
     const restarted = new TerminalWorkspaceStore({ homePath });
     await restarted.activateTab(ref, { tabId: 1, paneId: "terminal_7" });
     expect((await restarted.getRuntimeWorkspace(workspace.id))?.tabs[tab.id]).not.toHaveProperty("zellijPaneAssignedAt");
+  });
+
+  it("renames and pins a tab whose output moved its revision since the client read it", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-output-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const listed = (await store.listWorkspaces())[0]!.tabs[0]!;
+
+    await store.checkpointTab(ref, { ansi: "one", viewport: [], scrollback: ["one"] });
+    await store.checkpointTab(ref, { ansi: "two", viewport: [], scrollback: ["two"] });
+
+    const renamed = await store.renameTab(ref, { name: "build", baseRevision: listed.revision });
+    expect(renamed.name).toBe("build");
+    await store.checkpointTab(ref, { ansi: "three", viewport: [], scrollback: ["three"] });
+    await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: renamed.revision }))
+      .resolves.toMatchObject({ name: "build", uiState: { pinned: true } });
+  });
+
+  it("still rejects a rename or ui-state change read before the tab's last metadata change", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-stale-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const stale = (await store.listWorkspaces())[0]!.tabs[0]!.revision;
+
+    const first = await store.renameTab(ref, { name: "first", baseRevision: stale });
+    await expect(store.renameTab(ref, { name: "second", baseRevision: stale })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: stale })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.renameTab(ref, { name: "future", baseRevision: first.revision + 1 })).rejects.toMatchObject({ code: "conflict" });
+    const pinned = await store.updateTabUiState(ref, { pinned: true, baseRevision: first.revision });
+    await expect(store.renameTab(ref, { name: "third", baseRevision: first.revision })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.renameTab(ref, { name: "third", baseRevision: pinned.revision })).resolves.toMatchObject({ name: "third" });
+  });
+
+  it("after a restart rejects revisions read before it but accepts a fresh read during output", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-restart-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const beforeRestart = (await store.listWorkspaces())[0]!.tabs[0]!.revision;
+    await store.renameTab(ref, { name: "first", baseRevision: beforeRestart });
+
+    const restarted = new TerminalWorkspaceStore({ homePath });
+    await expect(restarted.renameTab(ref, { name: "stale", baseRevision: beforeRestart })).rejects.toMatchObject({ code: "conflict" });
+    const listed = (await restarted.listWorkspaces())[0]!.tabs[0]!.revision;
+    await restarted.checkpointTab(ref, { ansi: "one", viewport: [], scrollback: ["one"] });
+    await expect(restarted.renameTab(ref, { name: "fresh", baseRevision: listed })).resolves.toMatchObject({ name: "fresh" });
+  });
+
+  it("rejects a rename read before an ended tab was archived", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-archive-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const created = await store.createTab(workspace.id, { name: "provider-auth", cwd: "", agent: { providerId: "codex" } });
+    const ref = { workspaceId: workspace.id, tabId: created.id };
+    const tab = await store.activateTab(ref, { tabId: 3, paneId: "terminal_2" });
+
+    await store.archiveEndedTab(ref, { name: "provider-auth-ended", expectedName: tab.name, providerId: "codex",
+      expectedIncarnation: tab.incarnation!, baseRevision: tab.revision });
+    await expect(store.renameTab(ref, { name: "stale", baseRevision: tab.revision })).rejects.toMatchObject({ code: "conflict" });
+    await expect(store.getTab(ref)).resolves.toMatchObject({ name: "provider-auth-ended" });
+  });
+
+  it("lets a fresh read rename or pin again after a rename failed to save", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-save-failure-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+
+    await chmod(join(homePath, "system"), 0o500);
+    try {
+      await expect(store.renameTab(ref, { name: "lost", baseRevision: tab.revision })).rejects.toBeDefined();
+      await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: tab.revision })).rejects.toBeDefined();
+    } finally {
+      await chmod(join(homePath, "system"), 0o700);
+    }
+    const fresh = (await store.getTab(ref))!;
+    expect(fresh).toMatchObject({ name: "Terminal", revision: tab.revision });
+    const renamed = await store.renameTab(ref, { name: "saved", baseRevision: fresh.revision });
+    await expect(store.updateTabUiState(ref, { pinned: true, baseRevision: renamed.revision }))
+      .resolves.toMatchObject({ name: "saved", uiState: { pinned: true } });
+  });
+
+  it("rejects a stale rename after a save that landed on disk but then reported an error", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "matrix-terminal-rename-late-save-error-"));
+    homes.push(homePath);
+    const store = new TerminalWorkspaceStore({ homePath });
+    const workspace = await store.ensureWorkspace();
+    const tab = await store.createTab(workspace.id, { name: "Terminal", cwd: "" });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    const internals = store as unknown as { persist: (state: unknown) => Promise<void> };
+    const persist = internals.persist.bind(store);
+    internals.persist = async (state) => {
+      await persist(state);
+      throw new Error("directory sync failed");
+    };
+
+    await expect(store.renameTab(ref, { name: "saved", baseRevision: tab.revision })).rejects.toThrow("directory sync failed");
+    internals.persist = persist;
+    await expect(store.getTab(ref)).resolves.toMatchObject({ name: "saved" });
+    await expect(store.renameTab(ref, { name: "stale", baseRevision: tab.revision })).rejects.toMatchObject({ code: "conflict" });
   });
 
   it("advances presentation revision only for intentional snapshot replacement", async () => {
