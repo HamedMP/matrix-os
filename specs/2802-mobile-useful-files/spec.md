@@ -13,7 +13,7 @@ People can open the files their agents talk about, find any file on their comput
 | Written as | Opens |
 | --- | --- |
 | `/home/matrix/home/…`, `file:///home/matrix/home/…`, `~/…`, `/files/…` | The file in the owner's home |
-| `docs/plan.md`, `./docs/plan.md` | The file in the folder the reply was written in: its project or worktree, or the home for a chat without a project |
+| `docs/plan.md`, `./docs/plan.md` | The file in the folder the reply was written in: its project or worktree, or the chat's own folder when it has no project. The phone knows that folder from the commands in the chat; without one it starts in the home, as Desktop does |
 | Any of these with `:42`, `:42:7` or `#L42` | The same file; the line is dropped |
 | `` `docs/plan.md` `` (code with a folder and an extension) | The same file, as on Desktop. Other code still copies on a tap. |
 
