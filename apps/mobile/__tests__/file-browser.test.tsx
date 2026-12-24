@@ -8,7 +8,14 @@ const mockParams = {
   path: undefined as string | string[] | undefined,
   name: undefined as string | string[] | undefined,
 };
-const mockStackScreens: Array<{ name?: string; options?: Record<string, unknown> }> = [];
+type ScreenOptions = Record<string, unknown>;
+const mockStackScreens: Array<{ name?: string; options?: ScreenOptions | ((props: object) => ScreenOptions) }> = [];
+
+/** What the stack is told about a screen when it opens with `params`. */
+function screenOptions(name: string, params?: object): ScreenOptions | undefined {
+  const options = mockStackScreens.find((route) => route.name === name)?.options;
+  return typeof options === "function" ? options({ route: { params } }) : options;
+}
 const mockUseComputerDirectory = jest.fn();
 const mockUseComputerFilePreview = jest.fn();
 const mockRefreshDirectory = jest.fn();
@@ -29,7 +36,7 @@ jest.mock("expo-router", () => ({
   Stack: Object.assign(
     ({ children }: { children: React.ReactNode }) => children,
     {
-      Screen: ({ name, options }: { name?: string; options?: Record<string, unknown> }) => {
+      Screen: ({ name, options }: (typeof mockStackScreens)[number]) => {
         mockStackScreens.push({ name, options });
         return null;
       },
@@ -161,14 +168,25 @@ describe("file browser modal stack", () => {
     });
   });
 
-  it("uses the modal title for the file name and gives the preview the full screen", () => {
+  it.each([
+    ["index", { folder: "Notes" }, "Notes"],
+    ["index", undefined, "Projects"],
+    ["[...path]", { path: ["Projects", "mobile-lab"] }, "mobile-lab"],
+    ["file", { name: "notes.md", path: "Projects/notes.md" }, "notes.md"],
+    ["file", { path: "Projects/plan.md" }, "plan.md"],
+    ["file", undefined, "File"],
+  ])("names the %s screen with %o before it is drawn", (name, params, title) => {
+    render(<FileBrowserLayout />);
+    expect(screenOptions(name, params)?.title).toBe(title);
+  });
+
+  it("leaves the file's name to the title and gives the preview the full screen", () => {
     mockParams.name = "notes.md";
     mockParams.path = "Projects/notes.md";
 
     render(<FileDetailScreen />);
 
     expect(mockUseComputerFilePreview).toHaveBeenCalledWith({ path: "Projects/notes.md" });
-    expect(mockStackScreens.find(({ options }) => options?.title)?.options?.title).toBe("notes.md");
     expect(screen.queryByText("notes.md")).toBeNull();
     expect(screen.getByText("Hello from the real file")).toBeTruthy();
     expect(screen.queryByText("LOCATION")).toBeNull();
@@ -246,8 +264,8 @@ describe("file browser modal stack", () => {
   it("uses transparent HugeIcons controls for close and back", () => {
     render(<FileBrowserLayout />);
 
-    const rootOptions = mockStackScreens.find((route) => route.name === "index")?.options;
-    const nestedOptions = mockStackScreens.find((route) => route.name === "[...path]")?.options;
+    const rootOptions = screenOptions("index");
+    const nestedOptions = screenOptions("[...path]");
     const RootHeaderItems = rootOptions?.unstable_headerLeftItems as (() => Array<{
       element: React.ReactNode;
       hidesSharedBackground?: boolean;

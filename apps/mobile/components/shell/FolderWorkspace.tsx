@@ -1,6 +1,6 @@
 import { RefreshControl, ScrollView } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { Stack, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 
@@ -17,7 +17,6 @@ export function FolderWorkspace({ segments }: { segments: string[] }) {
   const router = useRouter();
   const { theme } = useUnistyles();
   const currentPath = segments.join("/");
-  const title = segments.at(-1) ?? "Files";
   const { entries, isPending, isError, failure, refresh } = useComputerDirectory(currentPath);
   const pullToRefresh = usePullToRefresh(refresh);
 
@@ -38,7 +37,6 @@ export function FolderWorkspace({ segments }: { segments: string[] }) {
         />
       )}
     >
-      <Stack.Screen options={{ title }} />
       <Spacer size="lg" />
       {isPending ? <FileTileSkeletonGrid /> : null}
       {failure ? (
