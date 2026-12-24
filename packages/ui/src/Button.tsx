@@ -1,12 +1,14 @@
 import type { ComponentPropsWithRef, ReactNode } from "react";
 import { cn } from "./cn.js";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive" | "outline";
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** "studio": the Figma 03 Button `3030:65` under `[data-studio-v2]` (sizes sm 24 / md 28). */
+  tone?: "studio";
   children?: ReactNode;
 }
 
@@ -40,6 +42,11 @@ const variantStyles: Record<ButtonVariant, React.CSSProperties> = {
     background: "transparent",
     color: "var(--matrix-fg)",
   },
+  outline: {
+    background: "transparent",
+    color: "var(--matrix-fg)",
+    border: "1px solid var(--matrix-border)",
+  },
   destructive: {
     background: "var(--destructive, var(--danger, var(--matrix-destructive)))",
     color: "var(--destructive-foreground, var(--text-on-danger, var(--matrix-destructive-fg, #ffffff)))",
@@ -56,6 +63,7 @@ const sizeStyles: Record<ButtonSize, React.CSSProperties> = {
 export function Button({
   variant = "primary",
   size = "md",
+  tone,
   type = "button",
   className,
   style,
@@ -63,6 +71,13 @@ export function Button({
   children,
   ...rest
 }: ButtonProps) {
+  if (tone === "studio") {
+    return (
+      <button type={type} className={cn("st-btn", className)} data-variant={variant} data-size={size === "sm" ? "sm" : "md"} style={style} disabled={disabled} {...rest}>
+        {children}
+      </button>
+    );
+  }
   return (
     <button
       type={type}
