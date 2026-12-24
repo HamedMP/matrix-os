@@ -36,7 +36,7 @@ it("shows authorized held models without executable choices or a new Chat defaul
   fireEvent.click(option);
   fireEvent.keyDown(option, { key: "Enter" });
   expect(select).not.toHaveBeenCalled();
-  expect(within(option).getByText(/Matrix AI credit reserved/)).toBeVisible();
+  expect(option).toHaveAccessibleDescription("Matrix AI credit reserved");
   expect(screen.queryByText("Your credit is reserved while usage is confirmed.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
   expect(setup).toHaveBeenCalledExactlyOnceWith(catalog.instances[0], catalog.instances[0]!.setupActions[0]);
@@ -101,8 +101,8 @@ it("reports disabled peer model availability independently from its healthy inst
   render(<CompactChatProviderChoices catalog={catalog} choices={deriveCanonicalProviderChoices(catalog)} selected={null} onSelect={select} />);
   const blocked = screen.getByRole("option", { name: "GLM 5.3 Flash via Matrix AI" });
   expect(blocked).toBeDisabled();
-  expect(within(blocked).getByText(/Model unavailable/)).toBeVisible();
-  expect(within(blocked).queryByText(/ · Available$/)).toBeNull();
+  expect(blocked).toHaveAccessibleDescription("Model unavailable");
+  expect(blocked).toHaveTextContent(/^●GLM 5\.3 Flash$/);
   fireEvent.click(screen.getByRole("option", { name: "Claude Sonnet 5 via Matrix AI" }));
   expect(select).toHaveBeenCalledTimes(1);
 });

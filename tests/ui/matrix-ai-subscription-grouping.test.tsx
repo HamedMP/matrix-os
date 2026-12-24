@@ -87,9 +87,9 @@ it("offers one Settings navigation beside reserved credit, unavailable API and i
   const { select, setup } = show(catalog, planId);
   expect(screen.getAllByRole("button", { name: "Agents & providers" })).toHaveLength(1);
   expect(fundedRow()).toBeDisabled();
-  expect(within(fundedRow()).getByText(/Matrix AI credit reserved/)).toBeVisible();
+  expect(fundedRow()).toHaveAccessibleDescription("Matrix AI credit reserved");
   const apiRow = screen.getByRole("option", { name: "Owner Claude via Matrix AI · Anthropic API" });
-  expect(apiRow).toBeDisabled(); expect(within(apiRow).getByText(/Anthropic API · Unavailable/)).toBeVisible();
+  expect(apiRow).toBeDisabled(); expect(apiRow).toHaveAccessibleDescription("Unavailable");
   expect(screen.queryByText("Your credit is reserved while usage is confirmed.")).toBeNull();
   expect(screen.queryByText(/^Matrix AI credit ·/)).toBeNull();
   expect(screen.queryByText(/^Anthropic API · Unavailable$/)).toBeNull();
@@ -202,8 +202,8 @@ it.each([fundedId, planId])("keeps both unavailable rows and one Settings target
   funded.setupActions = [{ id: "recover_funded", kind: "open_settings", label: "Recover Matrix credit" }];
   const { select, setup } = show(catalog, selectedId, selectedId);
   expect(personalRow()).toBeDisabled(); expect(fundedRow()).toBeDisabled();
-  expect(within(personalRow()).getByText(/ChatGPT subscription/)).toBeVisible();
-  expect(within(fundedRow()).getByText(/Matrix AI credit required/)).toBeVisible();
+  expect(personalRow()).toHaveAccessibleDescription("Authentication required");
+  expect(fundedRow()).toHaveAccessibleDescription("Matrix AI credit required");
   expect(screen.getAllByRole("button", { name: "Agents & providers" })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
   const target = selectedId === planId ? plan : funded;
@@ -221,7 +221,7 @@ it("keeps one Settings navigation during loading and search without changing sel
     lockedInstanceId: planId, onSelect: select, onSetupAction: setup };
   const view = render(<CompactChatProviderChoices {...props} loading />);
   expect(screen.getAllByRole("button", { name: "Agents & providers" })).toHaveLength(1);
-  expect(within(fundedRow()).getByText(/Matrix AI credit reserved/)).toBeVisible();
+  expect(fundedRow()).toHaveAccessibleDescription("Matrix AI credit reserved");
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "no matching model" } });
   expect(screen.queryByRole("option")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
