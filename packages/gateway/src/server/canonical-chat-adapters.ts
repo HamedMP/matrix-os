@@ -59,7 +59,7 @@ export function createGatewayChatAdapters(options: {
     adapters.push(nativeClaude.adapter);
   }
   if (options.threads) {
-    for (const providerId of ["codex", "pi", "opencode"] as const) {
+    for (const providerId of ["codex", "pi", "opencode", "antigravity"] as const) {
       if (!options.providers.some(provider => provider.providerId === providerId)) continue;
       adapters.push(createCanonicalCodingChatProviderAdapter({
         providerId, threads: options.threads, homePath, toolOutputKey,

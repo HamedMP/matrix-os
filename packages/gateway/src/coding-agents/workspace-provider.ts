@@ -25,6 +25,11 @@ import {
   type OpenCodeCodingAgentProviderOptions,
 } from "./opencode-provider.js";
 import type { CodingAgentProviderAdapter } from "./thread-store.js";
+import {
+  createAntigravityCodingAgentProvider,
+  type AntigravityCodingAgentProviderOptions,
+} from "./antigravity-provider.js";
+import { WorkspaceProviderIdSchema, type WorkspaceProviderId } from "./workspace-provider-config.js";
 import type { CodexEventBridge } from "./codex-event-bridge.js";
 import type { CodexControlClient } from "./codex-control-client.js";
 import { recoverCodexWorkspace } from "./codex-workspace-recovery.js";
@@ -60,7 +65,7 @@ export interface WorkspaceCodingAgentProviderOptions {
 }
 
 export interface WorkspaceCodingAgentProviderSetOptions {
-  agents: readonly SupportedAgent[];
+  agents: readonly WorkspaceProviderId[];
   runtime: WorkspaceRuntime;
   codexEvents?: Pick<CodexEventBridge, "healthCheck" | "watch" | "unwatch" | "markStopped"> & Partial<Pick<CodexEventBridge, "isRuntimeAlive">>;
   codexControl?: CodexControlClient;
@@ -70,6 +75,7 @@ export interface WorkspaceCodingAgentProviderSetOptions {
   homePath?: string;
   pi?: Omit<PiCodingAgentProviderOptions, "homePath">;
   opencode?: Omit<OpenCodeCodingAgentProviderOptions, "homePath">;
+  antigravity?: Omit<AntigravityCodingAgentProviderOptions, "homePath">;
 }
 
 export interface WorkspaceCodingAgentProviderSet {
@@ -552,7 +558,15 @@ export function createWorkspaceCodingAgentProvider(
 export function createWorkspaceCodingAgentProviderSet(
   options: WorkspaceCodingAgentProviderSetOptions,
 ): WorkspaceCodingAgentProviderSet {
-  const agents = SupportedAgentSchema.array().max(4).parse(options.agents);
+  const providers = WorkspaceProviderIdSchema.array().max(5).parse(options.agents);
+  // Antigravity runs as a confined ACP adapter. It executes Chat turns but is not
+  // advertised in provider summaries or Chat catalogs until its client layer ships.
+  const antigravity = providers.includes("antigravity") ? (() => {
+    if (!options.antigravity?.probe) throw new Error("Antigravity readiness probe is required");
+    return createAntigravityCodingAgentProvider({ homePath: options.homePath ?? defaultMatrixHome(), ...options.antigravity });
+  })() : undefined;
+  const agents = SupportedAgentSchema.array().max(4)
+    .parse(providers.filter((provider): provider is SupportedAgent => provider !== "antigravity"));
   const registryProviders = agents.map((agent) => {
     // Pi and OpenCode run as direct-spawn JSON-stream adapters, not terminal sessions.
     if (agent === "pi") {
@@ -587,7 +601,7 @@ export function createWorkspaceCodingAgentProviderSet(
   });
   return {
     registryProviders,
-    executionProviders: registryProviders,
+    executionProviders: antigravity ? [...registryProviders, antigravity] : registryProviders,
     approvalsEnabled: agents.includes("codex") && Boolean(options.codexControl),
   };
 }
