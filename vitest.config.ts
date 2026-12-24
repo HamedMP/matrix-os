@@ -3,6 +3,10 @@ import { defineConfig } from "vitest/config";
 import postgresOnlyFiles from "./scripts/ci/remaining-postgres-only-files.json";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
 
+// Owner-only checks refuse group-writable paths. Many Linux logins default to umask 0002, which
+// failed those suites locally while CI (0022) passed. Workers inherit this.
+process.umask(0o022);
+
 export default defineConfig({
   plugins: [
     {
