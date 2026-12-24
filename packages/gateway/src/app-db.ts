@@ -1,5 +1,5 @@
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { parseAppSlug, isSafeName, type AppSlug } from "./app-db-types.js";
 
@@ -17,6 +17,7 @@ export interface AppDb {
     uniqueIndexes?: string[],
   ): Promise<void>;
   raw(query: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+  transaction<T>(execute: (db: Pick<AppDb, "raw">) => Promise<T>): Promise<T>;
   destroy(): Promise<void>;
 }
 
@@ -203,18 +204,16 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
         const result = await pool.query(query, params);
         return { rows: result.rows };
       }
-      // For pglite/non-pg-pool: build a parameterized sql tagged template
-      if (params && params.length > 0) {
-        const parts = query.split(/\$\d+/);
-        // Kysely's sql() expects TemplateStringsArray which has a .raw property
-        const strings = Object.assign([...parts], { raw: [...parts] }) as unknown as TemplateStringsArray;
-        const compiled = sql(strings, ...params);
-        const result = await compiled.execute(kysely);
-        return { rows: (result.rows ?? []) as Record<string, unknown>[] };
-      }
-      const result = await sql.raw(query).execute(kysely);
-      return { rows: (result.rows ?? []) as Record<string, unknown>[] };
+      const result = await kysely.executeQuery<Record<string, unknown>>(CompiledQuery.raw(query, params));
+      return { rows: result.rows };
     },
+
+    transaction: (execute) => kysely.transaction().execute((transaction) => execute({
+      async raw(query, params) {
+        const result = await transaction.executeQuery<Record<string, unknown>>(CompiledQuery.raw(query, params));
+        return { rows: result.rows };
+      },
+    })),
 
     destroy(): Promise<void> {
       destroyPromise ??= (async () => {

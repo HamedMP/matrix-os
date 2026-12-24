@@ -15,9 +15,20 @@
         "columns": {
           "name": "text",
           "doc": "jsonb",
+          "revision": "jsonb",
           "created_at": "timestamptz",
           "updated_at": "timestamptz"
         }
+      },
+      "assets": {
+        "columns": {
+          "board_id": "uuid",
+          "asset_key": "text",
+          "file_id": "text",
+          "data_url": "text"
+        },
+        "indexes": ["board_id"],
+        "uniqueIndexes": ["asset_key"]
       }
     }
   },

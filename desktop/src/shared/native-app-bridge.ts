@@ -30,10 +30,12 @@ const queryUnion = z.discriminatedUnion("action", [
     action: z.literal("find"),
     table: SafeNameSchema,
     filter: FilterSchema.optional(),
+    columns: z.array(SafeNameSchema).min(1).max(64).optional(),
     orderBy: OrderBySchema.optional(),
     limit: z.number().int().min(0).max(10_000).optional(),
     offset: z.number().int().min(0).optional(),
   }),
+  z.strictObject({ action: z.literal("saveWhiteboardScene"), input: z.record(z.string(), z.json()) }),
   z.strictObject({ action: z.literal("findOne"), table: SafeNameSchema, id: IdSchema }),
   z.strictObject({ action: z.literal("insert"), table: SafeNameSchema, data: DataSchema }),
   z.strictObject({ action: z.literal("bulkInsert"), table: SafeNameSchema, rows: z.array(DataSchema).max(200) }),
@@ -64,11 +66,13 @@ export type NativeAppQueryInvoke = (query: NativeAppQuery) => Promise<unknown>;
 export interface NativeAppDatabase {
   find(table: string, options?: {
     where?: Record<string, unknown>;
+    columns?: readonly string[];
     orderBy?: Record<string, "asc" | "desc">;
     limit?: number;
     offset?: number;
   }): Promise<unknown[]>;
   findOne(table: string, id: string): Promise<unknown>;
+  saveWhiteboardScene(input: Record<string, unknown>): Promise<{ ok: boolean }>;
   insert(table: string, data: Record<string, unknown>): Promise<{ id: string }>;
   bulkInsert(table: string, rows: Array<Record<string, unknown>>): Promise<unknown>;
   update(table: string, id: string, data: Record<string, unknown>): Promise<unknown>;
@@ -117,6 +121,7 @@ export function createNativeAppDatabase(invoke: NativeAppQueryInvoke): NativeApp
       action: "find",
       table,
       ...(options?.where ? { filter: options.where } : {}),
+      ...(options?.columns ? { columns: options.columns } : {}),
       ...(options?.orderBy ? { orderBy: options.orderBy } : {}),
       ...(options?.limit !== undefined ? { limit: options.limit } : {}),
       ...(options?.offset !== undefined ? { offset: options.offset } : {}),
@@ -125,6 +130,11 @@ export function createNativeAppDatabase(invoke: NativeAppQueryInvoke): NativeApp
     insert: (table, data) => mutate(table, { action: "insert", table, data }) as Promise<{ id: string }>,
     bulkInsert: (table, rows) => mutate(table, { action: "bulkInsert", table, rows }),
     update: (table, id, data) => mutate(table, { action: "update", table, id, data }),
+    saveWhiteboardScene: async (input) => {
+      const result = z.strictObject({ ok: z.boolean() }).parse(await validatedInvoke(invoke, { action: "saveWhiteboardScene", input }));
+      if (result.ok) notify("scenes");
+      return result;
+    },
     compareAndSwap: async (table, id, expectedPayload, data) => {
       const result = z.strictObject({ ok: z.boolean() }).parse(await validatedInvoke(invoke, { action: "compareAndSwap", table, id, expectedPayload, data }));
       if (result.ok) notify(table);

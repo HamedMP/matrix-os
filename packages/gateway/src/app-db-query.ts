@@ -1,6 +1,8 @@
 import type { AppDb } from "./app-db.js";
 import { parseSafeName, type FilterOp, type FilterValue } from "./app-db-types.js";
 
+import { deleteWhiteboardScene, saveWhiteboardScene, type WhiteboardSceneSave } from "./whiteboard-storage.js";
+
 export type { FilterOp, FilterValue };
 
 function qualifiedTable(schema: string, table: string): string {
@@ -31,6 +33,7 @@ async function writeValueSerializer(
 }
 
 export interface FindOptions {
+  columns?: readonly string[];
   filter?: Record<string, FilterValue>;
   orderBy?: Record<string, "asc" | "desc">;
   limit?: number;
@@ -53,6 +56,7 @@ export interface QueryEngine {
     table: string,
     updates: Array<{ id: string; data: Record<string, unknown> }>,
   ): Promise<void>;
+  saveWhiteboardScene(input: WhiteboardSceneSave): Promise<{ ok: boolean }>;
   delete(schema: string, table: string, id: string): Promise<void>;
   count(schema: string, table: string, filter?: Record<string, FilterValue>): Promise<number>;
 }
@@ -109,7 +113,11 @@ export function createQueryEngine(db: AppDb): QueryEngine {
       parseSafeName(table, "table");
       const qt = qualifiedTable(schema, table);
 
-      let q = `SELECT * FROM ${qt}`;
+      const projection = opts?.columns?.map((column) => {
+        parseSafeName(column, "column");
+        return `"${column}"`;
+      }).join(", ") || "*";
+      let q = `SELECT ${projection} FROM ${qt}`;
       let params: unknown[] = [];
 
       if (opts?.filter && Object.keys(opts.filter).length > 0) {
@@ -223,10 +231,13 @@ export function createQueryEngine(db: AppDb): QueryEngine {
       const serialize = await writeValueSerializer(db, schema, table, [data]);
       const vals = [...cols.map((c) => serialize(c, data[c])), id];
 
-      await db.raw(
-        `UPDATE ${qualifiedTable(schema, table)} SET ${sets}, updated_at = now() WHERE id = $${vals.length}`,
+      const legacyWhiteboardWrite = schema === "whiteboard" && table === "scenes" && Object.hasOwn(data, "doc");
+      const legacyDocument = legacyWhiteboardWrite ? " AND revision IS NULL AND (doc IS NULL OR doc->>'version' = '1')" : "";
+      const result = await db.raw(
+        `UPDATE ${qualifiedTable(schema, table)} SET ${sets}, updated_at = now() WHERE id = $${vals.length}${legacyDocument}${legacyWhiteboardWrite ? " RETURNING id" : ""}`,
         vals,
       );
+      if (legacyWhiteboardWrite && result.rows.length === 0) throw new Error("Whiteboard document has changed");
     },
 
     async compareAndSwap(schema, table, id, expectedPayload, data) {
@@ -303,7 +314,10 @@ export function createQueryEngine(db: AppDb): QueryEngine {
       );
     },
 
+    saveWhiteboardScene: (input) => saveWhiteboardScene(db, input),
+
     async delete(schema, table, id) {
+      if (schema === "whiteboard" && table === "scenes") return deleteWhiteboardScene(db, id);
       parseSafeName(schema, "schema");
       parseSafeName(table, "table");
       await db.raw(`DELETE FROM ${qualifiedTable(schema, table)} WHERE id = $1`, [id]);
