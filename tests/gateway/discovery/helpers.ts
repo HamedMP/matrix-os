@@ -22,7 +22,7 @@ export function headerActor(c: Context): DiscoveryActor {
 export function staticGate(on: readonly DiscoveryFlag[] | "all"): DiscoveryFeatureGate & { set(flags: readonly DiscoveryFlag[] | "all"): void } {
   let current = on;
   return {
-    async enabled(flag) { return current === "all" || current.includes(flag); },
+    async isEnabled(flag) { return current === "all" || current.includes(flag); },
     set(flags) { current = flags; },
   };
 }

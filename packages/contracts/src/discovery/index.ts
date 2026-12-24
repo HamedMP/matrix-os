@@ -5,3 +5,4 @@ export * from "./overview.js";
 export * from "./events.js";
 export * from "./settings.js";
 export * from "./attribution.js";
+export * from "./interview.js";
