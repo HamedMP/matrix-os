@@ -87,19 +87,16 @@ describe("editing a queued message", () => {
   });
 });
 
-describe("whether a message arrived", () => {
-  it("finds a steered message only among what was added to that run since", () => {
-    const parts = [{ type: "text" as const, text: "Only trains" }];
-    const target = { runId: "run_one", turnId: "cturn_one" };
-    const detail = chatDetail({ steered: [steeredMessage("Only trains")] });
+it("finds a steered message only among what was added to that run since", () => {
+  const parts = [{ type: "text" as const, text: "Only trains" }];
+  const target = { runId: "run_one", turnId: "cturn_one" };
+  const detail = chatDetail({ steered: [steeredMessage("Only trains")] });
 
-    expect(hasSteeredMessage(detail, { target, parts, afterSeq: 1 })).toBe(true);
-    expect(hasSteeredMessage(detail, { target, parts, afterSeq: 2 })).toBe(false);
-    expect(hasSteeredMessage(detail, { target: { runId: "run_two", turnId: "cturn_two" }, parts, afterSeq: 1 })).toBe(false);
-    expect(hasSteeredMessage(detail, { target, parts: [{ type: "text", text: "Only buses" }], afterSeq: 1 })).toBe(false);
-  });
+  expect(hasSteeredMessage(detail, { target, parts, afterSeq: 1 })).toBe(true);
+  expect(hasSteeredMessage(detail, { target, parts, afterSeq: 2 })).toBe(false);
+  expect(hasSteeredMessage(detail, { target: { runId: "run_two", turnId: "cturn_two" }, parts, afterSeq: 1 })).toBe(false);
+  expect(hasSteeredMessage(detail, { target, parts: [{ type: "text", text: "Only buses" }], afterSeq: 1 })).toBe(false);
 });
-
 describe("showing an accepted change before the chat is read again", () => {
   it("adds a queued message once, and not after it has started", () => {
     const added = withQueuedTurn(chatDetail(), queuedTurn("two", 1, "A"));

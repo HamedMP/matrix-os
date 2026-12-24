@@ -45,25 +45,31 @@ import { ActiveChatProvider } from "../components/chat/active-chat";
 import { ActiveChatScreen } from "../components/chat/ActiveChatScreen";
 
 import { chatDetail, queuedTurn, selection, steeredMessage } from "./chat-queue-fixtures";
-import { mockChatGateway } from "./chat-queue-gateway";
+import { mockChatGateway, refusal } from "./chat-queue-gateway";
 import { catalogOf, engineInstance } from "./model-test-catalog";
 import { disposeTestQueryClient } from "./query-test-cleanup";
 
 let queryClient: QueryClient;
 let gateway: ReturnType<typeof mockChatGateway>;
 
-async function openChat(detail: CanonicalChatDetailResponse) {
+async function openChat(detail: CanonicalChatDetailResponse, shown: string | RegExp = "Stop") {
   gateway = mockChatGateway(detail);
   render(
     <QueryClientProvider client={queryClient}>
       <ActiveChatProvider><ActiveChatScreen /></ActiveChatProvider>
     </QueryClientProvider>,
   );
-  await screen.findByRole("button", { name: "Stop" });
+  await screen.findByRole("button", { name: shown });
 }
 
 const input = () => screen.getByLabelText("Message Matrix");
 const press = (name: string | RegExp) => act(async () => { fireEvent.press(screen.getByRole("button", { name })); });
+/** As on a busy phone, which handles the last keys and the tap before it draws again. */
+const typeAndPress = async (field: Parameters<typeof fireEvent.changeText>[0], text: string, name: string) => {
+  fireEvent.changeText(field, text.slice(0, 6));
+  await act(async () => { fireEvent.changeText(field, text); fireEvent.press(screen.getByRole("button", { name })); });
+};
+const words = (text: string) => ({ parts: [{ type: "text", text }] });
 const rows = () => screen.queryAllByRole("button", { name: /^Queued message/ }).map((row) => row.props.accessibilityLabel as string);
 
 beforeEach(() => {
@@ -77,7 +83,7 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-it("queues a message during a run, and lists it above the composer", async () => {
+it("queues a message during a run, whole, and lists it above the composer", async () => {
   await openChat(chatDetail());
   const turn = queuedTurn("two", 1, "And a hotel");
   gateway.on("POST", "/queued-turns", () => {
@@ -85,12 +91,21 @@ it("queues a message during a run, and lists it above the composer", async () =>
     return { status: 201, body: { queuedTurn: turn, queueDepth: 1 } };
   });
 
-  fireEvent.changeText(input(), "And a hotel");
-  await press("Send message");
+  await typeAndPress(input(), "And a hotel", "Send message");
 
   await waitFor(() => expect(rows()).toEqual(["Queued message 1 of 1, And a hotel"]));
   expect(input().props.value).toBe("");
-  expect(gateway.sent.map((request) => request.path)).toEqual(["/queued-turns"]);
+  expect(gateway.sent).toMatchObject([{ path: "/queued-turns", body: words("And a hotel") }]);
+});
+
+it("sends a message whole when nothing runs", async () => {
+  await openChat(chatDetail({ status: "completed", queuedTurns: [queuedTurn("one", 1, "Find a hotel")] }), /^Queued message/);
+  gateway.on("POST", "/turns", refusal("invalid_request", false));
+
+  await typeAndPress(input(), "And a hotel", "Send message");
+
+  await waitFor(() => expect(gateway.sent[0]).toMatchObject({ path: "/turns", body: words("And a hotel") }));
+  expect(input().props.value).toBe("");
 });
 
 it("puts a message into the run with Steer now, and shows it in the chat", async () => {
@@ -102,13 +117,12 @@ it("puts a message into the run with Steer now, and shows it in the chat", async
     return { body: { runId: "run_one", turnId: "cturn_one", message, steering: "accepted" } };
   });
 
-  fireEvent.changeText(input(), "Only trains");
-  await press("Steer now");
+  await typeAndPress(input(), "Only trains", "Steer now");
 
   await waitFor(() => expect(input().props.value).toBe(""));
   expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
   expect(gateway.sent).toMatchObject([
-    { path: "/runs/run_one/steer", body: { expectedTurnId: "cturn_one", parts: [{ type: "text", text: "Only trains" }] } },
+    { path: "/runs/run_one/steer", body: { expectedTurnId: "cturn_one", ...words("Only trains") } },
   ]);
   expect(rows()).toEqual([]);
 });
@@ -116,6 +130,7 @@ it("puts a message into the run with Steer now, and shows it in the chat", async
 it("offers no Steer anywhere for an agent that takes nothing during a run", async () => {
   await openChat(chatDetail({ steering: "none", queuedTurns: [queuedTurn("one", 1, "Find a hotel")] }));
 
+  expect(screen.queryByText("Sends when the agent finishes")).toBeNull();
   fireEvent.changeText(input(), "Only trains");
   expect(screen.getByText("Sends when the agent finishes")).toBeTruthy();
   await press(/^Queued message 1/);
@@ -132,14 +147,14 @@ it("edits a queued message in the composer, with the draft back afterwards", asy
 
   const edited = screen.getByLabelText("Queued message");
   expect(edited.props).toMatchObject({ value: "Find a hotel", autoFocus: true });
-  fireEvent.changeText(edited, "Find a hostel");
   const saved = queuedTurn("one", 1, "Find a hostel");
   gateway.on("PATCH", "/queued-turns/qturn_one", () => {
     gateway.detail = chatDetail({ revision: 8, queuedTurns: [saved] });
     return { body: { queuedTurn: saved } };
   });
-  await press("Save");
+  await typeAndPress(edited, "Find a hostel", "Save");
 
   await waitFor(() => expect(input().props.value).toBe("Unsent"));
+  expect(gateway.sent).toMatchObject([{ body: words("Find a hostel") }]);
   expect(rows()).toEqual(["Queued message 1 of 1, Find a hostel"]);
 });

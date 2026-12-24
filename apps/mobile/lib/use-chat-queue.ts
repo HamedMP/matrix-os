@@ -11,7 +11,7 @@ import {
 } from "@/lib/chat-queue-delivery";
 import {
   changeNotice, forScope, NO_WORK, sameContent, sendNotice, withWork,
-  type ChatQueueState, type ChatQueueWork, type OutgoingMessage, type QueueAction,
+  type ChatQueueState, type ChatQueueWork, type MessageContent, type OutgoingMessage, type QueueAction,
 } from "@/lib/chat-queue-state";
 import { tapHaptic, warningHaptic } from "@/lib/haptics";
 import { useQueuedChats } from "@/lib/queries/use-queued-chats";
@@ -37,11 +37,9 @@ function failureOf(error: unknown): ChatQueueFailure {
 
 /**
  * Sending while the agent works. A message either waits in the chat's queue
- * for its own turn or, where the agent allows it, joins the run (Steer).
- *
- * The queue is the computer's, read with the chat. This keeps only what the
- * phone is doing with it, apart for every chat, so an answer that comes after
- * the person has opened another chat is told in the chat it belongs to.
+ * for its own turn or, where the agent allows it, joins the run (Steer). The
+ * queue is the computer's, read with the chat. This keeps only what the phone
+ * is doing with it, apart for every chat, whichever is on screen.
  */
 export function useChatQueue({ chatId, detail, composer, selection, turnModes, disabled }: ChatQueueOptions) {
   const { scope, queuedChat, putAttachments } = useQueuedChats();
@@ -72,15 +70,16 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   const available = !detail?.record.chat.collaboration;
   const queueable = available && chatId !== null && detail !== null;
   const { draft, attachments, sendable, sentBefore, takeAccepted, setDraft, send: sendNow } = composer;
-  const content = useMemo(() => ({ text: draft.trim(), attachments }), [draft, attachments]);
-  const { outgoing, change, order, edit } = work;
+  const contentWith = (text: string) => ({ text: text.trim(), attachments });
+  const content = contentWith(draft);
+  const { outgoing, change, order, edit, listNotice, notice } = work;
   // Whatever is tapped next, a message that may have arrived is asked about first, in the same words and under the same id.
-  const unconfirmed = outgoing?.status === "unconfirmed" && sameContent(outgoing, content) ? outgoing : null;
+  const unconfirmedAs = (typed: MessageContent) => (outgoing?.status === "unconfirmed" && sameContent(outgoing, typed) ? outgoing : null);
   const isSending = outgoing !== null && outgoing.status === "sending";
   const ready = queueable && sendable && !disabled && !isSending && edit === null;
-  const throughQueue = queueable && (activeChatRun(detail) !== undefined || unconfirmed !== null);
+  const throughQueue = (typed: MessageContent) => queueable && (activeChatRun(detail) !== undefined || unconfirmedAs(typed) !== null);
   const target = queueable && edit === null ? steerTarget(detail) : null;
-  const canSend = throughQueue ? ready : composer.canSend && !isSending && edit === null;
+  const canSend = throughQueue(content) ? ready : composer.canSend && !isSending && edit === null;
   const canSteer = target !== null && ready;
 
   const accepted = useCallback((id: string, message: OutgoingMessage) => {
@@ -88,17 +87,19 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     update(id, { outgoing: null, notice: null });
   }, [takeAccepted, update]);
 
-  const deliver = (kind: OutgoingMessage["kind"]) => {
-    if (!chatId || !detail || !selection || !turnModes || !ready) return;
+  const deliver = (kind: OutgoingMessage["kind"], typed: MessageContent) => {
+    if (!chatId || !detail || !selection || !turnModes || !ready || (!typed.text && attachments.length === 0)) return;
+    const unconfirmed = unconfirmedAs(typed);
+    const before = kind === "queue" ? sentBefore(typed.text) : undefined;
     const id = chatId;
     const evidence = kind === "steer" && target
       ? { target, parts: [], afterSeq: lastMessageSeq(detail) } : null;
     if (!unconfirmed && kind === "steer" && !evidence) return;
     const repeated = unconfirmed !== null;
     const first: OutgoingMessage = unconfirmed ?? {
-      ...content, kind, evidence, status: "sending",
-      requestId: (kind === "queue" ? sentBefore?.turnRequestId : undefined) ?? canonicalChatRequestId(),
-      sentWith: (kind === "queue" ? sentBefore?.sentWith : undefined) ?? { selection, turnModes },
+      ...typed, kind, evidence, status: "sending",
+      requestId: before?.turnRequestId ?? canonicalChatRequestId(),
+      sentWith: before?.sentWith ?? { selection, turnModes },
     };
     runOnce(`send:${epoch}:${id}`, async () => {
       let message: OutgoingMessage = { ...first, status: "sending" };
@@ -199,18 +200,18 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     update(chatId, { listNotice: null, edit: { queuedTurnId, original: message.text, text: message.text, notice: null } });
   };
 
-  const canSaveEdit = Boolean(edit && editOf(detail, edit.queuedTurnId, edit.text)?.parts);
-  const saveEdit = () => {
-    if (!chatId || !edit || !canSaveEdit) return;
-    if (edit.text.trim() === edit.original.trim()) return update(chatId, { edit: null });
+  const canSave = (text: string) => Boolean(edit && editOf(detail, edit.queuedTurnId, text)?.parts);
+  const saveEdit = (text: string = edit?.text ?? "") => {
+    if (!chatId || !edit || !canSave(text)) return;
+    if (text.trim() === edit.original.trim()) return update(chatId, { edit: null });
     changeQueue(edit.queuedTurnId, "edit", {
-      run: (chat) => editQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), ...edit }),
+      run: (chat) => editQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), ...edit, text }),
       done: { edit: null },
       // Once the message has left the queue, the effect below takes its words over. One that changed is on
       // screen with its new words now, so saving again is meant to replace them.
       failed: (failure, notice) => {
-        const now = failure === "changed" ? editOf(queuedChat(chatId).current(), edit.queuedTurnId, edit.text)?.now : undefined;
-        return { edit: { ...edit, notice, original: now ?? edit.original } };
+        const now = failure === "changed" ? editOf(queuedChat(chatId).current(), edit.queuedTurnId, text)?.now : undefined;
+        return { edit: { ...edit, text, notice, original: now ?? edit.original } };
       },
     });
   };
@@ -239,7 +240,6 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     });
   }, [chatId, detail, edit, change, draft, attachments, setDraft, update]);
 
-  const { listNotice, notice } = work;
   return {
     /** The list above the composer: the person's messages waiting for their turn, and what can be done with them. */
     queued: {
@@ -257,11 +257,13 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     canSend,
     /** How the message on its way was sent, while it is. */
     sending: isSending ? outgoing.kind : null,
-    send: () => { if (throughQueue) deliver("queue"); else if (canSend) sendNow(); },
+    send: (text: string = draft) => {
+      if (throughQueue(contentWith(text))) deliver("queue", contentWith(text)); else if (canSend) sendNow(text);
+    },
     /** The working run takes messages, so Steer is offered. */
     steerable: target !== null,
     canSteer,
-    steer: () => deliver("steer"),
+    steer: (text: string = draft) => deliver("steer", contentWith(text)),
     steeredId: work.steeredId,
     /** Why what is in the composer did not go out. */
     notice: notice && sameContent(notice.about, content) ? notice.message : null,
@@ -271,7 +273,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
       text: edit.text,
       hasAttachments: messages.find((message) => message.id === edit.queuedTurnId)?.hasAttachments ?? false,
       setText: (text: string) => update(chatId, (current) => ({ edit: current.edit && { ...current.edit, text, notice: null } })),
-      canSave: canSaveEdit && change === null,
+      canSave: canSave(edit.text) && change === null,
       saving: change?.action === "edit",
       onSave: saveEdit,
       onCancel: () => { if (change?.action !== "edit") update(chatId, { edit: null }); },

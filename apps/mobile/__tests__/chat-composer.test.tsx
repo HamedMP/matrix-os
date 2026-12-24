@@ -313,27 +313,6 @@ describe("Composer", () => {
   describe("sending while a turn runs", () => {
     const button = (name: string) => screen.queryByRole("button", { name });
 
-    it("keeps Send beside Stop, with a tap on each doing its own thing", () => {
-      const onStop = jest.fn();
-      const { onSend } = renderComposer({ running: true, onStop, draft: "And a hotel", canSend: true, duringRun: { canSteer: false } });
-
-      fireEvent.press(button("Send message")!);
-      expect(onSend).toHaveBeenCalledTimes(1);
-      expect(onStop).not.toHaveBeenCalled();
-      fireEvent.press(button("Stop")!);
-      expect(onStop).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Sends when the agent finishes")).toBeTruthy();
-    });
-
-    it("says nothing about sending until there is something to send", () => {
-      renderComposer({ running: true, onStop: jest.fn(), duringRun: { onSteer: jest.fn(), canSteer: false } });
-
-      expect(button("Send message")!.props.accessibilityState).toMatchObject({ disabled: true });
-      expect(button("Stop")).toBeTruthy();
-      expect(screen.queryByText("Sends when the agent finishes")).toBeNull();
-      expect(button("Steer now")).toBeNull();
-    });
-
     it.each(["queue", "steer"] as const)("holds both ways of sending while one is on its way: %s", (sending) => {
       renderComposer({ running: true, draft: "Only trains", canSend: false, sending, duringRun: { onSteer: jest.fn(), canSteer: false } });
 

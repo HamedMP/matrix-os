@@ -27,7 +27,7 @@ export interface ComposerEditing {
   hasAttachments: boolean;
   canSave: boolean;
   saving: boolean;
-  onSave: () => void;
+  onSave: (text: string) => void;
   onCancel: () => void;
 }
 
@@ -42,7 +42,8 @@ export interface ComposerProps {
   onFocus?: () => void;
   onBlur?: () => void;
   canSend: boolean;
-  onSend: () => void;
+  /** Given what is in the input at the tap, which `draft` can be behind. */
+  onSend: (text: string) => void;
   /** A turn is running: a stop button takes the send button's place, or stands beside it with `duringRun`. */
   running?: boolean;
   /** Stops the running turn. Left out while there is no run to stop yet. */
@@ -50,7 +51,7 @@ export interface ComposerProps {
   /** Sending goes on while a turn runs: `onSend` then sends for the turn after it. */
   duringRun?: {
     /** Adds the message to the running turn instead. Left out where the agent takes none. */
-    onSteer?: () => void;
+    onSteer?: (text: string) => void;
     canSteer: boolean;
   };
   /** The message is on its way: to wait for the next turn, or into the running one. */
@@ -105,7 +106,7 @@ export function Composer({
   // While recording or transcribing, dictation stands in for the add and model controls.
   const speechStatus = speech?.phase === "recording" || speech?.phase === "transcribing" ? speech : null;
   // Grows to fit text the app puts in (dictation, a suggestion) as it does for typing.
-  const { handleChangeText, minHeightNudge } = useInputRelayout(draft, onChangeDraft);
+  const { handleChangeText, typed, minHeightNudge } = useInputRelayout(draft, onChangeDraft);
   const [hasEdited, setHasEdited] = useState(false);
   if (editing && !hasEdited) setHasEdited(true);
 
@@ -162,7 +163,8 @@ export function Composer({
           style={styles.input(minHeightNudge)}
         />
         {running && duringRun && !editing && (canSend || sending) ? (
-          <DuringRunRow {...duringRun} busy={sending === "steer"} waiting={isComposerSpeechBusy(speech)} />
+          <DuringRunRow {...duringRun} onSteer={duringRun.onSteer && (() => duringRun.onSteer?.(typed.current))}
+            busy={sending === "steer"} waiting={isComposerSpeechBusy(speech)} />
         ) : null}
         <View testID="composer-toolbar" style={styles.toolbar}>
           <View testID="composer-toolbar-leading" style={styles.leading}>
@@ -177,7 +179,8 @@ export function Composer({
           </View>
           <View testID="composer-toolbar-trailing" style={styles.trailing}>
             {speech ? <SpeechButton speech={speech} disabled={!editable} /> : null}
-            <PrimaryAction speech={speech} running={running} onStop={onStop} canSend={canSend} onSend={onSend}
+            <PrimaryAction speech={speech} running={running} onStop={onStop} canSend={canSend}
+              onSend={() => (editing ? editing.onSave : onSend)(typed.current)}
               sendsDuringRun={duringRun !== undefined} sending={sending === "queue"} editing={editing} />
           </View>
         </View>
@@ -213,6 +216,7 @@ function PrimaryAction({ speech, running, onStop, canSend, onSend, sendsDuringRu
   running: boolean;
   onStop: (() => void) | undefined;
   canSend: boolean;
+  /** Sends, or saves while a queued message is edited. */
   onSend: () => void;
   sendsDuringRun: boolean;
   sending: boolean;
@@ -257,7 +261,7 @@ function PrimaryAction({ speech, running, onStop, canSend, onSend, sendsDuringRu
           label="Save"
           loading={editing.saving}
           disabled={!editing.saving && (!editing.canSave || isComposerSpeechBusy(speech))}
-          onPress={editing.onSave}
+          onPress={onSend}
         />
       ) : !running || sendsDuringRun ? (
         <IconButton

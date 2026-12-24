@@ -271,32 +271,29 @@ describe("Send while the agent works", () => {
   });
 });
 
-describe("Steer", () => {
-  it("does not resend by itself what the agent may already have", async () => {
-    const chat = await openChat(chatDetail());
-    gateway.on("POST", "/runs/run_one/steer", "no_answer", refusal());
-    gateway.on("POST", "/queued-turns", accept);
-    type(chat, "Only trains");
-    act(() => { chat.result.current.queue.steer(); });
-    await waitFor(() => expect(chat.result.current.queue.notice).toBe(UNCONFIRMED));
+it("does not resend by itself what the agent may already have", async () => {
+  const chat = await openChat(chatDetail());
+  gateway.on("POST", "/runs/run_one/steer", "no_answer", refusal());
+  gateway.on("POST", "/queued-turns", accept);
+  type(chat, "Only trains");
+  act(() => { chat.result.current.queue.steer(); });
+  await waitFor(() => expect(chat.result.current.queue.notice).toBe(UNCONFIRMED));
 
-    // Send repeats the steering request: a queued copy could be a second one.
-    act(() => { chat.result.current.queue.send(); });
-    await waitFor(() => expect(chat.result.current.queue.notice).toBe(
-      "The agent may already have this message. Check its reply before you send it again.",
-    ));
-    expect(paths()).toEqual(["POST /runs/run_one/steer", "POST /runs/run_one/steer"]);
-    expect(new Set(ids()).size).toBe(1);
-    expect(draftOf(chat)).toBe("Only trains");
+  // Send repeats the steering request: a queued copy could be a second one.
+  act(() => { chat.result.current.queue.send(); });
+  await waitFor(() => expect(chat.result.current.queue.notice).toBe(
+    "The agent may already have this message. Check its reply before you send it again.",
+  ));
+  expect(paths()).toEqual(["POST /runs/run_one/steer", "POST /runs/run_one/steer"]);
+  expect(new Set(ids()).size).toBe(1);
+  expect(draftOf(chat)).toBe("Only trains");
 
-    // The person decided to send it all the same.
-    act(() => { chat.result.current.queue.send(); });
-    await waitFor(() => expect(draftOf(chat)).toBe(""));
-    expect(paths().at(-1)).toBe("POST /queued-turns");
-    expect(new Set(ids()).size).toBe(2);
-  });
+  // The person decided to send it all the same.
+  act(() => { chat.result.current.queue.send(); });
+  await waitFor(() => expect(draftOf(chat)).toBe(""));
+  expect(paths().at(-1)).toBe("POST /queued-turns");
+  expect(new Set(ids()).size).toBe(2);
 });
-
 describe("the queue", () => {
   const three = [queuedTurn("one", 1, "A"), queuedTurn("two", 2, "B"), queuedTurn("three", 3, "C")];
 

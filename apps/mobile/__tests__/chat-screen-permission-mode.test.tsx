@@ -76,7 +76,7 @@ jest.mock("@/components/chat/ChatScreenView", () => {
   return { ChatScreenView: ({ composer }: import("../components/chat/ChatScreenView").ChatScreenViewProps) => (
     <Row>
       <TextInput accessibilityLabel="Test message" value={composer.draft} onChangeText={composer.onChangeDraft} />
-      <Button accessibilityRole="button" accessibilityLabel="Send" disabled={!composer.canSend} onPress={composer.onSend} />
+      <Button accessibilityRole="button" accessibilityLabel="Send" disabled={!composer.canSend} onPress={() => composer.onSend(composer.draft)} />
       {composer.modelControl}
     </Row>
   ) };

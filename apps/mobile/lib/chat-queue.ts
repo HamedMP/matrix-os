@@ -88,11 +88,7 @@ export function queuedMessages(detail: CanonicalChatDetailResponse | null): Queu
   });
 }
 
-/**
- * The whole queue's new order when a message trades places with the one shown
- * above or below it, or null when it is already at that end. The messages that
- * are not shown keep their places.
- */
+/** The whole queue's order once a message has traded places with the one shown next to it. Null at that end. Hidden ones stay. */
 export function movedQueueOrder(
   turns: readonly CanonicalChatQueuedTurn[], queuedTurnId: string, direction: "up" | "down",
 ): string[] | null {

@@ -11,12 +11,10 @@ import {
 } from "@/lib/requests/chat-queue";
 import { AuthenticatedRequestError, type RequestToken } from "@/lib/requests/http";
 
-// A message can find the run ended, and then another already started. Past
-// this many turns of that kind, something else is wrong.
+// A message can find the run ended, and then another already started.
 const MAX_SEND_TRIES = 4;
-// The computer takes a change to the queue only at the chat's newest
-// revision, and every piece of text the agent writes makes a new one. So a
-// change is tried again until it lands in a pause.
+// The computer takes a change to the queue only at the chat's newest revision, which moves
+// with every piece of text the agent writes. So a change is tried until it lands in a pause.
 const CHANGE_WINDOW_MS = 10_000;
 const FIRST_CHANGE_RETRY_MS = 200;
 const MAX_CHANGE_RETRY_MS = 600;

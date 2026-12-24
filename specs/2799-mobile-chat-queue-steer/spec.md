@@ -12,7 +12,7 @@ People can send a message while the agent is still working. Until now Stop repla
 
 - **Send** queues the message for the next turn. Once there is something to send, a line above the buttons says "Sends when the agent finishes".
 - **Steer now**, on that line, puts it into the current run. It is there only when the active run reports `capabilitySnapshot.steering === "same_run"` and has no pinned context.
-- The draft and its attachments stay in the composer, with the button busy, until the computer accepts them. What is typed meanwhile stays.
+- The draft and its attachments stay in the composer, with the button busy, until the computer accepts them. What is typed meanwhile stays. A tap on Send, Steer now or Save takes all the text in the input, also keys that a busy phone has not drawn yet.
 
 **Queued messages.** Listed above the composer in the order they will run. A tap on one opens a sheet with Steer now (same rule, and not for messages that reference an agent, a chat or a company drive), Edit, Move up, Move down and Delete. What cannot be done is left out.
 
@@ -53,7 +53,6 @@ Drag to reorder, referencing agents, chats or drives from the mobile composer, s
 1. During a run, Send adds a row and the reply continues; the row runs next and appears once in the chat.
 2. Steer now adds the message to the current run and scrolls to it. It is absent for an agent that cannot be steered.
 3. Edit, Move, Delete and Steer on a row work, and show on another device.
-4. With the connection cut during Send, the words stay, and sending again leaves one message on the server.
-5. A run that ends as Send is pressed still delivers the message once.
-6. After closing and opening the app the queue is still listed.
-7. iOS and Android: keyboard open, light and dark, largest text size, screen reader labels.
+4. With the connection cut during Send, the words stay, and sending again leaves one message on the server. So does a run that ends as Send is pressed.
+5. After closing and opening the app the queue is still listed.
+6. iOS and Android: keyboard open, light and dark, largest text size, screen reader labels.

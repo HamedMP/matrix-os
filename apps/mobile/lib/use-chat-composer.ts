@@ -520,20 +520,23 @@ export function useChatComposer({
   // chat and run (and bill) the prompt again. Under another project, or with
   // other attachments, it is not the same send, and the old keys would bring
   // back the first chat or message.
-  const sentBefore = useMemo(() => state.failed.find((failed) => (
-    failed.chatId === activeChatId && failed.projectId === projectId && failed.text === draft.trim()
+  const sentBefore = useCallback((text: string) => state.failed.find((failed) => (
+    failed.chatId === activeChatId && failed.projectId === projectId && failed.text === text
     && sameAttachments(failed.attachments, attachments)
-  )), [state.failed, activeChatId, projectId, draft, attachments]);
+  )), [state.failed, activeChatId, projectId, attachments]);
 
-  const send = useCallback(() => {
-    if (!canSend) return;
+  /** `typed` is what the input holds at the tap: a busy phone can take the tap before it has drawn the last keys. */
+  const send = useCallback((typed: string = draft) => {
+    const text = typed.trim();
+    if (!canSend || (!text && attachments.length === 0)) return;
+    const before = sentBefore(text);
     dispatch({
-      text: draft.trim(),
+      text,
       attachments,
       projectId,
-      chatRequestId: sentBefore?.chatRequestId ?? canonicalChatRequestId(),
-      turnRequestId: sentBefore?.turnRequestId ?? canonicalChatRequestId(),
-      sentWith: sentBefore?.sentWith,
+      chatRequestId: before?.chatRequestId ?? canonicalChatRequestId(),
+      turnRequestId: before?.turnRequestId ?? canonicalChatRequestId(),
+      sentWith: before?.sentWith,
     }, true);
   }, [canSend, draft, attachments, projectId, sentBefore, dispatch]);
 
@@ -632,7 +635,7 @@ export function useChatComposer({
     isSending,
     /** As `canSend`, whatever `disabled` says: what is in the composer could go into the queue or a working run. */
     sendable,
-    /** The failed send that sending what is in the composer would repeat. It keeps that one's ids. */
+    /** The failed send that sending this text with what is attached would repeat. It keeps that one's ids. */
     sentBefore,
     takeAccepted,
     /**
