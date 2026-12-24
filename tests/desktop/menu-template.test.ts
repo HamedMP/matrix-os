@@ -533,16 +533,21 @@ describe("Terminal window menu", () => {
     expect(items.some((item) => item.accelerator === "Cmd+D")).toBe(false);
   });
 
-  // Fault detected: rebinding talk to a Ctrl-only letter chord (left to the page by the
-  // matcher) saved but never started talk, because no menu item carried it.
-  it("carries a rebound talk shortcut the input matcher leaves to the page", () => {
-    const opts = options({ platform: "linux" });
-    opts.shortcuts = { ...opts.shortcuts, "voice.talk": ["Ctrl+G"] };
-    expect(isCarriedByMatcher("voice.talk", "Ctrl+G")).toBe(false);
-    const item = walk(createAppMenuTemplate(opts)).find((candidate) => candidate.accelerator === "Ctrl+G");
-    expect(item).toBeTruthy();
-    click(item);
-    expect(opts.runShortcut).toHaveBeenLastCalledWith("voice.talk");
+  // A native accelerator can fire a press even when the matcher yields the key to a Terminal.
+  it.each(["darwin", "linux", "win32"] as const)("keeps Talk to Matrix clickable without a press-only accelerator on %s", (platform) => {
+    const defaults = options({ platform });
+    const rebound = options({ platform, shortcuts: { ...defaults.shortcuts, "voice.talk": ["Ctrl+G", "Ctrl+H"] } });
+    for (const opts of [defaults, rebound]) {
+      const template = createAppMenuTemplate(opts);
+      const file = submenu(template, "File");
+      const talkItems = file.filter((item) => item.label === "Talk to Matrix");
+      expect(talkItems).toHaveLength(1);
+      for (const binding of opts.shortcuts["voice.talk"]) {
+        expect(accelerators(template, platform)).not.toContain(binding);
+      }
+      click(talkItems[0]);
+      expect(opts.runShortcut).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    }
   });
 
   // Fault detected: a shortcut shown in Settings that neither the input matcher nor any
