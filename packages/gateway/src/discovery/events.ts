@@ -82,12 +82,18 @@ export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, 
   const items: DiscoveryEvent[] = [];
   for (const row of rows) {
     if (row.at === null) continue;
+    const type = row.type as DiscoveryEventType;
+    const payload = (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as DiscoveryEvent["payload"];
+    const at = new Date(row.at).toISOString();
+    // Older rows can still carry session IDs. Only the interview and its UTC day
+    // are public. Keep the precise event timestamp in storage for retention.
+    const sessionEvent = type === "session.state" || type === "session.shared";
     items.push({
       seq: Number(row.cursor_seq),
       programmeId,
-      type: row.type as DiscoveryEventType,
-      payload: (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload) as DiscoveryEvent["payload"],
-      at: new Date(row.at).toISOString(),
+      type,
+      payload: sessionEvent ? { interviewId: payload.interviewId ?? null } : payload,
+      at: sessionEvent ? `${at.slice(0, 10)}T00:00:00.000Z` : at,
     });
   }
   const prunedThrough = Number(rows[0]?.pruned_through ?? 0);

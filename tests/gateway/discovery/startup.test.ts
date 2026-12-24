@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { startDiscovery } from "../../../packages/gateway/src/startup/discovery.js";
 import { createEnvDiscoveryFeatureGate } from "../../../packages/gateway/src/discovery/feature-gate.js";
+import { sql } from "kysely";
+import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
 
 describe("startDiscovery", () => {
@@ -29,6 +31,46 @@ describe("startDiscovery", () => {
       await handle.destroy();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("does not start another sweep while one part is still running after the other failed", async () => {
+    const handle = await createTestDb();
+    let release!: () => void;
+    const held = new Promise<number>((resolve) => { release = () => resolve(0); });
+    const sweepExpired = vi.spyOn(SessionService.prototype, "sweepExpired").mockImplementation(() => held);
+    const warnings: string[] = [];
+    const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, sweepIntervalMs: 10, warn: (event) => { warnings.push(event); } });
+    try {
+      // Event pruning now fails on every run.
+      await sql`DROP TABLE discovery_event_watermarks, discovery_events`.execute(handle.db);
+      await vi.waitFor(() => expect(warnings).toContain("discovery_event_prune_failed"));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(sweepExpired).toHaveBeenCalledTimes(1);
+      expect(warnings).toEqual(["discovery_event_prune_failed"]);
+      release();
+      // Once both parts have settled the next tick sweeps again.
+      await vi.waitFor(() => expect(sweepExpired.mock.calls.length).toBeGreaterThan(1));
+    } finally {
+      release();
+      await runtime.close();
+      sweepExpired.mockRestore();
+      await handle.destroy();
+    }
+  });
+
+  it("warns for each part of the sweep that fails", async () => {
+    const handle = await createTestDb();
+    const sweepExpired = vi.spyOn(SessionService.prototype, "sweepExpired").mockRejectedValue(new Error("boom"));
+    const warnings: string[] = [];
+    const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, sweepIntervalMs: 10, warn: (event) => { warnings.push(event); } });
+    try {
+      await sql`DROP TABLE discovery_event_watermarks, discovery_events`.execute(handle.db);
+      await vi.waitFor(() => expect(new Set(warnings)).toEqual(new Set(["discovery_event_prune_failed", "discovery_session_sweep_failed"])));
+    } finally {
+      await runtime.close();
+      sweepExpired.mockRestore();
+      await handle.destroy();
     }
   });
 
