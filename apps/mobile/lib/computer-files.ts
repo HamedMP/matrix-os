@@ -160,6 +160,11 @@ export function fileName(path: string): string {
   return path.split("/").at(-1) ?? path;
 }
 
+/** What the screen of a file or folder is called, from its route. */
+export function fileScreenTitle(params: Partial<Record<"name" | "path", string | string[]>> = {}): string {
+  return [params.name].flat()[0] || fileName([params.path].flat().join("/"));
+}
+
 /** The screen that shows a file. */
 export function computerFileRoute(file: ComputerFile) {
   return { pathname: "/file-browser/file", params: { name: fileName(file.path), ...file } } as const;

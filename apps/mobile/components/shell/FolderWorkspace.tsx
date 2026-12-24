@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { FlatList, RefreshControl } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
-import { Stack } from "expo-router";
 
 import { EmptyFolderState } from "@/components/files/EmptyFolderState";
 import { readFailureNotice } from "@/components/files/file-notices";
@@ -17,7 +16,6 @@ import { usePullToRefresh } from "@/lib/use-pull-to-refresh";
 export function FolderWorkspace({ segments }: { segments: string[] }) {
   const { theme } = useUnistyles();
   const currentPath = segments.join("/");
-  const title = segments.at(-1) ?? "Files";
   const { entries, isPending, isError, failure, refresh } = useComputerDirectory(currentPath);
   const pullToRefresh = usePullToRefresh(refresh);
   const rows = useMemo(() => fileTileRows(isPending || isError ? [] : entries), [entries, isPending, isError]);
@@ -27,43 +25,40 @@ export function FolderWorkspace({ segments }: { segments: string[] }) {
   );
 
   return (
-    <>
-      <Stack.Screen options={{ title }} />
-      <FlatList
-        style={styles.screen}
-        contentContainerStyle={styles.content}
-        data={rows}
-        renderItem={renderRow}
-        keyboardShouldPersistTaps="handled"
-        alwaysBounceVertical
-        refreshControl={(
-          <RefreshControl
-            testID="file-browser-refresh-control"
-            refreshing={pullToRefresh.refreshing}
-            onRefresh={withRefreshTap(pullToRefresh.onRefresh)}
-            tintColor={theme.v2.appColors.ink}
-            colors={[theme.v2.appColors.ink]}
-            progressBackgroundColor={theme.v2.appColors.canvas}
-          />
-        )}
-        ListHeaderComponent={<Spacer size="lg" />}
-        ListFooterComponentStyle={styles.footer}
-        ListFooterComponent={(
-          <>
-            {isPending ? <FileTileSkeletonGrid /> : null}
-            {failure ? (
-              <FileNotice
-                {...readFailureNotice("folder", failure)}
-                retrying={pullToRefresh.refreshing}
-                onRetry={failure === "missing" ? undefined : pullToRefresh.onRefresh}
-              />
-            ) : null}
-            {!isPending && !isError && entries.length === 0 ? <EmptyFolderState /> : null}
-            <Spacer size="3xl" />
-          </>
-        )}
-      />
-    </>
+    <FlatList
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+      data={rows}
+      renderItem={renderRow}
+      keyboardShouldPersistTaps="handled"
+      alwaysBounceVertical
+      refreshControl={(
+        <RefreshControl
+          testID="file-browser-refresh-control"
+          refreshing={pullToRefresh.refreshing}
+          onRefresh={withRefreshTap(pullToRefresh.onRefresh)}
+          tintColor={theme.v2.appColors.ink}
+          colors={[theme.v2.appColors.ink]}
+          progressBackgroundColor={theme.v2.appColors.canvas}
+        />
+      )}
+      ListHeaderComponent={<Spacer size="lg" />}
+      ListFooterComponentStyle={styles.footer}
+      ListFooterComponent={(
+        <>
+          {isPending ? <FileTileSkeletonGrid /> : null}
+          {failure ? (
+            <FileNotice
+              {...readFailureNotice("folder", failure)}
+              retrying={pullToRefresh.refreshing}
+              onRetry={failure === "missing" ? undefined : pullToRefresh.onRefresh}
+            />
+          ) : null}
+          {!isPending && !isError && entries.length === 0 ? <EmptyFolderState /> : null}
+          <Spacer size="3xl" />
+        </>
+      )}
+    />
   );
 }
 
