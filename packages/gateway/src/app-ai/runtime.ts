@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/v4";
 import { generateAppText } from "@matrix-os/kernel";
 import type { AiProviderSnapshotV3, ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { MATRIX_BEDROCK_SOURCE_ID, AppAiRequestSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiRequest, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
+import { MATRIX_BEDROCK_SOURCE_ID, AppAiRequestSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiRequest, type AppAiResult, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
 import { buildKernelCredentialLaunch, resolveKernelCredentialSources } from "../kernel-credentials.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
@@ -17,6 +17,7 @@ import { appAiHarness, projectAppAiAuthorizationRoutes, routeSelection, sameAppA
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
 import { readSavedProviderSettingsConfiguration } from "../ai-providers/provider-settings-persistence.js";
 import { generateClaudeProfileAppText } from "./claude-profile-completion.js";
+import type { CodexProfileCompletion } from "./codex-profile-completion.js";
 import { generateApiAppText } from "./api-completion.js";
 import type { createHermesAppCompletion } from "./hermes-completion.js";
 import type { createPiSdkAppCompletion } from "./pi-sdk-completion.js";
@@ -82,9 +83,20 @@ interface RuntimeOptions {
     piSdkCompletion?: ReturnType<typeof createPiSdkAppCompletion>;
     hermesCompletion?: ReturnType<typeof createHermesAppCompletion>;
     chatGptPlanSource?: () => { ownerId: string; authority: ChatGptPlanAuthority } | undefined;
+    /** The owner's own Codex login; without it Codex routes are `completion_unavailable`. */
+    codexCompletion?: CodexProfileCompletion;
+}
+/** App AI for in-process OS callers (the blackboard composer) and the bridge routes, one policy and route truth. */
+export interface RuntimeAppAi {
+    routes: ReturnType<typeof createAppAiRoutes>;
+    discover(app: string, signal: AbortSignal): Promise<AppAiRoutes>;
+    generate(request: AppAiRequest, signal: AbortSignal): Promise<AppAiResult>;
+}
+export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+    return createRuntimeAppAi(options).routes;
 }
 /** Owner app grant + exact live V3-derived route, rechecked after credentials/queue waits. */
-export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+export function createRuntimeAppAi(options: RuntimeOptions): RuntimeAppAi {
     function selectedRoute(settings: ProviderSettingsSnapshot | undefined, canonical: AiProviderSnapshotV3 | undefined, policyRoute: AppAiRouteSelection | undefined, routes: AppAiRoute[]) {
         // A default is selected only by explicit owner policy or their exact V3
         // active route. There is no first-ready/cheapest/provider fallback.
@@ -164,6 +176,10 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 route.availability = "unavailable";
                 route.readiness = "unavailable";
                 route.reason = "completion_unavailable";
+                continue;
+            }
+            if (harness?.harness === "codex") {
+                if (!options.codexCompletion) { route.availability = "unavailable"; route.readiness = "unavailable"; route.reason = "completion_unavailable"; }
                 continue;
             }
             if (harness?.harness === "hermes") {
@@ -250,26 +266,32 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         if (!initial.settings)
             throw new Error("App AI route unavailable");
         const harness = appAiHarness(initial.settings, route);
+        // Native Settings probes refuse competing writer leases, and a catalog
+        // re-read without native identity cannot see the login: durable owner
+        // intent plus each completion's own direct identity proof are used.
+        const savedIntent = async () => {
+            signal.throwIfAborted();
+            const policy = await readPolicy(options.homePath);
+            if (!policy?.apps.includes(request.app))
+                return false;
+            if (policy.model !== initial.policy.model || JSON.stringify(policy.route) !== JSON.stringify(initial.policy.route))
+                return false;
+            const saved = await readSavedProviderSettingsConfiguration(join(options.homePath, "system/ai-providers/settings.json"));
+            if (!saved)
+                return true;
+            const selected = saved.harnesses.find(entry => entry.id === route.harnessId);
+            return selected?.enabled === true && selected.selectedAccountId === route.accountId && selected.accessSourceId === route.accessSourceId && selected.route.modelId === initial.settings!.harnesses.find(entry => entry.id === route.harnessId)?.route.modelId;
+        };
+        const email = initial.settings.accounts.find(account => account.id === route.accountId)?.connectionDetails?.email;
         if (harness.harness === "claude" && route.accessSourceId === "owner_claude_profile") {
-            const email = initial.settings.accounts.find(account => account.id === route.accountId)?.connectionDetails?.email;
             if (!email || !options.nativeProfileGuard)
                 throw new Error("App AI account unavailable");
-            // Native Settings probes refuse competing writer leases. Under our own
-            // lease, durable owner intent and the direct CLI identity proof are used.
-            const guardedRevalidate = async () => {
-                signal.throwIfAborted();
-                const policy = await readPolicy(options.homePath);
-                if (!policy?.apps.includes(request.app))
-                    return false;
-                if (policy.model !== initial.policy.model || JSON.stringify(policy.route) !== JSON.stringify(initial.policy.route))
-                    return false;
-                const saved = await readSavedProviderSettingsConfiguration(join(options.homePath, "system/ai-providers/settings.json"));
-                if (!saved)
-                    return true;
-                const selected = saved.harnesses.find(entry => entry.id === route.harnessId);
-                return selected?.enabled === true && selected.selectedAccountId === route.accountId && selected.accessSourceId === route.accessSourceId && selected.route.modelId === initial.settings!.harnesses.find(entry => entry.id === route.harnessId)?.route.modelId;
-            };
-            return generateClaudeProfileAppText({ homePath: options.homePath, route, prompt: request.prompt, accountEmail: email, signal, profileGuard: options.nativeProfileGuard, revalidate: guardedRevalidate });
+            return generateClaudeProfileAppText({ homePath: options.homePath, route, prompt: request.prompt, accountEmail: email, signal, profileGuard: options.nativeProfileGuard, revalidate: savedIntent });
+        }
+        if (harness.harness === "codex" && route.accessSourceId === "owner_openai_profile") {
+            if (!email || !options.codexCompletion)
+                throw new Error("App AI account unavailable");
+            return { text: await options.codexCompletion.generate({ modelId: route.modelId, prompt: request.prompt, accountLabel: email, signal, revalidate: savedIntent }) };
         }
         if (harness.harness === "hermes") {
             // Read both authoritative receipts immediately before credential proof;
@@ -318,7 +340,28 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         }
         throw new Error("App AI completion unavailable");
     }
-    return createAppAiRoutes({
+    const discover = async (app: string, signal: AbortSignal) => (await catalog(app, signal)).routes;
+    async function generate(request: AppAiRequest, signal: AbortSignal): Promise<AppAiResult> {
+        const policy = await readPolicy(options.homePath);
+        if (!policy?.apps.includes(request.app))
+            throw new Error("App AI access denied");
+        if (request.route || policy.route || !policy.model)
+            return connected(request, signal);
+        // Historical policies preserve the exact Claude model and credential path.
+        const sources = await resolveKernelCredentialSources(options.homePath, process.env, options.fundedCredentialProvider);
+        if (sources.selectedAccessSourceId === "matrix_included" && !MATRIX_INCLUDED_MODEL_IDS.some(model => model === policy.model))
+            throw new Error("Model is unavailable for selected access");
+        const launch = await buildKernelCredentialLaunch(options.homePath, process.env, sources.selectedAccessSourceId, options.fundedCredentialProvider, { requestClass: "interactive" });
+        signal.throwIfAborted();
+        if (!launch.env)
+            throw new Error("App AI credentials unavailable");
+        const current = await readPolicy(options.homePath);
+        if (!current?.apps.includes(request.app) || current.model !== policy.model || current.route)
+            throw new Error("App AI policy changed");
+        return generateAppText({ prompt: request.prompt, model: policy.model, env: launch.env,
+            signal: launch.fundedRunTimeoutMs ? AbortSignal.any([signal, AbortSignal.timeout(launch.fundedRunTimeoutMs)]) : signal });
+    }
+    const routes = createAppAiRoutes({
         lifecycle: options.lifecycle,
         authorizeOwner(context) {
             return options.ownerIds.includes(requireRequestPrincipal(context).userId);
@@ -329,30 +372,12 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 return false;
             return isAppAiAllowed(options.homePath, app);
         },
-        async discover(app, signal) { return (await catalog(app, signal)).routes; },
+        discover,
         async authorizeSelection(request) {
             const policy=await readPolicy(options.homePath);
             return Boolean(policy?.apps.includes(request.app) && (!request.route || (policy.route ? sameAppAiRoute(policy.route,request.route) : !policy.model)));
         },
-        async generate(request, signal) {
-            const policy = await readPolicy(options.homePath);
-            if (!policy?.apps.includes(request.app))
-                throw new Error("App AI access denied");
-            if (request.route || policy.route || !policy.model)
-                return connected(request, signal);
-            // Historical policies preserve the exact Claude model and credential path.
-            const sources = await resolveKernelCredentialSources(options.homePath, process.env, options.fundedCredentialProvider);
-            if (sources.selectedAccessSourceId === "matrix_included" && !MATRIX_INCLUDED_MODEL_IDS.some(model => model === policy.model))
-                throw new Error("Model is unavailable for selected access");
-            const launch = await buildKernelCredentialLaunch(options.homePath, process.env, sources.selectedAccessSourceId, options.fundedCredentialProvider, { requestClass: "interactive" });
-            signal.throwIfAborted();
-            if (!launch.env)
-                throw new Error("App AI credentials unavailable");
-            const current = await readPolicy(options.homePath);
-            if (!current?.apps.includes(request.app) || current.model !== policy.model || current.route)
-                throw new Error("App AI policy changed");
-            return generateAppText({ prompt: request.prompt, model: policy.model, env: launch.env,
-                signal: launch.fundedRunTimeoutMs ? AbortSignal.any([signal, AbortSignal.timeout(launch.fundedRunTimeoutMs)]) : signal });
-        },
+        generate,
     });
+    return { routes, discover, generate };
 }

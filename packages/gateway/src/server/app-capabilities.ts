@@ -1,13 +1,14 @@
 import type { Hono } from "hono";
 import { createAppCapabilityRoutes } from "../app-capabilities/routes.js";
-import { createRuntimeAppAiRoutes, isAppAiAllowed } from "../app-ai/runtime.js";
+import { createRuntimeAppAi, isAppAiAllowed, type RuntimeAppAi } from "../app-ai/runtime.js";
+import { createCodexProfileCompletion } from "../app-ai/codex-profile-completion.js";
 import { createPiSdkAppCompletion } from "../app-ai/pi-sdk-completion.js";
 import { createHermesAppCompletion } from "../app-ai/hermes-completion.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
 import { requireRequestPrincipal } from "../request-principal.js";
 import { createAppAiLifecycle } from "./app-ai-lifecycle.js";
 
-type RuntimeOptions = Parameters<typeof createRuntimeAppAiRoutes>[0];
+type RuntimeOptions = Parameters<typeof createRuntimeAppAi>[0];
 type SubscriptionSource = NonNullable<RuntimeOptions["chatGptPlanSource"]>;
 
 export function createAppAiSubscriptionObservation(source: SubscriptionSource) {
@@ -32,17 +33,26 @@ export function registerAppIntegrationCapabilities(app: Hono, options: {
   }));
 }
 
-/** Shared request lifetime drains all paths, including non-native completions. */
+type CodexProfileOptions = Omit<Parameters<typeof createCodexProfileCompletion>[0], "homePath" | "executable" | "profileGuard"> & { executable?: string };
+
+/**
+ * Shared request lifetime drains all paths, including non-native completions
+ * and in-process OS callers (`discover`/`generate`, e.g. the blackboard composer).
+ */
 export function registerAppAiCapabilities(app: Hono, options:
-  Omit<RuntimeOptions, "piSdkCompletion" | "hermesCompletion" | "lifecycle"> & {
+  Omit<RuntimeOptions, "piSdkCompletion" | "hermesCompletion" | "lifecycle" | "codexCompletion"> & {
     hermesRuntimeSource: Parameters<typeof createHermesAppCompletion>[0]["runtimeSource"];
-  }) {
-  const { hermesRuntimeSource, ...runtimeOptions } = options;
+    /** The owner's native Codex login; without an installed executable, Codex routes stay unavailable. */
+    codexProfile?: CodexProfileOptions;
+  }): Pick<RuntimeAppAi, "discover" | "generate"> & { close(): Promise<void> } {
+  const { hermesRuntimeSource, codexProfile, ...runtimeOptions } = options;
   const lifecycle = createAppAiLifecycle();
   const pi = createPiSdkAppCompletion({ homePath: options.homePath });
   const hermes = createHermesAppCompletion({ homePath: options.homePath, runtimeSource: hermesRuntimeSource });
-  app.route("/api/bridge/ai", createRuntimeAppAiRoutes({
-    ...runtimeOptions, lifecycle, piSdkCompletion: pi, hermesCompletion: hermes,
+  const codex = codexProfile?.executable ? createCodexProfileCompletion({ ...codexProfile, executable: codexProfile.executable,
+    homePath: options.homePath, ...(options.nativeProfileGuard ? { profileGuard: options.nativeProfileGuard } : {}) }) : undefined;
+  const runtime = createRuntimeAppAi({
+    ...runtimeOptions, lifecycle, piSdkCompletion: pi, hermesCompletion: hermes, ...(codex ? { codexCompletion: codex } : {}),
     // The paired adapter races caller cancellation. Retain the authority's
     // underlying work too, until real completion/cancellation settles.
     chatGptPlanSource: options.chatGptPlanSource ? () => {
@@ -56,8 +66,13 @@ export function registerAppAiCapabilities(app: Hono, options:
         infer: (binding, body, signal) => lifecycle.track(() => authority.infer(binding, body, signal)),
       } };
     } : undefined,
-  }));
+  });
+  app.route("/api/bridge/ai", runtime.routes);
+  // In-process callers share the drain and stop with the gateway.
+  const bounded = (signal: AbortSignal) => AbortSignal.any([signal, lifecycle.signal]);
   return {
+    discover: (identity, signal) => lifecycle.track(() => runtime.discover(identity, bounded(signal))),
+    generate: (request, signal) => lifecycle.track(() => runtime.generate(request, bounded(signal))),
     async close(): Promise<void> {
       // Start every abort before awaiting any adapter. A failure must not skip
       // another drain; never interpret an exhausted grace window as completion.

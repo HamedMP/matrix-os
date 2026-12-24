@@ -44,6 +44,7 @@ export interface HostLayerProps extends Omit<ComposerProps, "below"> {
   places?: SystemPlaces;
   /** Opens Versions from the system button; left out while there is no view. */
   onVersions?(): void;
+  onConversation?(): void;
   /** Publishes the open view from the system button; left out while there is no view. */
   onPublish?(visibility: "link" | "gallery"): void;
   /** Host-drawn recovery panel (Versions), above every view. */
@@ -58,7 +59,7 @@ function BoardSuggestions({ phase, starting, onSuggestion, onStarter, onSuggeste
   return <EmptyBoard disabled={busy} onSuggestion={onSuggestion} onStarter={onStarter ?? ignore} onSuggestedApp={onSuggestedApp ?? ignore} />;
 }
 
-export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, onSuggestedApp, starting = false, menu, places, onVersions, onPublish, panel, ...composer }: HostLayerProps) {
+export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, onStarter, onSuggestedApp, starting = false, menu, places, onVersions, onConversation, onPublish, panel, ...composer }: HostLayerProps) {
   useSafeModeShortcut();
   const { layers } = useBlackboardHost();
   const prompting = Boolean(trust && onTrustAnswer);
@@ -76,7 +77,7 @@ export function HostLayer({ empty, views, trust, onTrustAnswer, onSuggestion, on
       </div>
       <div data-blackboard-host="" data-host-surface="host" className="bb-host" style={{ zIndex: layers.host }}>
         {empty ? null : <div className="bb-scrim" aria-hidden />}
-        <SystemButton onVersions={onVersions} places={places} onPublish={onPublish} />
+        <SystemButton onVersions={onVersions} onConversation={onConversation} places={places} onPublish={onPublish} />
         <SafeModeBanner />
         {menu}
         {panel}

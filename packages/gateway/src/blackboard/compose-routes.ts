@@ -12,6 +12,7 @@ import { NodeIdSchema, TurnIdSchema, ViewIdSchema } from "@matrix-os/contracts/b
 import type { RequestPrincipal } from "../request-principal.js";
 import { COMPOSE_MESSAGES, type ComposeService } from "./compose.js";
 import { ComposeModelSchema, ComposeRefusal } from "./compose-routing.js";
+import { MAX_HISTORY } from "./compose-store.js";
 import { ComposeLimitError } from "./compose-turns.js";
 import { BadRequestError, body, fail, requireOwner, tooLarge, UnavailableError, type BlackboardRouteDeps } from "./routes.js";
 
@@ -31,6 +32,10 @@ const Schemas = {
   }),
   answer: z.strictObject({ questionId: z.string().regex(/^q_[a-f0-9]{16}$/), answer: z.string().trim().min(1).max(2_000) }),
   stop: z.strictObject({}),
+  history: z.strictObject({
+    viewId: ViewIdSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(MAX_HISTORY).default(20),
+  }),
 };
 
 const LIMIT_REPLIES: Record<ComposeLimitError["code"], { status: 409 | 429 | 503; error: string }> = {
@@ -109,6 +114,13 @@ export function createComposeRoutes(deps: ComposeRouteDeps): Hono {
       context: { ...(input.context.viewId ? { viewId: input.context.viewId } : {}), ...(input.context.nodeIds ? { nodeIds: input.context.nodeIds } : {}) },
     });
     return c.json({ turnId }, 202);
+  }));
+
+  app.get("/compose/history", handle(async (c, userId, compose) => {
+    const parsed = Schemas.history.safeParse(c.req.query());
+    if (!parsed.success) throw new BadRequestError();
+    const { viewId, limit } = parsed.data;
+    return c.json({ turns: await compose.history(userId, { ...(viewId ? { viewId } : {}), limit }) });
   }));
 
   app.get("/compose/:turnId", handle(async (c, userId, compose) => {

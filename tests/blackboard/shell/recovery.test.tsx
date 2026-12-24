@@ -187,6 +187,34 @@ describe("recovery and rung 1 on the blackboard", () => {
     });
   });
 
+  describe("Conversation", () => {
+    it("opens from the system button and shows, oldest first and in full, what the owner asked and what Matrix did", async () => {
+      const long = `You're on the Apps and notes view. ${"Your apps are still there. ".repeat(12)}That is what happened.`;
+      routes.set(`GET /api/blackboard/compose/history?viewId=${VIEW_ID}&limit=50`, () => respond({ turns: [
+        { id: "turn_b", viewId: VIEW_ID, prompt: "What happened?", outcome: long, status: "done", at: "2026-12-16T10:05:00.000Z" },
+        { id: "turn_a", viewId: VIEW_ID, prompt: "Make the icons minimal", outcome: "Matrix could not finish that change.", status: "failed", at: "2026-12-16T10:00:00.000Z" },
+      ] }));
+      await surface();
+      fireEvent.click(within(await openSystemMenu()).getByRole("menuitem", { name: "Conversation" }));
+      const panel = await screen.findByRole("dialog", { name: "Conversation" });
+      expect(await within(panel).findByText(long)).toBeTruthy();
+      const asked = within(panel).getAllByText(/^(Make the icons minimal|What happened\?)$/).map((node) => node.textContent);
+      expect(asked).toEqual(["Make the icons minimal", "What happened?"]);
+      fireEvent.click(within(panel).getByRole("button", { name: "Close conversation" }));
+      expect(screen.queryByRole("dialog", { name: "Conversation" })).toBeNull();
+    });
+
+    it("shows a long reply in full instead of cutting it off", async () => {
+      const reply = `I can see your apps. ${"They are all still installed. ".repeat(8)}Nothing was deleted.`;
+      await surface();
+      fireEvent.change(screen.getByRole("textbox", { name: /tell matrix/i }), { target: { value: "what happened?" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(calls("POST /api/blackboard/compose")).toHaveLength(1));
+      act(() => FakeSocket.latest().emit({ type: "compose.done", turnId: TURN_ID, viewId: VIEW_ID, revision: null, summary: reply }));
+      expect(await screen.findByText(reply)).toBeTruthy();
+    });
+  });
+
   describe("safe mode", () => {
     it("draws the default theme and composer from the fixed shortcut, and leaves on request", async () => {
       const { container } = await surface();

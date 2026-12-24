@@ -42,6 +42,15 @@ describe("progress", () => {
   });
 });
 
+describe("list", () => {
+  it("falls back to a row's name or title when its main field is missing, instead of blank rows", () => {
+    // Apps have a name, not a title: the default main field must not leave every row empty.
+    show({ id: "n_apps", type: "list" }, { rows: [{ slug: "notes", name: "Notes" }, { id: "t1", title: "Pay rent" }] });
+    expect(screen.getByText("Notes")).toBeTruthy();
+    expect(screen.getByText("Pay rent")).toBeTruthy();
+  });
+});
+
 describe("list.rich", () => {
   it("shows an initial avatar, two lines and a detail, and opens rows", () => {
     const { onEvent } = show(

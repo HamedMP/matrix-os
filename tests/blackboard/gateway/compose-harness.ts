@@ -93,6 +93,10 @@ export async function createHarness(options: {
   ownerBlocks?: (db: BlackboardRepository["kysely"]) => Promise<ComposeServiceDeps["ownerBlocks"]>;
   /** The design critic (stage 3). */
   critic?: ComposeServiceDeps["critic"];
+  /** The owner's own-subscription routes (single-shot compose). */
+  ownAi?: ComposeServiceDeps["ownAi"];
+  /** A real runner in place of the scripted model. */
+  runner?: (input: ComposeRunInput) => Promise<{ text: string; tokensIn: number; tokensOut: number }>;
 } = {}) {
   const pglite = await KyselyPGlite.create();
   const catalog = createBlockCatalog();
@@ -109,6 +113,7 @@ export async function createHarness(options: {
   const sampleSources = vi.fn(async () => ({ operations: [], samples: "" }));
   const run = vi.fn(async (input: ComposeRunInput) => {
     runs.push(input);
+    if (options.runner) return options.runner(input);
     const text = await state.script(toolsOf(input), input);
     return { text: text ?? "", tokensIn: 10, tokensOut: 5 };
   });
@@ -117,6 +122,7 @@ export async function createHarness(options: {
     repository, service, hub, catalog, store, providers, run, sampleSources,
     ...(ownerBlocks ? { ownerBlocks } : {}),
     ...(options.critic ? { critic: options.critic } : {}),
+    ...(options.ownAi ? { ownAi: options.ownAi } : {}),
     log: { warn: vi.fn() },
     limits: { ...COMPOSE_LIMITS, ...options.limits },
     ...(options.now ? { now: options.now } : {}),

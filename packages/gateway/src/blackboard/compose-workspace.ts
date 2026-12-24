@@ -91,7 +91,9 @@ export function createTurnTools(host: TurnHost, turn: ComposeTurn): BlackboardTo
     views: {
       async catalog(types) {
         const mine = await ownerBlocks();
-        const blocks = [...host.blocks().map(compactBlock), ...mine.map(compactOwnerBlock)];
+        // Prop names ride along so a turn sets only props a block has.
+        const builtIn = host.blocks().map((block) => ({ ...compactBlock(block), props: propKeys(host.catalog.manifest(block.type)?.props) }));
+        const blocks = [...builtIn, ...mine.map(compactOwnerBlock)];
         if (!types?.length) return { blocks };
         const detail = types.flatMap((type): Array<Record<string, unknown>> => {
           const own = mine.find((block) => block.type === type);
