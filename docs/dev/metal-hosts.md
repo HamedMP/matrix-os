@@ -58,8 +58,14 @@ preserves the installed pair, including during the last week of validity.
 Replace an expired certificate before rerunning. For a disposable smoke host,
 pass `--smoke-tls` to generate a self-signed pair when both files are absent.
 
-The host reserves the full virtual size of every VM disk, golden clone,
-and snapshot filesystem against physical thin-pool data space. It also
+The host reserves the full virtual size of every paid VM disk, golden
+clone, and snapshot filesystem against physical thin-pool data space. A
+free VM disk reserves a quarter of its size (10 of 40 GiB): VMs are thin
+clones of the golden and most of each disk stays unwritten, so full
+reservations capped a host at about 50 free VMs. The allocator reads each
+VM's tier from hostd's `record.json`; a missing or unreadable record counts
+as paid. Free disks can therefore outgrow the pool together, and the live
+data-usage threshold below is what stops admissions before that. It also
 checks the metadata estimate for those allocations. Guest create, golden
 build, and snapshot filesystem creation share one allocation lock. The
 golden builder can use a portion of the space reserved by the default
