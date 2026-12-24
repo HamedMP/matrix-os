@@ -208,6 +208,9 @@ function relay(upgrade: OnDemandWebSocketUpgrade, machine: UserMachineRecord, up
       if (answer.startsWith('HTTP/1.1 101')) noteOwnerReachedRuntime(upgrade.db, machine, upgrade.identity);
       const rest = buffered.subarray(end + 4);
       if (rest.length > 0) socket.write(rest);
+      // Interactive frames are tiny: never let Nagle delay them for an ACK round trip.
+      connection.setNoDelay(true);
+      socket.setNoDelay(true);
       connection.pipe(socket);
       socket.pipe(connection);
     };

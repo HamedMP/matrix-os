@@ -15,6 +15,8 @@ class FakeSocketControl implements SocketControl {
   readonly inputs: string[] = [];
   readonly binaryInputs: string[] = [];
   readonly resizes: Array<{ cols: number; rows: number }> = [];
+  readonly scrolls: Array<{ type: string }> = [];
+  readonly parkedStates: boolean[] = [];
 
   constructor(
     readonly sessionName: string,
@@ -36,6 +38,14 @@ class FakeSocketControl implements SocketControl {
 
   resize(cols: number, rows: number): void {
     this.resizes.push({ cols, rows });
+  }
+
+  scroll(frame: { type: "scroll-query" } | { type: "scroll-to"; line: number }): void {
+    this.scrolls.push(frame);
+  }
+
+  setParked(parked: boolean): void {
+    this.parkedStates.push(parked);
   }
 
   detach(): void {
@@ -314,5 +324,168 @@ describe("AttachManager dispose", () => {
     const { manager } = createManager();
     manager.dispose();
     expect(() => manager.attach("alpha", recordingEvents().events)).toThrow(/disposed/);
+  });
+});
+
+describe("AttachManager warm attachments (most recently used, bounded)", () => {
+  function warmManager(liveSocketCap = 3) {
+    const created: FakeSocketControl[] = [];
+    const focuses: Array<{ session: string; focused: boolean }> = [];
+    const manager = new AttachManager({
+      liveSocketCap,
+      createSocket: (sessionName, events, chatId) => {
+        const socket = new FakeSocketControl(sessionName, events, chatId);
+        Object.assign(socket, { focus: (focused: boolean) => focuses.push({ session: sessionName, focused }) });
+        created.push(socket);
+        return socket;
+      },
+    });
+    return { manager, created, focuses };
+  }
+  const live = (socket: FakeSocketControl | undefined) => socket !== undefined && socket.disposedCount === 0;
+
+  it("keeps up to three most recently used attachments live and closes the least recently used beyond that", () => {
+    const { manager, created } = warmManager();
+    for (const name of ["alpha", "beta", "gamma"]) {
+      manager.attach(name, recordingEvents().events, undefined, undefined, { viewKey: `view-${name}` }).park();
+    }
+    expect(created.map(live)).toEqual([true, true, true]);
+
+    manager.attach("delta", recordingEvents().events, undefined, undefined, { viewKey: "view-delta" });
+
+    expect(created.map(live)).toEqual([false, true, true, true]);
+    expect(created[0]?.detached).toBe(1);
+    expect(manager.activeSessionName).toBe("delta");
+  });
+
+  it("switching back to a warm tab reuses its socket and replays its live state", async () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    created[0]?.events.onOwnershipChange?.("writer");
+    created[0]?.events.onNativeScrollSupported?.(true);
+    first.park();
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" }).park();
+
+    const ownership: string[] = [];
+    const scrollSupport: boolean[] = [];
+    const { calls, events } = recordingEvents();
+    const again = manager.attach("alpha", {
+      ...events,
+      onOwnershipChange: (role) => ownership.push(role),
+      onNativeScrollSupported: (supported) => scrollSupport.push(supported),
+    }, { cols: 100, rows: 30 }, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
+
+    expect(created).toHaveLength(2);
+    expect(created[0]?.connected).toBe(1);
+    expect(created[0]?.resizes).toEqual([]);
+    expect(calls.states).toEqual(["attached"]);
+    expect(ownership).toEqual(["writer"]);
+    expect(scrollSupport).toEqual([true]);
+    again.write("ls\r");
+    expect(created[0]?.inputs).toEqual(["ls\r"]);
+    expect(manager.activeSessionName).toBe("alpha");
+  });
+
+  it("replays a resumed tab's state only once the view holds the returned attachment", async () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    created[0]?.events.onNativeScrollSupported?.(true);
+    first.park();
+
+    let view: ReturnType<AttachManager["attach"]> | null = null;
+    const { events } = recordingEvents();
+    view = manager.attach("alpha", {
+      ...events,
+      // A view queries its native scroll state through the attachment it was handed.
+      onNativeScrollSupported: () => view?.scroll?.({ type: "scroll-query" }),
+    }, undefined, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
+
+    expect(created[0]?.scrolls).toEqual([{ type: "scroll-query" }]);
+  });
+
+  it("does not replay into a view that was parked again before the replay ran", async () => {
+    const { manager, created } = warmManager();
+    const first = manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    created[0]?.events.onState("attached");
+    first.park();
+
+    const stale = recordingEvents();
+    manager.attach("alpha", stale.events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    const current = recordingEvents();
+    manager.attach("alpha", current.events, undefined, undefined, { viewKey: "view-alpha" });
+    await Promise.resolve();
+
+    expect(stale.calls.states).toEqual([]);
+    expect(current.calls.states).toEqual(["attached"]);
+  });
+
+  it("tells a socket when its tab is parked and when it comes back", () => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events, { cols: 200, rows: 60 }, undefined, { viewKey: "view-alpha" }).park();
+    expect(created[0]?.parkedStates).toEqual([true]);
+
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" });
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" });
+    expect(created[0]?.parkedStates).toEqual([true, false]);
+    expect(created[1]?.parkedStates).toEqual([true]);
+  });
+
+  it("keeps streaming output to a parked view but never forwards its input or size", () => {
+    const { manager, created, focuses } = warmManager();
+    const { calls, events } = recordingEvents();
+    const attachment = manager.attach("alpha", events, undefined, undefined, { viewKey: "view-alpha" });
+    attachment.park();
+
+    created[0]?.events.onOutput("background", 4);
+    attachment.write("x");
+    attachment.resize(90, 20);
+
+    expect(calls.outputs).toEqual([{ data: "background", seq: 4 }]);
+    expect(created[0]?.inputs).toEqual([]);
+    expect(created[0]?.resizes).toEqual([]);
+    expect(focuses).toEqual([{ session: "alpha", focused: false }]);
+  });
+
+  it.each([
+    { name: "another view", viewKey: "view-other", mutate: () => undefined },
+    { name: "an observer", viewKey: "view-alpha", mutate: (socket: FakeSocketControl) => socket.events.onOwnershipChange?.("observer") },
+    { name: "an ended session", viewKey: "view-alpha", mutate: (socket: FakeSocketControl) => socket.events.onState("ended") },
+    { name: "a lease retry", viewKey: "view-alpha", epoch: 1, mutate: () => undefined },
+  ])("does not reuse a warm socket for $name and keeps one live socket per session", ({ viewKey, epoch, mutate }) => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    mutate(created[0]!);
+
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey, epoch });
+
+    expect(created).toHaveLength(2);
+    expect(live(created[0])).toBe(false);
+    expect(created[1]?.connected).toBe(1);
+  });
+
+  it("closes a parked socket when its view goes away, on release, and on dispose", () => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events, undefined, undefined, { viewKey: "view-alpha" }).park();
+    manager.attach("beta", recordingEvents().events, undefined, undefined, { viewKey: "view-beta" }).park();
+    manager.attach("gamma", recordingEvents().events, undefined, undefined, { viewKey: "view-gamma" });
+
+    manager.closeSession("alpha", "view-other");
+    expect(live(created[0])).toBe(true);
+    manager.closeSession("alpha", "view-alpha");
+    expect(live(created[0])).toBe(false);
+    manager.releaseSession("beta");
+    expect(live(created[1])).toBe(false);
+    manager.dispose();
+    expect(live(created[2])).toBe(false);
+  });
+
+  it("keeps the single-socket rule when no view key is given", () => {
+    const { manager, created } = warmManager();
+    manager.attach("alpha", recordingEvents().events).park();
+    expect(live(created[0])).toBe(false);
   });
 });

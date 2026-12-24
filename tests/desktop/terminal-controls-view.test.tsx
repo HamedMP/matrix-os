@@ -54,7 +54,7 @@ vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
     attach,
     getCachedBuffer: () => null,
     cacheBuffer() {},
-    detachActive() {},
+    closeSession() {},
   }),
 }));
 
@@ -69,7 +69,7 @@ describe("TerminalView keyboard control wiring", () => {
     write.mockReset();
     attach.mockReset().mockImplementation((sessionName: string, callbacks: ShellSocketEvents) => {
       events = callbacks;
-      return { sessionName, write, resize() {}, focus() {}, facts() {} };
+      return { sessionName, write, resize() {}, focus() {}, facts() {}, park() {} };
     });
     api = {
       get: vi.fn().mockResolvedValue({ preferences: { keyboard: { profile: "mac", overrides: {} } } }),

@@ -1234,6 +1234,7 @@ export function TerminalPane({
                 compatModeRef.current,
                 codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId)),
               ));
+              nativeHistory.invalidate("output");
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
                 hasReplayCursorRef.current = true;

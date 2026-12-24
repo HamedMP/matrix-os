@@ -377,4 +377,85 @@ describe("project collaboration writer fence", () => {
     }, operation)).rejects.toMatchObject({ code: "fenced" });
     expect(operation).not.toHaveBeenCalled();
   });
+  describe("held legacy admissions (terminal input)", () => {
+    const legacyRun = {
+      ownerType: "personal" as const,
+      ownerId: OWNER_ID,
+      projectId: PROJECT_ID,
+      authorityRuntimeId: SOURCE_RUNTIME,
+      kind: "run" as const,
+    };
+    const unchangedInventory = async () => ({
+      inventoryRevision: 7,
+      inventoryHash: INVENTORY_HASH,
+      membershipHash: MEMBERSHIP_HASH,
+    });
+
+    it("revokes every held admission under the coordinator lock before the cutover inspects the inventory", async () => {
+      await stage();
+      const projectFence = fence();
+      const order: string[] = [];
+      const first = await projectFence.holdLegacyAdmission(legacyRun, () => order.push("revoked:first"));
+      await projectFence.holdLegacyAdmission(legacyRun, () => order.push("revoked:second"));
+      await projectFence.holdLegacyAdmission({ ...legacyRun, projectId: "proj_other" }, () => order.push("revoked:other"));
+      expect(order).toEqual([]);
+
+      await expect(projectFence.fenceTransition({
+        transitionId: TRANSITION_ID,
+        projectScopeId: SCOPE_ID,
+        ownerId: OWNER_ID,
+        projectId: PROJECT_ID,
+        inspectCurrent: async () => {
+          order.push("inspect");
+          return unchangedInventory();
+        },
+      })).resolves.toBe(true);
+
+      expect(order).toEqual(["revoked:first", "revoked:second", "inspect"]);
+      first.release();
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined))
+        .rejects.toMatchObject({ code: "fenced" });
+    });
+
+    it("does not revoke a released hold", async () => {
+      await stage();
+      const projectFence = fence();
+      const onRevoked = vi.fn();
+      const hold = await projectFence.holdLegacyAdmission(legacyRun, onRevoked);
+      hold.release();
+      await projectFence.fenceTransition({
+        transitionId: TRANSITION_ID,
+        projectScopeId: SCOPE_ID,
+        ownerId: OWNER_ID,
+        projectId: PROJECT_ID,
+        inspectCurrent: unchangedInventory,
+      });
+      expect(onRevoked).not.toHaveBeenCalled();
+    });
+
+    it("admits without holding once held admissions reach capacity, and holds again after a release", async () => {
+      const projectFence = createProjectFence({ db: fixture.db, transitions: journal(), holdCapacity: 2 });
+      const a = await projectFence.holdLegacyAdmission(legacyRun, () => undefined);
+      await projectFence.holdLegacyAdmission(legacyRun, () => undefined);
+      // Full: the admission still passes, but the caller must admit each operation itself.
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined)).resolves.toBeNull();
+      a.release();
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined)).resolves.not.toBeNull();
+    });
+
+    it("still refuses a fenced project when held admissions are at capacity", async () => {
+      await stage();
+      const projectFence = createProjectFence({ db: fixture.db, transitions: journal(), holdCapacity: 1 });
+      await projectFence.holdLegacyAdmission({ ...legacyRun, projectId: "proj_other" }, () => undefined);
+      await projectFence.fenceTransition({
+        transitionId: TRANSITION_ID,
+        projectScopeId: SCOPE_ID,
+        ownerId: OWNER_ID,
+        projectId: PROJECT_ID,
+        inspectCurrent: unchangedInventory,
+      });
+      await expect(projectFence.holdLegacyAdmission(legacyRun, () => undefined))
+        .rejects.toMatchObject({ code: "fenced" });
+    });
+  });
 });
