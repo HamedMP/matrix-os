@@ -20,6 +20,16 @@ const KNOWN = new Set<string>([
   "This view changed while Matrix was working.",
   "Your space changed while Matrix was working.",
   "Matrix could not build that view. Try saying it another way.",
+  // compose-reasons.ts → INVALID_MESSAGES: why a view could not be built
+  ...[
+    "it used a block Matrix does not have",
+    "it gave a block a setting that block does not have",
+    "it put the wrong number of blocks inside another",
+    "it asked for data the view cannot read",
+    "it typed figures instead of reading them from your data",
+    "the view broke Matrix's design rules",
+    "the AI's answer was not something Matrix can draw",
+  ].map((reason) => `Matrix could not build that view: ${reason}. Try saying it another way.`),
   "Matrix stopped before saving. Your view is unchanged.",
   "Matrix could not reach your AI model. Check AI providers in Settings.",
   "Your Matrix AI credit is used up. Add credit or connect your own AI in Settings.",

@@ -18,7 +18,7 @@ import { z } from "zod/v4";
 import { BLACKBOARD_LIMITS, JsonPatchOpSchema, SpacePatchSchema, type JsonPatchOp, type SpacePatch } from "@matrix-os/contracts/blackboard";
 import { fenceBlackboardView, type BlackboardToolDeps, type BlackboardToolResult } from "@matrix-os/kernel";
 import { ComposeModelError } from "./compose-funded.js";
-import { ownerReason } from "./compose-reasons.js";
+import { ownerReason, UNREADABLE } from "./compose-reasons.js";
 import type { OwnComposeRoute } from "./compose-routing.js";
 
 export const SINGLE_SHOT_ANSWERS = 3;
@@ -40,7 +40,6 @@ export const SINGLE_SHOT_INSTRUCTIONS = [
   "The summary is one line in sentence case and says only what changed on screen. Use only props a block lists; when nothing can make the change, reply and say so instead of claiming it. Every rule above is checked; a broken rule comes back to you once more with the reason.",
 ].join("\n");
 
-const UNREADABLE = "the AI's answer was not something Matrix can draw";
 const LAST_TRY = "This is your last answer. If no block in the catalog can make this, answer {\"reply\": \"…\"} instead: say plainly what you cannot do and what you can make.";
 
 const Summary = z.string().trim().min(1).max(120);

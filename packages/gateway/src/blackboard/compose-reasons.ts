@@ -17,6 +17,8 @@ const OWNER_REASONS: Readonly<Record<string, string>> = {
 };
 
 export const BROKE_RULES = "the view broke Matrix's design rules";
+/** The model's answer was not a view, a patch or a reply. */
+export const UNREADABLE = "the AI's answer was not something Matrix can draw";
 
 /** The first issue Matrix has a sentence for, else the general one. */
 export function ownerReason(result: { issues?: BlackboardToolResult["issues"] }): string {
@@ -32,3 +34,6 @@ export function ownerReason(result: { issues?: BlackboardToolResult["issues"] })
 export function invalidMessage(reason: string): string {
   return `Matrix could not build that view: ${reason}. Try saying it another way.`;
 }
+
+/** Every message `invalidMessage` can make: the shell shows only these (shell/src/blackboard/compose/messages.ts). */
+export const INVALID_MESSAGES: readonly string[] = [...new Set([...Object.values(OWNER_REASONS), BROKE_RULES, UNREADABLE])].map(invalidMessage);
