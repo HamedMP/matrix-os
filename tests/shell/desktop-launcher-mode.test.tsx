@@ -131,10 +131,6 @@ vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", () => ({
   ),
 }));
 
-vi.mock("../../shell/src/components/VocalPanel.js", () => ({
-  VocalPanel: () => null,
-}));
-
 vi.mock("../../shell/src/components/UserButton.js", () => ({
   UserButton: () => null,
 }));
@@ -298,6 +294,15 @@ describe("Desktop launcher dock button by mode", () => {
 
     await openConnectApps();
     expect(screen.getByRole("region", { name: "Settings destination" }).textContent).toContain("integrations");
+  });
+
+  it("no longer offers the retired Toggle Aoede command", async () => {
+    resetShellMode("desktop", true);
+    renderDesktop();
+    const commandStore = (await import("../../shell/src/stores/commands.js")).useCommandStore;
+    // The same effect registers the Actions group; once Open Settings is there, so would Aoede be.
+    await waitFor(() => expect(commandStore.getState().commands.has("action:open-settings")).toBe(true));
+    expect(commandStore.getState().commands.has("action:toggle-vocal")).toBe(false);
   });
 
   it("opens one Chat after normal startup and never reopens it after manual close or a presentation switch", async () => {
