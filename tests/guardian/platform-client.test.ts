@@ -68,14 +68,19 @@ describe("platform client", () => {
 
   it("sends a validated message and returns its status", async () => {
     const { client, fetchImpl } = clientWith(() => jsonResponse({ status: "stored" }));
-    const status = await client.sendMessage({ clerkUserId: USER, incidentId: "inc-1", text: "We are on it." });
+    const status = await client.sendMessage({ clerkUserId: USER, incidentId: "inc-1", text: "We are on it.", surface: "pre_vps" });
     expect(status).toBe("stored");
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(String(url)).toBe("https://platform.internal/internal/guardian/messages");
     expect(init!.method).toBe("POST");
-    expect(JSON.parse(String(init!.body))).toEqual({ clerkUserId: USER, incidentId: "inc-1", text: "We are on it." });
-    await expect(client.sendMessage({ clerkUserId: "bad", incidentId: "inc-1", text: "x" })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(JSON.parse(String(init!.body))).toEqual({ clerkUserId: USER, incidentId: "inc-1", text: "We are on it.", surface: "pre_vps" });
+    await expect(client.sendMessage({ clerkUserId: "bad", incidentId: "inc-1", text: "x", surface: "vps" })).rejects.toMatchObject({ kind: "invalid_request" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts the platform's surface_mismatch answer", async () => {
+    const { client } = clientWith(() => jsonResponse({ status: "surface_mismatch" }));
+    expect(await client.sendMessage({ clerkUserId: USER, incidentId: "inc-1", text: "Hi", surface: "vps" })).toBe("surface_mismatch");
   });
 
   it("refuses an invalid cursor before calling the platform", async () => {

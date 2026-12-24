@@ -15,7 +15,8 @@ import { runGuardianMigrations } from "./migrations.js";
 import { createPlatformClient } from "./platform-client.js";
 import { createTriageQueue } from "./queue.js";
 import { runShutdown } from "./shutdown.js";
-import { createSignalBuffer, type GuardianSignal } from "./signals.js";
+import { createSignalRouter } from "./signal-router.js";
+import { createSignalBuffer } from "./signals.js";
 import { createSlackClient } from "./slack.js";
 
 const RETRY_SWEEP_MS = 60_000;
@@ -70,11 +71,7 @@ async function main(): Promise<void> {
   }, RETRY_SWEEP_MS);
   retryTimer.unref();
   timers.add(retryTimer);
-  const onSignal = (signal: GuardianSignal) => {
-    signals.add(signal);
-    triage.enqueue(signal);
-    detector?.onSignal(signal);
-  };
+  const onSignal = createSignalRouter({ buffer: signals, triage, detector: () => detector });
   detector = runDetectorLoop({ platform, sink: onSignal });
   const app = createGuardianApp({
     ingest: {

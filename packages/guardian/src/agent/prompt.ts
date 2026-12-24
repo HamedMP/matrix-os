@@ -40,6 +40,7 @@ function signalRow(signal: GuardianSignal): Record<string, unknown> {
     source: signal.source,
     trust: signal.trust === "server" ? "server" : "client (unverified)",
     errorClass: capText(signal.errorClass, ERROR_CLASS_MAX_CHARS),
+    severity: signal.severity,
     phase: capText(signal.phase, 64) || undefined,
     at: capText(signal.at, 64),
     evidence: signal.evidence.slice(0, MAX_EVIDENCE_PER_SIGNAL).map(item => ({

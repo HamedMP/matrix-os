@@ -11,7 +11,7 @@ import {
 } from '../../packages/platform/src/guardian/internal-routes.js';
 import { deliverGuardianMessageToVps } from '../../packages/platform/src/guardian/vps-delivery.js';
 import { startGuardianPurgeTimer } from '../../packages/platform/src/guardian/purge-timer.js';
-import { buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from '../../packages/platform/src/platform-token.js';
 import { verifyGuardianMessageProof } from '../../packages/gateway/src/guardian/proof.js';
 
 /** The proof must verify with the gateway's own checker over the exact body sent. */
@@ -130,6 +130,17 @@ describe('platform/guardian internal routes', () => {
       expect(res.status).toBe(401);
     });
 
+    it("awaits an asynchronous runtime-bearer check: an owned machine's token passes, a refused one gets 401", async () => {
+      const app = routes({ verifyInternalToken: async (handle, token) => token === `owned-${handle}` });
+      const send = (token: string) => app.request('/internal/guardian/incidents', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-matrix-handle': 'alice', authorization: `Bearer ${token}` },
+        body: JSON.stringify(incidentBody()),
+      });
+      expect((await send('token-for-alice')).status).toBe(401);
+      expect((await send('owned-alice')).status).toBe(200);
+    });
+
     it('keeps VPS routes working without the service token', async () => {
       const res = await vpsPost(routes({ serviceToken: undefined }), '/internal/guardian/incidents', incidentBody());
       expect(res.status).toBe(200);
@@ -173,6 +184,8 @@ describe('platform/guardian internal routes', () => {
       expect(res.status).toBe(200);
       const body = await res.json() as { rules: Array<{ phase: string; maxDurationSeconds: number }> };
       expect(body.rules).toContainEqual({ phase: 'provisioning', maxDurationSeconds: 900, severity: 'warning' });
+      // Disabled until the fleet runs a gateway that reports first chats (R38).
+      expect(body.rules.map(rule => rule.phase)).not.toContain('ready_without_chat');
     });
 
     it('pages incidents and rejects out-of-range cursors with 422', async () => {
@@ -251,7 +264,7 @@ describe('platform/guardian internal routes', () => {
 
   describe('POST /internal/guardian/messages on metal', () => {
     const send = (app: ReturnType<typeof routes>, incidentId: string) =>
-      central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text: 'Hello' }) });
+      central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text: 'Hello', surface: 'vps' }) });
     const metalMachine = async (status: string) => {
       await createMetalHostsRepository(db.kysely).upsert({
         id: 'host-1', name: 'host-1', apiUrl: 'https://metal-host-1.example:8443', ingressHost: 'metal-host-1.example',
@@ -324,8 +337,10 @@ describe('platform/guardian internal routes', () => {
   });
 
   describe('POST /internal/guardian/messages', () => {
-    const send = (app: ReturnType<typeof routes>, incidentId: string, text = 'Your computer is still starting.') =>
-      central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text }) });
+    const send = (
+      app: ReturnType<typeof routes>, incidentId: string, text = 'Your computer is still starting.', surface: 'pre_vps' | 'vps' = 'pre_vps',
+    ) => central(app, '/internal/guardian/messages', { method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId, text, surface }) });
+    const messageRows = () => db.executor.selectFrom('onboarding_guardian_messages').selectAll().execute();
 
     beforeEach(async () => { await ensureGuardianState(db, { clerkUserId: USER, now: NOW, handle: 'alice' }); });
 
@@ -347,9 +362,32 @@ describe('platform/guardian internal routes', () => {
 
     it('returns inactive for a user without guardian state', async () => {
       const res = await central(routes(), '/internal/guardian/messages', {
-        method: 'POST', body: JSON.stringify({ clerkUserId: OTHER, incidentId: 'inc-1', text: 'Hi' }),
+        method: 'POST', body: JSON.stringify({ clerkUserId: OTHER, incidentId: 'inc-1', text: 'Hi', surface: 'pre_vps' }),
       });
       expect(await res.json()).toEqual({ status: 'inactive' });
+    });
+
+    it('answers surface_mismatch without reserving when central gated on the VPS surface but there is no running VPS', async () => {
+      expect(await (await send(routes(), 'inc-1', 'Hi', 'vps')).json()).toEqual({ status: 'surface_mismatch' });
+      expect(await messageRows()).toEqual([]);
+      expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
+    });
+
+    it('refuses text outside the shared ASCII allowlist with a generic 422 and reserves nothing', async () => {
+      for (const text of ['Caf\u00e9 is open', '\u0430pp is ready', 'Hel\u200blo', 'a\tb', 'Done \u{1F600}']) {
+        const res = await send(routes(), 'inc-1', text);
+        expect(res.status).toBe(422);
+        expect(await res.json()).toEqual({ error: 'Invalid request' });
+      }
+      expect(await messageRows()).toEqual([]);
+      expect(await (await send(routes(), 'inc-2', 'It’s “starting” – almost done…')).json()).toEqual({ status: 'stored' });
+    });
+
+    it('rejects a request without a surface', async () => {
+      const res = await central(routes(), '/internal/guardian/messages', {
+        method: 'POST', body: JSON.stringify({ clerkUserId: USER, incidentId: 'inc-1', text: 'Hi' }),
+      });
+      expect(res.status).toBe(422);
     });
 
     it('rejects an oversized or malformed body', async () => {
@@ -367,9 +405,18 @@ describe('platform/guardian internal routes', () => {
         });
       });
 
+      it('answers surface_mismatch without reserving or calling the VPS when central gated on the pre-VPS surface', async () => {
+        // e.g. a lapsed entitlement: plan_required, yet the old VPS still runs.
+        const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+        expect(await (await send(routes({ fetchImpl }), 'inc-1', 'Hi', 'pre_vps')).json()).toEqual({ status: 'surface_mismatch' });
+        expect(fetchImpl).not.toHaveBeenCalled();
+        expect(await messageRows()).toEqual([]);
+        expect((await getGuardianState(db, USER))?.messagesToday).toBe(0);
+      });
+
       it('delivers through the gateway with the platform proof', async () => {
         const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
-        const res = await send(routes({ fetchImpl }), 'inc-1');
+        const res = await send(routes({ fetchImpl }), 'inc-1', 'Your computer is still starting.', 'vps');
         expect(await res.json()).toEqual({ status: 'delivered' });
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -387,7 +434,7 @@ describe('platform/guardian internal routes', () => {
 
       it('maps a VPS 409 to vps_refused and still counts the reservation', async () => {
         const fetchImpl = vi.fn(async () => new Response(null, { status: 409 }));
-        const res = await send(routes({ fetchImpl }), 'inc-1');
+        const res = await send(routes({ fetchImpl }), 'inc-1', 'Hi', 'vps');
         expect(await res.json()).toEqual({ status: 'vps_refused' });
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
@@ -396,13 +443,13 @@ describe('platform/guardian internal routes', () => {
         const fetchImpl = vi.fn(async () => new Response('{"error":"runtime_asleep"}', {
           status: 503, headers: { 'x-matrix-ingress-error': 'runtime_asleep', 'content-type': 'application/json' },
         }));
-        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_delivery_failed' });
+        expect(await (await send(routes({ fetchImpl }), 'inc-1', 'Hi', 'vps')).json()).toEqual({ status: 'vps_delivery_failed' });
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
 
       it('maps a network failure after reserving to vps_delivery_failed and still counts the reservation', async () => {
         const fetchImpl = vi.fn(async () => { throw new TypeError('fetch failed'); });
-        expect(await (await send(routes({ fetchImpl }), 'inc-1')).json()).toEqual({ status: 'vps_delivery_failed' });
+        expect(await (await send(routes({ fetchImpl }), 'inc-1', 'Hi', 'vps')).json()).toEqual({ status: 'vps_delivery_failed' });
         expect((await getGuardianState(db, USER))?.messagesToday).toBe(1);
       });
     });
@@ -411,10 +458,26 @@ describe('platform/guardian internal routes', () => {
 
 describe('deliverGuardianMessageToVps', () => {
   const message = { id: `gmsg_${'a'.repeat(32)}`, incidentId: 'inc-1', text: 'Hello' };
+  const ALICE_MACHINE = { handle: 'alice', machineId: 'machine-alice', runtimeSlot: 'primary', substrate: 'vps' };
+
+  it("signs with an owned machine's own runtime token, which its gateway holds as UPGRADE_TOKEN", async () => {
+    const owned = { handle: 'alice', machineId: 'machine-owned', runtimeSlot: 'owned-1', substrate: 'owned', runtimeTokenEpoch: 2 };
+    const ownedToken = buildOwnedMachineVerificationToken(owned, PLATFORM_SECRET, 2);
+    const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+    expect(await deliverGuardianMessageToVps({
+      machine: owned, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message,
+      platformSecret: PLATFORM_SECRET, fetchImpl: fetchImpl as unknown as typeof fetch,
+    })).toBe('delivered');
+    const init = fetchImpl.mock.calls[0]![1];
+    const headers = new Headers(init.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${ownedToken}`);
+    expect(verifyGuardianMessageProof({ header: headers.get('x-matrix-guardian-proof') ?? undefined, key: ownedToken,
+      rawBody: new TextEncoder().encode(String(init.body)), nowMs: Date.now() })).toBe(true);
+  });
 
   it('maps statuses to delivered, refused and unreachable', async () => {
     const call = (status: number) => deliverGuardianMessageToVps({
-      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: PLATFORM_SECRET,
+      machine: ALICE_MACHINE, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: PLATFORM_SECRET,
       fetchImpl: async () => new Response(null, { status }),
     });
     expect(await call(200)).toBe('delivered');
@@ -425,7 +488,7 @@ describe('deliverGuardianMessageToVps', () => {
   it('does not call out without a platform secret', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
     expect(await deliverGuardianMessageToVps({
-      handle: 'alice', upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: '', fetchImpl,
+      machine: ALICE_MACHINE, upstream: { url: 'https://203.0.113.10:443/api/guardian/message', hostHeader: 'alice.matrix-os.com' }, message, platformSecret: '', fetchImpl,
     })).toBe('unreachable');
     expect(fetchImpl).not.toHaveBeenCalled();
   });

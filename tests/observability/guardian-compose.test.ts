@@ -116,4 +116,13 @@ describe("guardian ops compose wiring", () => {
     const dirs = new Set(patches.map(path => path.split("/")[0]));
     for (const dir of dirs) expect(deps).toMatch(new RegExp(`^COPY ${dir} ${dir}\\s*$`, "m"));
   });
+
+  it("ships the env template with automatic send off and the Pub/Sub push account pinned", async () => {
+    // Fault: copying the template to production would start messaging users
+    // before the Hamed-gated checklist, or accept any Google-signed push token.
+    const env = await readFile("distro/observability/guardian.env.example", "utf8");
+    expect(env).toMatch(/^GUARDIAN_AUTOSEND_PRE_VPS=0$/m);
+    expect(env).toMatch(/^GUARDIAN_AUTOSEND_VPS=0$/m);
+    expect(env).toMatch(/^PUBSUB_SERVICE_ACCOUNT_EMAIL=\S+@\S+$/m);
+  });
 });

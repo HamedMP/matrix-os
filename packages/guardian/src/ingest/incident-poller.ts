@@ -49,6 +49,8 @@ export function incidentToSignal(incident: GuardianIncidentRecord): GuardianSign
     trust: "server",
     clerkUserId: incident.clerkUserId,
     errorClass: sanitizeErrorClass(incident.errorClass),
+    // VPS incidents and stalls are failures by definition, so both may start triage.
+    severity: "warning",
     at: safeTimestamp(incident.payload.at, new Date(incident.receivedAt)),
     evidence: [{ kind: "guardian_incident", ref: incident.id }],
   };
