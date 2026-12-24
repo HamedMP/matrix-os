@@ -42,11 +42,14 @@ export function useArchivedChats(query: string) {
   ), [pages, pending]);
   const hasMore = archived.hasNextPage && (pages?.length ?? 0) < MAX_ARCHIVED_PAGES;
   const { fetchNextPage } = archived;
+  // An empty answer kept from an earlier visit may miss what was archived since,
+  // so it does not count until this visit's own read is done.
+  const isUnconfirmed = chats.length === 0 && archived.isFetching && !archived.isFetchedAfterMount;
 
   return {
     chats,
     hasMore,
-    isPending: gateway.isComputerPending || (gateway.ready && archived.isPending),
+    isPending: gateway.isComputerPending || (gateway.ready && (archived.isPending || isUnconfirmed)),
     /** The first page could not be loaded; a failed further page is `isLoadMoreError`. */
     isError: gateway.isComputerError || archived.isLoadingError,
     /** Fetches the next page, if there is one. Never rejects; a failure shows as `isLoadMoreError`. */
