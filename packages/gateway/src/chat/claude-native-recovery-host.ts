@@ -41,7 +41,8 @@ export function createClaudeNativeRecoveryHost(options: Pick<NativeScheduledAdmi
       if (signal.aborted) return null;
       const launch = await options.adapter.prepareNativeRecovery({
         owner, run: source.run, state: source.adapterState.state, sessionId: checkpoint.sessionId,
-        executionRoot: root?.primaryWorkspaceRoot, expectedSourceFingerprint: checkpoint.sourceFingerprint, signal,
+        executionRoot: root?.primaryWorkspaceRoot, ...(root?.projectSlug ? { projectSlug: root.projectSlug } : {}),
+        expectedSourceFingerprint: checkpoint.sourceFingerprint, signal,
       });
       if (signal.aborted || !launch || launch.sourceFingerprint !== checkpoint.sourceFingerprint
         || launch.sessionId !== checkpoint.sessionId) return null;
