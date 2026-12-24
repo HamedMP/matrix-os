@@ -50,6 +50,7 @@ interface WebDesktopSurfaceProps {
   onActivateWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
   onShowDesktop: () => void;
+  onOpenStudio?: () => void;
   onToggleFullscreen: (id: string) => void;
   children?: ReactNode;
   desktopIcons?: DesktopIconPlacement[];
@@ -307,6 +308,7 @@ export function WebDesktopSurface({
   onActivateWindow,
   onCloseWindow,
   onShowDesktop,
+  onOpenStudio,
   onToggleFullscreen,
   children,
   desktopIcons,
@@ -399,6 +401,7 @@ export function WebDesktopSurface({
         onActivateWindow={onActivateWindow}
         onCloseWindow={onCloseWindow}
         onShowDesktop={onShowDesktop}
+        onOpenStudio={onOpenStudio}
         onToggleFullscreen={onToggleFullscreen}
         leadingAction={headerLeadingAction}
         rightActions={headerActions}

@@ -1,4 +1,5 @@
 export * from "#notifications";
+export * from "#computer-binding-target";
 export * from "#messaging-origin";
 export * from "#preview-pair";
 import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
@@ -1448,7 +1449,6 @@ export {
   osViewIconUrlForApp,
   normalizeOsViewDesktopAppPath,
   normalizeOsViewDesktopIcons,
-  otherOsViewMode,
   createDefaultOsViewDocument,
   createDefaultOsViewDesktopIcons,
   mergeOsViewStatePatch,

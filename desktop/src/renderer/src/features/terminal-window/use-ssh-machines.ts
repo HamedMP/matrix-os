@@ -3,7 +3,7 @@
 // and every few seconds while a machine is still connecting.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, onEvent } from "../../lib/operator";
-import type { LocalMachine, LocalMachineAddFailure, SshOptions, TailscalePeer } from "../../../../shared/local-terminals";
+import { LOCAL_MACHINES_MAX, type LocalMachine, type LocalMachineAddFailure, type SshOptions, type TailscalePeer } from "../../../../shared/local-terminals";
 
 const SETTLING_REFRESH_MS = 5_000;
 // A connected machine can drop, and an unreachable one come back, without anything here noticing.
@@ -59,7 +59,24 @@ export function useSshMachines() {
     } catch (error: unknown) {
       console.warn("[terminal-window] add machine failed:", error instanceof Error ? error.name : "UnknownError");
     }
-    await refresh();
+    if (outcome.ok) {
+      // Main acknowledges only after saving the machine and its SSH settings.
+      // Keep that result visible while the normal inventory refresh settles.
+      const { machine } = outcome;
+      setState(previous => {
+        const machines = previous.status === "ready" ? previous.machines : [];
+        const index = machines.findIndex(row => row.name === machine.name);
+        // Unranked native Spaces follow this order for Ctrl+digit. Replace in
+        // place, or put a new acknowledgement after existing machines.
+        return {
+          status: "ready",
+          machines: index >= 0
+            ? machines.with(index, machine)
+            : [...machines.slice(0, LOCAL_MACHINES_MAX - 1), machine],
+        };
+      });
+      void refresh();
+    } else await refresh();
     return outcome;
   }, [refresh]);
 
