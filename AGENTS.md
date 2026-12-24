@@ -100,7 +100,7 @@ These patterns were identified as recurring defects across 4+ PRs (~317 unresolv
 | `fetch()` has `signal: AbortSignal.timeout(ms)` | §2 (`packages/`, `shell/` `.ts`) |
 | No sync file I/O in request handlers | §5 |
 | Request-principal helpers, not `getUserIdFromContext` | §8 |
-| PR ≤ 50 files and ≤ 3000 additions (lockfile excluded) | §9 `pr-size` (CI `PR Size` job on every PR, docs-only included; default local run) |
+| PR ≤ 50 files and ≤ 3000 additions (lockfile and fully deleted files excluded) | §9 `pr-size` (CI `PR Size` job on every PR, docs-only included; default local run) |
 | Do not grow source files past 2000 lines | §9 `large-file` fails; 1000-2000 lines and test suites warn |
 | `bodyLimit`, Map/Set caps, path validation | warnings only: reviewer judgment |
 
@@ -407,7 +407,7 @@ https://github.com/millionco/react-doctor. CI runs this on the project dirs of c
 
 ### PR Size Limits
 
-- **> 3000 additions or > 50 files**: split the PR
+- **> 3000 additions or > 50 files**: split the PR (fully deleted files do not count)
 - Split along: gateway, platform, sync-client, shell, docs/deploy
 - **Use GitHub native stacks exclusively for dependent PRs.** Follow `docs/dev/stacked-prs.md`: create/adopt layers with `gh stack init` and `gh stack add`, commit explicit paths with Git, rebase descendants with `gh stack rebase`, publish with `gh stack submit`, and merge with `gh stack merge`. Link the shared Linear ticket and native GitHub stack in every layer. A standalone change remains one ordinary GitHub PR.
 - Require authenticated `gh` and the official `github/gh-stack` extension. If unavailable, report the setup blocker; do not switch stack tools or flatten dependencies. Adopt existing ordered PRs with `gh stack link` after verifying their heads, bases and ownership; preserve all unreviewed work.

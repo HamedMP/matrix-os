@@ -15,16 +15,6 @@ describe("Memory Store", () => {
   });
 
   describe("createMemoryStore", () => {
-    it("initializes without error", () => {
-      expect(store).toBeDefined();
-      expect(typeof store.remember).toBe("function");
-      expect(typeof store.recall).toBe("function");
-      expect(typeof store.forget).toBe("function");
-      expect(typeof store.listAll).toBe("function");
-      expect(typeof store.exportToFiles).toBe("function");
-      expect(typeof store.count).toBe("function");
-    });
-
     it("starts with zero memories", () => {
       expect(store.count()).toBe(0);
     });

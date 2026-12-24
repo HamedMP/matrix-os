@@ -11,6 +11,9 @@ import { pathToFileURL } from "node:url";
 export const POOL_LABEL = "matrix-ci";
 export const HOSTED_LABEL = "ubuntu-latest";
 export const BROWSER_HOSTED_LABEL = "ubuntu-24.04";
+// The pool has four slots, so more shards would only queue there. Hosted jobs run side by side.
+const POOL_UNIT_SHARDS = 4;
+const HOSTED_UNIT_SHARDS = 8;
 const MIN_IDLE_SLOTS = 1;
 const MAX_HEARTBEAT_AGE_SECONDS = 180;
 const MAX_CLOCK_SKEW_SECONDS = 60;
@@ -28,6 +31,10 @@ export function selectPoolRunner({ heartbeat, now, eventName, headRepository, re
   const age = now - Number(match[1]);
   if (age > MAX_HEARTBEAT_AGE_SECONDS || age < -MAX_CLOCK_SKEW_SECONDS) return HOSTED_LABEL;
   return Number(match[2]) >= MIN_IDLE_SLOTS ? POOL_LABEL : HOSTED_LABEL;
+}
+
+export function unitShards(runner) {
+  return Array.from({ length: runner === POOL_LABEL ? POOL_UNIT_SHARDS : HOSTED_UNIT_SHARDS }, (_, index) => index + 1);
 }
 
 // When the run attempt started (unix seconds), or `now` when that is unknown;
@@ -70,5 +77,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   });
   const browserRunner = runner === POOL_LABEL ? POOL_LABEL : BROWSER_HOSTED_LABEL;
   console.log(`Unit/pattern jobs: ${runner}; browser jobs: ${browserRunner} (pool heartbeat: ${process.env.POOL_HEARTBEAT || "none"}, read at ${readAt}, ${now - readAt}s before selection).`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `source_runner=${runner}\nbrowser_runner=${browserRunner}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `source_runner=${runner}\nbrowser_runner=${browserRunner}\nunit_shards=${JSON.stringify(unitShards(runner))}\n`);
 }

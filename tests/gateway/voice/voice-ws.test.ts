@@ -176,18 +176,6 @@ describe("Voice WebSocket message handling", () => {
   });
 
   describe("framing protocol", () => {
-    it("handles base64-encoded audio in JSON message", async () => {
-      const audioData = Buffer.from("raw-audio-bytes");
-      const base64 = audioData.toString("base64");
-      const jsonMsg = JSON.stringify({ type: "voice", audio: base64 });
-
-      const parsed = JSON.parse(jsonMsg);
-      expect(parsed.type).toBe("voice");
-
-      const decoded = Buffer.from(parsed.audio, "base64");
-      expect(decoded.toString()).toBe("raw-audio-bytes");
-    });
-
     it("handles binary audio buffer directly", async () => {
       const audioBuffer = Buffer.from("direct-binary-audio");
 

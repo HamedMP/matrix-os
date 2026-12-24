@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { HOSTED_LABEL, POOL_LABEL, heartbeatReadAt, selectPoolRunner } from "../../scripts/ci/select-runner.mjs";
+import { HOSTED_LABEL, POOL_LABEL, heartbeatReadAt, selectPoolRunner, unitShards } from "../../scripts/ci/select-runner.mjs";
 
 const now = 1_800_000_000;
 const fresh = (idle: number, age = 30) => `${now - age} ${idle}`;
@@ -75,6 +75,18 @@ describe("source runner selection", () => {
     expect(readAt).toBe(now);
   });
 
+  // The pool has four slots, so more shards would only queue there. Hosted jobs run side by side.
+  it("splits unit tests to fit the runner that was selected", () => {
+    expect(unitShards(POOL_LABEL)).toEqual([1, 2, 3, 4]);
+    expect(unitShards(HOSTED_LABEL)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    const workflow = parse(readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"));
+    expect(workflow.jobs.changes.outputs.unit_shards).toBe("${{ steps.runner.outputs.unit_shards || '[1,2,3,4]' }}");
+    expect(workflow.jobs.unit.strategy.matrix.shard).toBe("${{ fromJSON(needs.changes.outputs.unit_shards || '[1,2,3,4]') }}");
+    const test = workflow.jobs.unit.steps.find((s: { run?: string }) => s.run?.includes("bun run test -- --shard="));
+    expect(test.run).toContain("--shard=${{ matrix.shard }}/$UNIT_SHARD_TOTAL ");
+    expect(test.env.UNIT_SHARD_TOTAL).toBe("${{ strategy.job-total }}");
+  });
+
   it("routes unit, pattern and browser jobs through the same trusted-source decision", () => {
     const workflow = parse(readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"));
     // Mobile Tests calls mobile-tests.yml, which runs on hosted ubuntu-latest, so it has no runs-on here.
@@ -106,21 +118,21 @@ describe("source runner selection", () => {
 // is an apt dependency install before any assertions, not browser test behavior.
 const temporary: string[] = [];
 afterEach(() => temporary.splice(0).forEach(path => rmSync(path, { recursive: true, force: true })));
-function runStep(command: string, environment: string) {
+function runStep(command: string, environment: string, extra: Record<string, string> = {}, failing = "") {
   const path = mkdtempSync(join(tmpdir(), "ci-system-deps-"));
   temporary.push(path);
   const log = join(path, "calls");
   for (const name of ["rg", "sudo", "pnpm"]) {
     const executable = join(path, name);
-    writeFileSync(executable, `#!/bin/bash\nprintf '%s\\n' '${name}'" $*" >> "$CI_COMMAND_LOG"\n`);
+    writeFileSync(executable, `#!/bin/bash\nprintf '%s\\n' '${name}'" $*" >> "$CI_COMMAND_LOG"\n${name === failing ? "exit 1\n" : ""}`);
     chmodSync(executable, 0o755);
   }
   const result = spawnSync("bash", ["-e", "-c", command], {
-    env: { ...process.env, PATH: `${path}:${process.env.PATH}`, CI_COMMAND_LOG: log, RUNNER_ENVIRONMENT: environment },
+    env: { ...process.env, PATH: `${path}:${process.env.PATH}`, CI_COMMAND_LOG: log, RUNNER_ENVIRONMENT: environment, ...extra },
     encoding: "utf8", timeout: 10_000,
   });
   expect(result.status, result.stderr).toBe(0);
-  return readFileSync(log, "utf8").trim().split("\n");
+  return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 }
 
 describe("prepared CI image dependency setup", () => {
@@ -129,8 +141,8 @@ describe("prepared CI image dependency setup", () => {
     expect(workflow.jobs.e2e.env.PLAYWRIGHT_CHROMIUM_CHANNEL).toBe("chromium");
   });
   it.each([
-    ["pull_request", "source_runner=matrix-ci\nbrowser_runner=matrix-ci\n"],
-    ["workflow_dispatch", "source_runner=ubuntu-latest\nbrowser_runner=ubuntu-24.04\n"],
+    ["pull_request", "source_runner=matrix-ci\nbrowser_runner=matrix-ci\nunit_shards=[1,2,3,4]\n"],
+    ["workflow_dispatch", "source_runner=ubuntu-latest\nbrowser_runner=ubuntu-24.04\nunit_shards=[1,2,3,4,5,6,7,8]\n"],
   ])("emits the workflow's actual runner outputs for %s", (event, expected) => {
     const path = mkdtempSync(join(tmpdir(), "ci-runner-output-"));
     temporary.push(path);
@@ -147,6 +159,24 @@ describe("prepared CI image dependency setup", () => {
   it.each(["patterns", "unit"])("%s uses installed ripgrep without contacting apt", job => {
     const step = workflow.jobs[job].steps.find((s: { name?: string }) => s.name?.startsWith("Install ripgrep"));
     expect(runStep(step.run, "self-hosted")).toEqual(["rg --version"]);
+  });
+  // Unit suites on the native fixture run about five times faster than on PGlite.
+  it.each([
+    { environment: "github-hosted", failing: "", native: true },
+    { environment: "github-hosted", failing: "sudo", native: false },
+    { environment: "self-hosted", failing: "", native: false },
+  ])("points unit fixtures at PostgreSQL only when it started ($environment, failing: '$failing')", ({ environment, failing, native }) => {
+    const steps = workflow.jobs.unit.steps as { name?: string; run?: string }[];
+    const start = steps.findIndex(s => s.name === "Start PostgreSQL for platform fixtures");
+    expect(start).toBeLessThan(steps.findIndex(s => s.run?.includes("bun run test -- --shard=")));
+    const path = mkdtempSync(join(tmpdir(), "ci-native-postgres-"));
+    temporary.push(path);
+    const githubEnv = join(path, "env");
+    writeFileSync(githubEnv, "");
+    const calls = runStep(steps[start].run!, environment, { GITHUB_ENV: githubEnv }, failing);
+    expect(calls.length > 0).toBe(environment === "github-hosted");
+    expect(readFileSync(githubEnv, "utf8")).toBe(native
+      ? "MATRIX_PLATFORM_FIXTURE_POSTGRES_URL=postgresql://matrix_ci_fixture:matrix_fixture@127.0.0.1:5432/matrix_ci_platform_fixture_admin\n" : "");
   });
   it.each(["self-hosted", "github-hosted"])("installs both Chromium revisions on %s with the right dependency boundary", environment => {
     const commands = workflow.jobs.e2e.steps.filter((s: { run?: string }) => s.run?.includes("playwright install"));

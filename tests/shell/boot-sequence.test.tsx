@@ -566,7 +566,8 @@ describe("BootSequence", () => {
 
     expect(await screen.findByText("Building your Matrix computer", {}, { timeout: 8_000 })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/journey")).length).toBeGreaterThan(1);
+    // The chooser shows the building state before it asks for the journey again.
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/journey")).length).toBeGreaterThan(1));
   });
 
   it("accepts only a recognized provisioning conflict before passive reconciliation", async () => {

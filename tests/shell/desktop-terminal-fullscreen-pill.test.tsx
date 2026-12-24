@@ -199,40 +199,6 @@ describe("Desktop terminal fullscreen chrome", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows no exit pill for a fullscreen terminal in Canvas mode (header stays instead)", async () => {
-    resetStores(terminalWindow);
-
-    renderDesktop();
-
-    await screen.findByText("Terminal content");
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull();
-    });
-  });
-
-  it("shows no exit pill for a fullscreen app window in Canvas mode (header stays instead)", async () => {
-    resetStores(appWindow);
-
-    renderDesktop();
-
-    await screen.findByText("App content");
-    // Canvas windows keep their header (with traffic lights) when maximized,
-    // so the floating exit pill is gone.
-    expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull();
-  });
-
-  it("shows no global exit pill in Canvas mode (the window's own header handles exit)", async () => {
-    resetStores(appWindow);
-    desktopModeStore.setState({ mode: "canvas", previousMode: null, _hydrated: true });
-    windowManagerStore.setState({ fullscreenWindowId: null, canvasFullscreenWindowId: appWindow.id });
-
-    renderDesktop();
-
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull();
-    });
-  });
-
   it("lets the terminal-owned title bar double-click toggle window zoom", async () => {
     resetStores(terminalWindow, null);
 

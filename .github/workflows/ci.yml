@@ -50,6 +50,7 @@ jobs:
       # Prepared pool image avoids apt mirrors for unit, pattern and browser jobs.
       source_runner: ${{ steps.runner.outputs.source_runner || 'ubuntu-latest' }}
       browser_runner: ${{ steps.runner.outputs.browser_runner || 'ubuntu-24.04' }}
+      unit_shards: ${{ steps.runner.outputs.unit_shards || '[1,2,3,4]' }}
     steps:
       - name: Checkout with bounded retry
         env:
@@ -510,7 +511,7 @@ jobs:
         run: pnpm exec vitest run tests/scripts/agent-sdk-real-runtime-spike.test.ts
 
   unit:
-    name: Unit Tests (${{ matrix.shard }}/4)
+    name: Unit Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ${{ needs.changes.outputs.source_runner }}
@@ -522,7 +523,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # Four shards for the pool's four slots, eight on hosted runners.
+        shard: ${{ fromJSON(needs.changes.outputs.unit_shards || '[1,2,3,4]') }}
     steps:
       - name: Skip expensive CI for docs-only changes
         if: needs.changes.outputs.should_run != 'true'
@@ -564,9 +566,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: needs.changes.outputs.should_run == 'true'
 
+      # Suites on the native platform fixture run about five times faster on PostgreSQL than on PGlite.
+      # Hosted images ship a stopped server; the pool image has none and keeps the PGlite fallback.
+      - name: Start PostgreSQL for platform fixtures
+        if: needs.changes.outputs.should_run == 'true'
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then
+            echo "The pool image has no PostgreSQL server; platform fixtures use PGlite."
+            exit 0
+          fi
+          url=postgresql://matrix_ci_fixture:matrix_fixture@127.0.0.1:5432/matrix_ci_platform_fixture_admin
+          if sudo systemctl start postgresql.service \
+            && sudo -u postgres psql -v ON_ERROR_STOP=1 \
+              -c "CREATE ROLE matrix_ci_fixture SUPERUSER LOGIN PASSWORD 'matrix_fixture'" \
+              -c "CREATE DATABASE matrix_ci_platform_fixture_admin OWNER matrix_ci_fixture" \
+              -c "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET full_page_writes = off" \
+              -c "ALTER SYSTEM SET synchronous_commit = off" \
+            && sudo systemctl restart postgresql.service \
+            && sudo -u postgres psql "$url" -c "SELECT 1"; then
+            echo "MATRIX_PLATFORM_FIXTURE_POSTGRES_URL=$url" >> "$GITHUB_ENV"
+          else
+            echo "::warning::PostgreSQL did not start; platform fixtures fall back to slower PGlite."
+          fi
 
-      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
+      # The excluded suites need the fixture URL but run in the Collaboration PostgreSQL lane.
+      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/$UNIT_SHARD_TOTAL --exclude 'tests/gateway/google-data/provenance/**' --exclude tests/gateway/google-broker-collection-startup.test.ts --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
         env:
+          UNIT_SHARD_TOTAL: ${{ strategy.job-total }}
           UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
           # One worker per two CPUs on both: 4 on a pool slot's 8 CPUs, 2 on a hosted runner's 4 vCPUs.
           # Six starved customer-vps-runtime-loader's gateway build past its 120s limit on the pool.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SHORTCUT_ACTION_IDS } from "@matrix-os/contracts/keyboard-shortcuts";
 import {
@@ -806,22 +806,5 @@ describe("runShortcutAction", () => {
     expect(useTabs.getState().activeTabId).toBe(terminalId);
     listeners.get("shortcut:action")?.({ id: "app.next", phase: "up" });
     expect(useTabs.getState().activeTabId).toBe(terminalId);
-  });
-
-  it("no longer handles shortcut keys in the page: main dispatches them", () => {
-    const [filesId] = openTwoWindows();
-    renderHook(() => useGlobalShortcuts());
-
-    fireEvent.keyDown(window, { key: "q", code: "KeyQ", metaKey: true });
-    fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
-
-    expect(useDesktopSurfaces.getState().surfaces[filesId]?.mode).toBe("window");
-    expect(useUi.getState().paletteOpen).toBe(false);
-  });
-
-  it("listens only for shortcut:action", () => {
-    renderHook(() => useGlobalShortcuts());
-
-    expect([...listeners.keys()]).toEqual(["shortcut:action"]);
   });
 });

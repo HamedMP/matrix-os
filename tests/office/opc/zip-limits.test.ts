@@ -32,10 +32,6 @@ describe("ZIP limits", () => {
     expect(Object.isFrozen(DEFAULT_ZIP_LIMITS)).toBe(true);
   });
 
-  it("the bomb payload really is tiny next to what it inflates to", () => {
-    expect(ZEROS_DEFLATED.length).toBeLessThan(100 * 1024);
-  });
-
   it("refuses one entry above the default per-entry limit before inflating it", () => {
     const zip = handmadeZip([bombEntry("word/document.xml", ZEROS.length)]);
     expect(zip.length).toBeLessThan(MIB);

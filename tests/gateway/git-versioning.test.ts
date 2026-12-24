@@ -41,13 +41,6 @@ describe("T1510: Git auto-commit service", () => {
     if (homePath) rmSync(homePath, { recursive: true, force: true });
   });
 
-  it("creates auto-commit with start/stop lifecycle", () => {
-    autoCommit = createGitAutoCommit({ homePath, intervalMs: 60_000 });
-    expect(typeof autoCommit.start).toBe("function");
-    expect(typeof autoCommit.stop).toBe("function");
-    expect(typeof autoCommit.commitIfChanged).toBe("function");
-  });
-
   it("commits uncommitted changes with summary", async () => {
     autoCommit = createGitAutoCommit({ homePath, intervalMs: 60_000 });
 

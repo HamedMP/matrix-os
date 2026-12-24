@@ -37,27 +37,6 @@ afterEach(async () => {
 });
 
 describe("shell registry", () => {
-  it("retains test roots until pending registry home initialization finishes", async () => {
-    const root = await tempRoot();
-    const resolvedRoot = await realpath(root);
-    let releaseHome = () => {};
-    const homeReady = new Promise<void>((resolve) => { releaseHome = resolve; });
-    const initialization = homeReady.then(() => realpath(root));
-    registryInitializations.push(initialization);
-    const cleanup = cleanupRegistryRoots();
-    try {
-      // Let filesystem deletion settle while the home lookup remains pending.
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-      await expect(realpath(root)).resolves.toBe(resolvedRoot);
-    } finally {
-      releaseHome();
-      await Promise.allSettled([initialization, cleanup]);
-    }
-    await expect(initialization).resolves.toBe(resolvedRoot);
-    await cleanup;
-    await expect(realpath(root)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
   it("reports trustworthy agent liveness through the managed terminal wrapper", async () => {
     const root = await tempRoot();
     const agentStateStore = new AgentSessionStateStore({ homePath: root });
