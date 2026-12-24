@@ -34,9 +34,21 @@ export function isHermesTerminalOption(option: ProviderWorkflowConnectionOption 
     && option.executionKind === "native" && option.availability === "available";
 }
 
+/** Antigravity's only connection: its own CLI's Google sign-in in Terminal. */
+export function isAntigravityGoogleOption(option: ProviderWorkflowConnectionOption | null | undefined): boolean {
+  return option?.id === "google_terminal" && option.providerId === "google"
+    && option.authKind === "subscription" && option.method === "terminal" && option.billingKind === "subscription"
+    && option.executionKind === "native" && option.availability === "available";
+}
+
 /** Saved accounts and Matrix AI grants cannot advertise native login. */
 export function managedConnectionCapability(capability: ProviderWorkflowUICapability): ProviderWorkflowUICapability {
   if (capability.harness === "claude") return capability;
+  if (capability.harness === "antigravity") {
+    const terminal = capability.installState === "installed" && capability.loginMethods.includes("terminal");
+    const options = capability.connectionOptions?.filter(option => terminal && isAntigravityGoogleOption(option));
+    return {...capability, loginMethods: options?.length ? ["terminal"] : [], apiKeyProviders: [], ...(options ? {connectionOptions: options} : {})};
+  }
   if (capability.harness === "hermes") {
     const terminal = capability.installState === "installed" && capability.loginMethods.includes("terminal");
     const options = capability.connectionOptions?.filter(option => option.authKind === "api_key" || terminal && isHermesTerminalOption(option));

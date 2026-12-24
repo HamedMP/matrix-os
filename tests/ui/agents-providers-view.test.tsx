@@ -508,6 +508,56 @@ describe("AgentsProvidersView", () => {
     expect(onMutate).toHaveBeenCalledWith({ type: "set_harness_enabled", harnessInstanceId: "harness_antigravity", enabled: false });
   });
 
+  describe("Antigravity Sign in with Google", () => {
+    const google = { id: "google_terminal", providerId: "google", authKind: "subscription", method: "terminal",
+      billingKind: "subscription", executionKind: "native", availability: "available" } as const;
+    const capability = { harnessInstanceId: "harness_antigravity", harness: "antigravity", displayName: "Antigravity", installState: "installed",
+      loginMethods: ["terminal"], apiKeyProviders: [], install: false, uninstall: false, logs: true, connectionOptions: [google] } as const;
+    const operation = { id: "workflow_antigravity", harnessInstanceId: "harness_antigravity", kind: "login", state: "running",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(), terminalSessionId: "tws_1:tt_1", deviceCode: null, authorizationUrl: null,
+      safeFailure: null, connectionOption: google } as const;
+    const client = () => ({ capabilities: vi.fn().mockResolvedValue([capability]), start: vi.fn(), startConnection: vi.fn().mockResolvedValue(operation),
+      get: vi.fn().mockResolvedValue(operation), cancel: vi.fn(), submitKey: vi.fn(), submitCode: vi.fn(), logs: vi.fn() });
+    async function signIn(view: ReturnType<typeof setup>, workflowClient: ReturnType<typeof client>) {
+      const card = await screen.findByRole("button", { name: /Sign in with Google/ });
+      expect(card).toHaveTextContent("Sign in with your Google account in Terminal");
+      fireEvent.click(card);
+      await waitFor(() => expect(view.props.onOpenTerminal).toHaveBeenCalledWith("tws_1:tt_1"));
+      expect(workflowClient.startConnection).toHaveBeenCalledWith(expect.objectContaining({ harnessInstanceId: "harness_antigravity", optionId: "google_terminal" }), expect.any(AbortSignal));
+      expect(workflowClient.start).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "Continue in Terminal" }));
+      expect(view.props.onOpenTerminal).toHaveBeenCalledTimes(2);
+    }
+
+    it("reaches Sign in with Google from a signed-out agy that has no Settings row yet", async () => {
+      const workflowClient = client();
+      const view = setup({ workflowClient });
+      const coding = await screen.findByRole("region", { name: "Coding agents" });
+      fireEvent.click(await within(coding).findByRole("button", { name: /Antigravity/ }));
+      await signIn(view, workflowClient);
+    });
+
+    it("offers Sign in with Google instead of a generic fallback on a saved signed-out row", async () => {
+      const next = snapshot();
+      const modelId = "antigravity:gemini-4-neon-high";
+      next.configurationHarnessKinds = [...(next.configurationHarnessKinds ?? []), "antigravity"];
+      // Projected exactly as Settings fails a saved row closed while agy is signed out.
+      next.modelProviders.push({ id: "antigravity", displayName: "Antigravity", models: [{ id: modelId, displayName: "Gemini 4 Neon (High)", enabled: true }] });
+      next.accessSources.push({ id: "harness_antigravity", kind: "harness_profile", harness: "antigravity", fundingKind: "owner_account",
+        providerId: "antigravity", accountId: null, displayName: "Antigravity account",
+        readiness: { state: "auth_required", checkedAt: null, staleAfter: null, action: "connect", safeReason: "auth" }, eligibleModelIds: [],
+        usage: { kind: "unavailable", authority: "unavailable", state: "not_applicable", scope: "access_source", reason: "not_authenticated", asOf: null } });
+      next.harnesses.push({ ...next.harnesses[0]!, id: "harness_antigravity", harness: "antigravity", displayName: "Antigravity",
+        accentColor: null, enabled: false, configuredEnabled: true, installState: "installed", authState: "unauthenticated", connectivity: "offline",
+        loginMethods: [], recommendedLoginMethod: null, accountIds: [], selectedAccountId: null,
+        accessSourceId: null, routeAvailability: "catalog_unavailable", route: { kind: "fixed", providerId: "antigravity", modelId }, activeChatCount: 0 });
+      const workflowClient = client();
+      const view = setup({ snapshot: ProviderSettingsSnapshotSchema.parse(next), selectedHarnessId: "harness_antigravity", workflowClient });
+      await signIn(view, workflowClient);
+      expect(screen.queryByText(/Connection in Settings is unavailable/)).toBeNull();
+    });
+  });
+
   it("keeps advertised legacy Terminal login collapsed and never starts it automatically", async () => {
     const next = snapshot();
     next.harnesses[1]!.accountIds = [];
