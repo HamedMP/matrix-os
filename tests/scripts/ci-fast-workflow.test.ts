@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -201,6 +203,28 @@ describe('fast CI preserves validation while removing serialized work', () => {
 });
 
 describe('Docker image export runner capacity', () => {
+  // Runs the real step with a stubbed df: a small disk still gets cleaned, a roomy one skips the slow delete.
+  it.each(['docker-build', 'docker-smoke', 'docker-scenarios'])('%s deletes unused tools only when disk is short', id => {
+    const docker = parse(readFileSync('.github/workflows/docker-test.yml', 'utf8')).jobs[id];
+    const step = docker.steps.find((candidate: {name?: string}) => candidate.name?.startsWith('Free runner disk'));
+    const directory = mkdtempSync(join(tmpdir(), 'docker-disk-'));
+    try {
+      const calls = join(directory, 'calls');
+      const stub = (name: string, body: string) => writeFileSync(join(directory, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+      stub('df', 'if [ "$1" = "--output=avail" ]; then printf " Avail\\n   %sG\\n" "$FREE_GB"; fi');
+      stub('sudo', 'echo "sudo $*" >> "$CALLS"');
+      stub('docker', 'echo "docker $*" >> "$CALLS"');
+      const deleted = (free: string) => {
+        writeFileSync(calls, '');
+        const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', timeout: 10_000,
+          env: { PATH: `${directory}:${process.env.PATH}`, CALLS: calls, FREE_GB: free } });
+        expect(result.status, result.stderr).toBe(0);
+        return readFileSync(calls, 'utf8').includes('sudo rm -rf ');
+      };
+      expect(deleted('14')).toBe(true);
+      expect(deleted('86')).toBe(false);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
   it('frees unused hosted tools before building the image and retains artifact integrity checks', () => {
     const docker = parse(readFileSync('.github/workflows/docker-test.yml', 'utf8')).jobs['docker-build'];
     const cleanup = docker.steps.findIndex((step: {name?: string}) => step.name === 'Free runner disk before Docker build');
@@ -213,7 +237,7 @@ describe('Docker image export runner capacity', () => {
     expect(docker.steps[cleanup].run).toContain('sudo rm -rf ');
     expect(docker.steps[cleanup].run).not.toMatch(/\/tmp\/matrix-os|hostedtoolcache\/node|docker system prune/);
     expect(docker.steps[build].with.outputs).toBe('type=docker,dest=${{ runner.temp }}/matrix-os-dev-ci.tar');
-    expect(docker.steps[build].with['cache-to']).toContain('type=gha,mode=max');
+    expect(docker.steps[build].with['cache-to']).toBe("${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=dev-image' || '' }}");
     const prune = docker.steps[save].run.indexOf('docker buildx prune --all --force');
     expect(prune).toBeGreaterThanOrEqual(0);
     expect(prune).toBeLessThan(docker.steps[save].run.indexOf('gzip -1 <'));
