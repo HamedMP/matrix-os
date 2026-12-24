@@ -1518,14 +1518,19 @@ describe("CanonicalChatWorkspace", () => {
     const third = queuedTurn("qturn_workspace_3", 3, "Third queued turn");
     const routeClient = client();
     vi.mocked(routeClient.list).mockResolvedValue({ items: [runningRecord] });
-    vi.mocked(routeClient.getDetail).mockResolvedValue({
-      record: runningRecord,
+    // Like the gateway, each accepted change moves the Chat on for the next read.
+    let server = { revision: running.chat.revision, queuedTurns: [first, second] };
+    const accept = (queuedTurns: typeof server.queuedTurns) => {
+      server = { revision: server.revision + 1, queuedTurns };
+    };
+    vi.mocked(routeClient.getDetail).mockImplementation(async () => ({
+      record: { ...runningRecord, chat: { ...runningRecord.chat, revision: server.revision } },
       messages: running.messages,
       turns: running.turns,
       runs: [activeRunRecord],
       activities: running.activities,
-      queuedTurns: [first, second],
-    });
+      queuedTurns: server.queuedTurns,
+    }));
     let finishSteer!: (value: Awaited<ReturnType<CanonicalChatClient["steerQueuedTurn"]>>) => void;
     const steering = new Promise<Awaited<ReturnType<CanonicalChatClient["steerQueuedTurn"]>>>((resolve) => {
       finishSteer = resolve;
@@ -1552,18 +1557,18 @@ describe("CanonicalChatWorkspace", () => {
       finishQueue = resolve;
     });
     vi.mocked(routeClient.queueTurn).mockReturnValue(queueMutation);
-    vi.mocked(routeClient.updateQueuedTurn).mockResolvedValue({
-      queuedTurn: editedSecond,
+    vi.mocked(routeClient.updateQueuedTurn).mockImplementation(async () => {
+      accept([first, editedSecond, third]);
+      return { queuedTurn: editedSecond };
     });
     let finishReorder!: (value: Awaited<ReturnType<CanonicalChatClient["reorderQueuedTurns"]>>) => void;
     const reorderMutation = new Promise<Awaited<ReturnType<CanonicalChatClient["reorderQueuedTurns"]>>>((resolve) => {
       finishReorder = resolve;
     });
     vi.mocked(routeClient.reorderQueuedTurns).mockReturnValue(reorderMutation);
-    vi.mocked(routeClient.cancelQueuedTurn).mockResolvedValue({
-      queuedTurnId: second.id,
-      queueDepth: 2,
-      cancellation: "cancelled",
+    vi.mocked(routeClient.cancelQueuedTurn).mockImplementation(async () => {
+      accept([first, third]);
+      return { queuedTurnId: second.id, queueDepth: 2, cancellation: "cancelled" };
     });
 
     render(
@@ -1601,6 +1606,7 @@ describe("CanonicalChatWorkspace", () => {
     ));
     expect(editor.textContent).toBe("Third queued turn");
     expect(within(queuePanel).queryByText("Third queued turn")).toBeNull();
+    accept([first, second, third]);
     finishQueue({ queuedTurn: third, queueDepth: 3 });
     await waitFor(() => expect(within(queuePanel).getByText("Third queued turn")).toBeTruthy());
     expect(editor.textContent).toBe("");
@@ -1641,6 +1647,7 @@ describe("CanonicalChatWorkspace", () => {
       running.chat.id,
       expect.objectContaining({ queuedTurnIds: [second.id, first.id, third.id] }),
     ));
+    accept([editedSecond, first, third]);
     finishReorder({ queuedTurns: [editedSecond, first, third] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Reorder First queued turn" })).toBeTruthy());
 
