@@ -123,6 +123,16 @@ describe("ConfirmDialog", () => {
     expect(setSelection).toHaveBeenCalledWith(0, 4);
   });
 
+  it("corrects and spell-checks a name in ordinary words, and leaves any other, such as a file's, as typed", () => {
+    const field = { accessibilityLabel: "New name", value: "plan.md", onChangeText: jest.fn() };
+    const view = renderDialog({ field });
+    expect(screen.getByLabelText("New name").props).toMatchObject({ autoCapitalize: "none", autoCorrect: false, spellCheck: false });
+    view.unmount();
+
+    renderDialog({ field: { ...field, prose: true } });
+    expect(screen.getByLabelText("New name").props).toMatchObject({ autoCapitalize: "sentences", autoCorrect: true, spellCheck: true });
+  });
+
   it("keeps the field and its error in view when large text makes the dialog taller than the screen", () => {
     renderDialog({ field: { accessibilityLabel: "New name", value: "plan.md", onChangeText: jest.fn() }, error: "This name is taken." });
     const content = screen.UNSAFE_getByType(ScrollView);

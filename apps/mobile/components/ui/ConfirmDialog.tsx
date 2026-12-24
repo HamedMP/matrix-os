@@ -111,6 +111,7 @@ export function ConfirmDialog({
                     accessibilityLabel={field.accessibilityLabel}
                     autoCapitalize={field.prose ? "sentences" : "none"}
                     autoCorrect={field.prose === true}
+                    spellCheck={field.prose === true}
                     autoFocus={Platform.OS !== "android"}
                     editable={!busy}
                     maxLength={field.maxLength}
