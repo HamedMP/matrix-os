@@ -16,15 +16,20 @@ import { canMutateBrowserEntry } from "../../../desktop/src/renderer/src/feature
 const MATRIX = { kind: "project", projectId: "proj_matrix" };
 const LAB_TREE = { kind: "worktree", projectId: "proj_lab", worktreeId: "wt_1" };
 
-function chat({ projectId = null, runs = [] }: { projectId?: string | null; runs?: unknown[] } = {}) {
+function chat({ projectId = null, runs = [], activities = [] }: { projectId?: string | null; runs?: unknown[]; activities?: unknown[] } = {}) {
   return {
     record: { projectId, chat: { id: "chat_1" } },
     runs,
+    activities,
     messages: [{ id: "msg_1", runId: "run_1" }],
   } as unknown as CanonicalChatDetailResponse;
 }
 
 const run = (executionRoot?: unknown) => ({ id: "run_1", ...(executionRoot ? { executionRoot } : {}) });
+
+/** A command an agent ran, with the folder it worked in as the gateway tells it. */
+const command = (runId: string, folder: string) => ({ runId, type: "agent.activity", kind: "command", detail: `Working directory: ${folder}` });
+const CHAT_FOLDER = "temporary/root-chat-workspaces/sess_7da7fd12-5975-48d6-83cf-cfc8badd310e";
 
 describe("a file link in a chat", () => {
   it.each([
@@ -41,6 +46,8 @@ describe("a file link in a chat", () => {
     ["docs/plan.md#100%", "docs/plan.md"],
     ["/home/matrix/home/My%20files/plan%20B.md", "My files/plan B.md"],
     ["docs/c%23/notes.md", "docs/c#/notes.md"],
+    ["ENG%20files/docs/", "ENG files/docs"],
+    ["/home/matrix/home/docs/", "docs"],
   ])("%s opens %s", (target, path) => {
     expect(isChatFileLink(target)).toBe(true);
     expect(resolveChatFile(target, chat(), "msg_1")).toEqual({ path });
@@ -65,6 +72,14 @@ describe("a file link in a chat", () => {
     "#next-steps",
     "%E0%A4%A",
     "",
+    "/",
+    "~/",
+    "../",
+    "/etc/",
+    "file:///",
+    "docs//",
+    "javascript:alert(1)/",
+    "https://example.com/docs/",
   ])("%s opens no file", (target) => {
     expect(isChatFileLink(target)).toBe(false);
     expect(resolveChatFile(target, chat(), "msg_1")).toBeNull();
@@ -89,6 +104,48 @@ describe("a file link in a chat", () => {
     expect(resolveChatFile("~/notes.md", chat({ projectId: "proj_matrix", runs: [run(MATRIX)] }), "msg_1"))
       .toEqual({ path: "notes.md" });
     expect(resolveChatFile("~/notes.md", null, "msg_1")).toEqual({ path: "notes.md" });
+  });
+
+  describe("in a chat without a project", () => {
+    it.each([`~/${CHAT_FOLDER}`, `/home/matrix/home/${CHAT_FOLDER}`, `~/${CHAT_FOLDER}/docs`])(
+      "starts in the folder the computer made for the chat, told as %s", (folder) => {
+        const detail = chat({ runs: [run()], activities: [command("run_1", folder)] });
+        expect(resolveChatFile("docs/plan.md", detail, "msg_1")).toEqual({ path: `${CHAT_FOLDER}/docs/plan.md` });
+        expect(resolveChatFile("~/docs/plan.md", detail, "msg_1")).toEqual({ path: "docs/plan.md" });
+      });
+
+    it("starts there too when its own run used no command", () => {
+      const runs = [{ id: "run_0" }, run(), { id: "run_2" }];
+      expect(resolveChatFile("docs/plan.md", chat({ runs, activities: [command("run_0", `~/${CHAT_FOLDER}`)] }), "msg_1"))
+        .toEqual({ path: `${CHAT_FOLDER}/docs/plan.md` });
+      expect(resolveChatFile("docs/plan.md", chat({ runs, activities: [command("run_2", `~/${CHAT_FOLDER}`)] }), "msg_1"))
+        .toEqual({ path: `${CHAT_FOLDER}/docs/plan.md` });
+    });
+
+    it("prefers the folder of its own run, then of the nearest run before it", () => {
+      const other = "temporary/root-chat-workspaces/sess_other";
+      const runs = [{ id: "run_a" }, { id: "run_b" }, run(), { id: "run_2" }];
+      const before = [command("run_a", `~/${other}`), command("run_b", `~/${CHAT_FOLDER}`), command("run_2", `~/${other}`)];
+      expect(resolveChatFile("a.md", chat({ runs, activities: before }), "msg_1")).toEqual({ path: `${CHAT_FOLDER}/a.md` });
+      expect(resolveChatFile("a.md", chat({ runs, activities: [...before, command("run_1", `~/${other}`)] }), "msg_1"))
+        .toEqual({ path: `${other}/a.md` });
+    });
+
+    it.each(["~", "~/docs", "/tmp/root-chat-workspaces/sess_1", "~/temporary/root-chat-workspaces", "~/temporary/root-chat-workspaces/../../.ssh", "~/temporary/root-chat-workspaces/sess_1..", "~/projects/temporary/root-chat-workspaces/sess_1"])(
+      "starts in the home when an agent worked in %s", (folder) => {
+        expect(resolveChatFile("docs/plan.md", chat({ runs: [run()], activities: [command("run_1", folder)] }), "msg_1"))
+          .toEqual({ path: "docs/plan.md" });
+      });
+
+    it("stays where it was written after the chat moved to a project", () => {
+      const detail = chat({ projectId: "proj_matrix", runs: [run(), { id: "run_2", executionRoot: MATRIX }], activities: [command("run_1", `~/${CHAT_FOLDER}`)] });
+      expect(resolveChatFile("docs/plan.md", detail, "msg_1")).toEqual({ path: `${CHAT_FOLDER}/docs/plan.md` });
+    });
+
+    it("does not lead a reply written in a project there", () => {
+      const detail = chat({ projectId: "proj_matrix", runs: [{ id: "run_0" }, run(MATRIX)], activities: [command("run_0", `~/${CHAT_FOLDER}`)] });
+      expect(resolveChatFile("src/app.ts", detail, "msg_1")).toEqual({ path: "src/app.ts", projectId: "proj_matrix" });
+    });
   });
 
   it("opens nothing when where it was written is not known", () => {
