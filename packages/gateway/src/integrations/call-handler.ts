@@ -5,15 +5,15 @@ import { admitGoogleCollection, type GoogleCollectionAdmission } from "./collect
 import { executeIntegrationAction } from "./action-execution.js";
 import { integrationActionFailure, integrationActionSuccess } from "./call-outcome.js";
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
-import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection, resolveManagedIntegrationCall } from "./connection-selection.js";
+import { AMBIGUOUS_CONNECTION_ERROR, resolveManagedIntegrationCall } from "./connection-selection.js";
 import { getAction, getService, getServiceByPipedreamApp } from "./registry.js";
 import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, selectPostHogAgentRead } from "./posthog-saved-calls.js";
 import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
-import { filterRetiredWorkspaceConnections, retiredWorkspaceServices, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
-import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
+import { selectWorkspaceConnection, retiredWorkspaceServices, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -142,7 +142,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (!pipedream && service !== "gmail" && !isGoogleWorkspaceService(service)) return c.json({ error: "Integration service unavailable" }, 503);
+    if (!pipedream && service !== "gmail" && !deps.googleWorkspace?.supports(service)) {
+      return c.json({ error: "Integration service unavailable" }, 503);
+    }
 
     // Find the user's active connection for this service. On cache miss
     // (no row in local DB), pull the authoritative list from Pipedream and
@@ -154,9 +156,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     const listConnections = () => label && !connectionId && RECONNECT_SERVICES.includes(service)
       ? db.listConnectedServices(uid, { includeExpiredFor: [service] }) : db.listConnectedServices(uid);
     const connections = await listConnections();
-    const workspace = await filterRetiredWorkspaceConnections(deps.googleWorkspace, uid, service, connections, label, connectionId);
+    const workspace = await selectWorkspaceConnection(deps.googleWorkspace, uid, service, connections, label, connectionId);
     if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
-    let selection = resolveIntegrationConnection(workspace.rows, service, label, connectionId);
+    let selection = workspace.selection;
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
     // A bot's saved grant names a specific row. Never sync/reselect a missing
@@ -202,7 +204,9 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
           );
           // Re-read after the upserts and retry the lookup.
           const refreshed = await listConnections();
-          selection = resolveIntegrationConnection(refreshed, service, label);
+          const current = await selectWorkspaceConnection(deps.googleWorkspace, uid, service, refreshed, label);
+          if (current.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+          selection = current.selection;
           if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
           connection = selection.kind === "found" ? selection.connection : undefined;
         }

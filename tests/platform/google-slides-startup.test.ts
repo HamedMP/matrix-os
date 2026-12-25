@@ -21,7 +21,7 @@ describe("Google Slides OAuth installation", () => {
     const evaluate = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
     const createConfiguredGoogleWorkspace = vi.fn<GatewayGoogleWorkspaceModule["createConfiguredGoogleWorkspace"]>()
       .mockResolvedValue({ runtime: { execute: vi.fn(), revoke: vi.fn(), legacyRetired: vi.fn() }, close: vi.fn() });
-    await createPlatformGoogleWorkspace({ config, env, db: {} as PlatformDB, maintenance: false,
+    await createPlatformGoogleWorkspace({ config: { googleDrive: config }, env, db: {} as PlatformDB, maintenance: false,
       module: { createConfiguredGoogleWorkspace }, users: { getUserById: async () => ({ clerk_id: "user_slides" }) },
       flags: { configured: true, evaluate, onFlagChange: vi.fn(), shutdown: vi.fn() } });
     const { isEnabled, isLegacyRetired } = createConfiguredGoogleWorkspace.mock.calls[0]![0];

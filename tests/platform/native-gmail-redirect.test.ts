@@ -24,7 +24,7 @@ describe.each([
     '', 'a'.repeat(42), 'a'.repeat(44), 'a'.repeat(42) + '.',
     'a'.repeat(42) + '%00', 'a'.repeat(42) + '%0a', 'a'.repeat(42) + '%7f',
     'a'.repeat(42) + '%2b', 'a'.repeat(42) + '%2f',
-    'a'.repeat(42) + '\nZ',
+    'a'.repeat(42) + '\nZ', 'a'.repeat(42) + '\rZ', 'a'.repeat(42) + '\tZ',
   ])('drops malformed state %j', value => {
     expect(redirect(`/auth/gmail?state=${value}`)).toBe('/auth/gmail');
   });
@@ -35,6 +35,7 @@ describe.each([
     `state=${state}&state=`,
     `State=${state}`,
     `state%00=${state}`,
+    `sta\nte=${state}`,
   ])('does not accept duplicate or lookalike keys %s', query => {
     expect(redirect(`/auth/gmail?${query}`)).toBe('/auth/gmail');
   });

@@ -22,6 +22,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   /** Stops legacy Gmail execution for eligible owners in the Matrix OAuth pilot. */
   gmailLegacyConnectorRetired: 'gmail-legacy-connector-retired',
   /** Exposes Matrix-owned Drive consent and dispatch where its provider client is installed. */
+  linearOAuth: 'linear-matrix-oauth',
+  linearPipedreamRetired: 'linear-pipedream-retired',
   googleDriveOAuth: 'google-drive-matrix-oauth',
   googleDrivePipedreamRetired: 'google-drive-pipedream-retired',
   /** Exposes Matrix-owned Calendar consent and dispatch where its provider client is installed. */

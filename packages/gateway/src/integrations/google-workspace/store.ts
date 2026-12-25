@@ -1,18 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
-import { GOOGLE_WORKSPACE_SERVICES, googleWorkspaceAccountId, type GoogleWorkspaceService } from "./types.js";
+import { isGoogleWorkspaceService, WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
+import { claimOutsideLinearExchange, indexLinearGrant, linearIssuance, linearRetirement,
+  reserveLinearExchange, stageLinearRetirement, type LinearGrantRefs } from "../linear/retirement.js";
 
-const workspaceServices = sql.join(GOOGLE_WORKSPACE_SERVICES.map(service => sql.lit(service)));
+const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.lit(service)));
 
 interface PendingConsent { owner: string; encrypted: string }
 interface WorkspaceGrant {
   subject: string; encrypted: string; revision: string;
-  status: ConnectedServicesTable["status"]; revoking: boolean;
+  status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean;
 }
 interface ConsentInput {
-  owner: string; service: GoogleWorkspaceService; subject: string; email: string; label?: string;
-  scopes: readonly string[]; encrypt(connectionId: string): string;
+  linearRefs?: LinearGrantRefs;
+  owner: string; service: WorkspaceOAuthService; subject: string; email: string; label?: string;
+  scopes: readonly string[]; encrypt(connectionId: string): string; linearExchange?: string;
 }
 
 async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
@@ -23,6 +26,17 @@ async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
 
 export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
   return {
+    ...linearIssuance(db),
+    retireLinear: linearRetirement(db),
+    async reserveLinearExchange(owner: string, sameClient: (id: string, encrypted: string) => boolean) {
+      return db.transaction().execute(async tx => {
+        await lockOwner(tx, owner);
+        return reserveLinearExchange(tx, owner, sameClient);
+      });
+    },
+    async cancelLinearExchange(owner: string, revision: string) {
+      await sql`DELETE FROM matrix_linear_exchange_leases WHERE user_id=${owner} AND revision=${revision} AND issued IS NULL`.execute(db);
+    },
     async migrate() {
       await db.transaction().execute(async tx => {
         await sql`SELECT pg_advisory_xact_lock(731111105)`.execute(tx);
@@ -55,7 +69,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         const definition = existing.rows[0]?.definition ?? "";
         // Preserve the service literals installed by other versions of this migration.
         const existingServices = Array.from(definition.matchAll(/'([a-z0-9][a-z0-9_-]{0,62})'/g), match => match[1]!);
-        const additions = GOOGLE_WORKSPACE_SERVICES.filter(service => !existingServices.includes(service));
+        const additions = WORKSPACE_OAUTH_SERVICES.filter(service => !existingServices.includes(service));
         if (additions.length > 0) {
           const widenedServices = sql.join([...existingServices, ...additions].map(service => sql.lit(service)));
           // Keep the name known to older releases so rollback leaves the wider constraint in place.
@@ -65,7 +79,21 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
             ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
               CHECK (service IN (${widenedServices}))`.execute(tx);
         }
+        await sql`CREATE TABLE IF NOT EXISTS matrix_linear_exchange_leases (
+          user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, revision UUID NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
+        await sql`ALTER TABLE matrix_linear_exchange_leases ADD COLUMN IF NOT EXISTS issued TEXT`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS linear_refs TEXT[]`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials
+          ADD COLUMN IF NOT EXISTS linear_rotation_pending BOOLEAN NOT NULL DEFAULT FALSE`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS matrix_linear_grant_refs ON matrix_google_workspace_credentials
+          USING gin (linear_refs) WHERE service='linear'`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials
+          ADD COLUMN IF NOT EXISTS linear_pending_revocations TEXT[] NOT NULL DEFAULT '{}'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS refresh_lease_until TIMESTAMPTZ`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials
+          DROP CONSTRAINT IF EXISTS matrix_workspace_oauth_service_check`.execute(tx);
         // Google revokes a subject's entire project grant. Different owners must never share it.
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
           ON matrix_google_workspace_credentials(service, subject)`.execute(tx);
@@ -119,74 +147,121 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
       return db.transaction().execute(async tx => {
         await lockOwner(tx, input.owner);
-        const current = await sql<{ id: string; revoking: boolean }>`SELECT connection_id AS id, revoking
+        if (input.service === "linear") {
+          if (!input.linearExchange) throw new Error("Missing integration exchange");
+          const lease = await sql`DELETE FROM matrix_linear_exchange_leases
+            WHERE user_id=${input.owner} AND revision=${input.linearExchange} AND issued IS NOT NULL AND expires_at > clock_timestamp()
+            RETURNING user_id`.execute(tx);
+          if (!lease.rows.length) throw new Error("Integration exchange expired");
+        }
+        const current = await sql<{ id: string; revoking: boolean; refreshing: boolean }>`SELECT connection_id AS id, revoking,
+          (linear_rotation_pending OR COALESCE(refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
           FROM matrix_google_workspace_credentials WHERE user_id = ${input.owner} AND service = ${input.service}
             AND subject = ${input.subject} FOR UPDATE`.execute(tx);
         const prior = current.rows[0];
-        if (prior?.revoking) throw new Error("Integration disconnect pending");
+        if (prior?.revoking || prior?.refreshing) throw new Error("Integration operation pending");
         const id = prior?.id ?? randomUUID();
+        if (prior && input.service === "linear") await stageLinearRetirement(tx, input.owner, id);
         const changes = {
           account_email: input.email, scopes: [...input.scopes], status: "active" as const, connected_at: sql<Date>`now()`,
           ...(input.label !== undefined ? { account_label: input.label } : {}),
         };
         const row = prior
           ? await tx.updateTable("connected_services").set(changes).where("id", "=", id).where("user_id", "=", input.owner)
-            .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("service", "=", input.service).returningAll().executeTakeFirstOrThrow()
+            .where("pipedream_account_id", "=", workspaceAccountId(id, input.service)).where("service", "=", input.service).returningAll().executeTakeFirstOrThrow()
           : await tx.insertInto("connected_services").values({ ...changes, account_label: input.label ?? input.email,
-            id, user_id: input.owner, service: input.service, pipedream_account_id: googleWorkspaceAccountId(id), last_used_at: null,
+            id, user_id: input.owner, service: input.service, pipedream_account_id: workspaceAccountId(id, input.service), last_used_at: null,
           }).returningAll().executeTakeFirstOrThrow();
         await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
           VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
           ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision`.execute(tx);
+        if (input.service === "linear") await indexLinearGrant(tx, input.owner, id, input.linearRefs);
         return row;
       });
     },
-    async getGrant(owner: string, service: GoogleWorkspaceService, id: string) {
-      const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status
+    async getGrant(owner: string, service: WorkspaceOAuthService, id: string) {
+      const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status,
+        (w.linear_rotation_pending OR COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
         FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
           AND c.service=w.service AND c.user_id=w.user_id
         WHERE w.user_id=${owner} AND w.service=${service} AND c.id=${id}
-          AND c.pipedream_account_id=${googleWorkspaceAccountId(id)}`.execute(db);
+          AND c.pipedream_account_id=${workspaceAccountId(id, service)}`.execute(db);
       return result.rows[0] ?? null;
     },
-    async refresh(owner: string, id: string, revision: string, encrypted: string) {
-      const result = await sql`UPDATE matrix_google_workspace_credentials
-        SET encrypted=${encrypted}, revision=${randomUUID()} WHERE connection_id=${id} AND user_id=${owner}
-          AND revision=${revision} AND NOT revoking RETURNING connection_id`.execute(db);
-      return result.rows.length === 1;
+    async beginRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
+      const claimRevision = randomUUID();
+      const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
+        SET revision=${claimRevision}, refresh_lease_until=clock_timestamp() + interval '30 seconds',
+          linear_rotation_pending=(service='linear')
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking
+          AND NOT linear_rotation_pending
+          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
+      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
+      return result?.rows.length === 1 ? claimRevision : null;
     },
-    async markExpired(owner: string, id: string, revision: string) {
+    async releaseRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
+      await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL, linear_rotation_pending=FALSE
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}`.execute(db);
+    },
+    async refresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string, scopes: readonly string[],
+      linearRefs?: LinearGrantRefs) {
+      return db.transaction().execute(async tx => {
+        const result = await sql`UPDATE matrix_google_workspace_credentials
+          SET encrypted=${encrypted}, revision=${randomUUID()}, refresh_lease_until=NULL
+          WHERE connection_id=${id} AND user_id=${owner} AND service=${service}
+            AND revision=${revision} AND NOT revoking AND NOT linear_rotation_pending
+            AND (service<>'linear' OR refresh_lease_until > clock_timestamp()) RETURNING connection_id`.execute(tx);
+        if (!result.rows.length) return false;
+        const connection = await tx.updateTable("connected_services")
+          .set({ scopes: [...scopes], ...(service === "linear" ? { status: "active" as const } : {}) })
+          .$if(service === "linear", q => q.where("status", "=", "expired"))
+          .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
+          .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
+        if (!connection) throw new Error("Integration refresh unavailable");
+        if (service === "linear") await indexLinearGrant(tx, owner, id, linearRefs);
+        return true;
+      });
+    },
+    async markExpired(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       await db.transaction().execute(async tx => {
         const result = await sql`SELECT connection_id FROM matrix_google_workspace_credentials
-          WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision} AND NOT revoking FOR UPDATE`.execute(tx);
+          WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking FOR UPDATE`.execute(tx);
         if (!result.rows.length) return;
         await tx.updateTable("connected_services").set({ status: "expired" }).where("id", "=", id).where("user_id", "=", owner)
-          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("status", "=", "active").execute();
+          .where("pipedream_account_id", "=", workspaceAccountId(id, service)).where("status", "=", "active").execute();
       });
     },
-    async beginRevoke(owner: string, id: string, revision: string) {
+    async beginRevoke(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
+      // A racing reconnect may have staged more cleanup since the disconnect request began.
       const claimRevision = randomUUID();
-      return db.transaction().execute(async tx => {
-        const result = await sql<{ service: GoogleWorkspaceService }>`UPDATE matrix_google_workspace_credentials
-          SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
-          WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision}
-            AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING service`.execute(tx);
-        const claim = result.rows[0];
-        if (!claim) return null;
-        // A failed provider revoke leaves this grant fenced until the owner retries disconnect.
-        await tx.updateTable("connected_services").set({ status: "expired" })
-          .where("id", "=", id).where("user_id", "=", owner).where("service", "=", claim.service)
-          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("status", "=", "active").execute();
-        return claimRevision;
-      });
+      const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
+        SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
+        WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+          AND NOT linear_rotation_pending
+          AND (service <> 'linear' OR cardinality(linear_pending_revocations) = 0)
+          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
+      // Only a successful claim fences this owner's account. Keep it visible for disconnect retries.
+      const claimAndExpire = async (tx: Kysely<PlatformDatabase>) => {
+        const result = await claim(tx);
+        if (result.rows.length) {
+          await tx.updateTable("connected_services").set({ status: "expired" })
+            .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
+            .where("pipedream_account_id", "=", workspaceAccountId(id, service)).where("status", "=", "active").execute();
+        }
+        return result;
+      };
+      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claimAndExpire)
+        : isGoogleWorkspaceService(service) ? await db.transaction().execute(claimAndExpire) : await claim(db);
+      return result?.rows.length === 1 ? claimRevision : null;
     },
-    async remove(owner: string, id: string, revision: string) {
+    async remove(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       return db.transaction().execute(async tx => {
         const result = await sql`DELETE FROM matrix_google_workspace_credentials WHERE connection_id=${id}
-          AND user_id=${owner} AND revision=${revision} AND revoking RETURNING connection_id`.execute(tx);
+          AND user_id=${owner} AND service=${service} AND revision=${revision} AND revoking RETURNING connection_id`.execute(tx);
         if (!result.rows.length) return false;
         const row = await tx.deleteFrom("connected_services").where("id", "=", id).where("user_id", "=", owner)
-          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).returning("id").executeTakeFirst();
+          .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
         if (!row) throw new Error("Integration cleanup unavailable");
         return true;
       });

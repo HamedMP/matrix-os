@@ -1,4 +1,4 @@
-import { isGmailOAuthCallback, isGmailPipedreamCallback, isGoogleWorkspaceOAuthCallback } from './integration-public-path.js';
+import { isGmailOAuthCallback, isGmailPipedreamCallback, isMatrixOAuthCallback } from './integration-public-path.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
@@ -9,7 +9,7 @@ export function createUnavailableIntegrationRoutes() {
   app.all('*', (c) => {
     c.header('Cache-Control', 'no-store');
     const publicPath = isGmailOAuthCallback(c.req.method, c.req.path) || isGmailPipedreamCallback(c.req.method, c.req.path)
-      || isGoogleWorkspaceOAuthCallback(c.req.method, c.req.path) || c.req.path === '/api/integrations/available'
+      || isMatrixOAuthCallback(c.req.method, c.req.path) || c.req.path === '/api/integrations/available'
       || c.req.path.startsWith('/api/integrations/webhook/');
     if (!publicPath && (!c.get('platformUserId') || !c.get('platformHandle'))) {
       return c.json({ error: 'Unauthorized' }, 401);

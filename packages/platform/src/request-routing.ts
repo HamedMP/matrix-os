@@ -1,7 +1,7 @@
 import { postHogRestSignInReturn } from "./integration-public-path.js";
 import { BotInteractionIdSchema, CanonicalChatIdSchema, RoutineActionIdSchema } from "@matrix-os/contracts";
 import { slackLinkReturnTarget } from "./slack/link-return.js";
-import { googleWorkspaceOAuthSignInReturn } from "./integration-public-path.js";
+import { matrixOAuthSignInReturn } from "./integration-public-path.js";
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 
 export const PLATFORM_SHELL_ASSET_PREFIX = '/__platform-shell';
@@ -181,7 +181,9 @@ export function buildPostAuthRedirectPath(rawUrl: string): string {
     const normalizedPath = url.pathname.replace(/^\/{2,}/, '/');
     const postHogConsent = postHogRestSignInReturn('GET', rawUrl);
     if (postHogConsent) return postHogConsent;
-    const workspaceConsent = googleWorkspaceOAuthSignInReturn('GET', url.href);
+    // URL parsing strips raw tabs and newlines, which could turn a malformed consent state into a valid one.
+    const canPreserveState = !/[\x00-\x1f\x7f]/.test(rawUrl);
+    const workspaceConsent = canPreserveState && matrixOAuthSignInReturn('GET', url.href);
     if (workspaceConsent) return workspaceConsent;
     const routineChat = routineChatAuthReturnPath(rawUrl);
     if (routineChat) return routineChat;
@@ -217,7 +219,7 @@ export function buildPostAuthRedirectPath(rawUrl: string): string {
     }
     // Consent survives browser sign-in only on its exact launcher route.
     const states = url.searchParams.getAll('state');
-    if (path === '/auth/gmail' && !/[\x00-\x1f\x7f]/.test(rawUrl)
+    if (path === '/auth/gmail' && canPreserveState
       && states.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(states[0])) {
       params.set('state', states[0]);
     }

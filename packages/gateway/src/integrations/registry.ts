@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { SLACK_THREAD_READ_ACTION } from "./slack-thread-action.js";
 import { integrationWriteActions } from "./registry-writes.js";
 import { officeReadActions } from "./office-actions.js";
@@ -69,6 +70,16 @@ function stringArrayOrUndefined(value: unknown): string[] | undefined {
 
 function linearGraphqlBody(query: string, variables?: Record<string, unknown>): Record<string, unknown> {
   return variables ? { query, variables } : { query };
+}
+
+// Create omits null text fields. Updates must distinguish omitted fields from explicit writes.
+function linearIssueFields(operation: "create" | "update") {
+  const text = operation === "create" ? z.string().nullish() : z.string().optional();
+  return {
+    title: operation === "create" ? z.string() : text,
+    description: text, projectId: text, stateId: text, assigneeId: text,
+    priority: z.int().min(0).max(4).nullish(),
+  };
 }
 
 type RegistryServiceInput = Omit<ServiceDefinition, "actions" | "connectorKind"> & {
@@ -233,7 +244,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
     category: "developer",
     pipedreamApp: "linear",
     icon: "code",
-    logoUrl: `${LOGO_BASE}/linear/logo/48`,
+    logoUrl: "https://linear.app/static/apple-touch-icon.png?v=2",
     actions: {
       viewer: {
         description: "Get the connected Linear user",
@@ -308,7 +319,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           method: "POST",
           url: "https://api.linear.app/graphql",
           mapBody: (p) => linearGraphqlBody(`
-            query MatrixLinearWorkflowStates($teamId: String!, $first: Int!) {
+            query MatrixLinearWorkflowStates($teamId: ID!, $first: Int!) {
               workflowStates(first: $first, filter: { team: { id: { eq: $teamId } } }) {
                 nodes { id name type color position team { id key name } }
               }
@@ -346,12 +357,12 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
             const variableDefs = ["$first: Int!", "$after: String"];
             const filters: string[] = [];
             if (teamId) {
-              variableDefs.push("$teamId: String!");
+              variableDefs.push("$teamId: ID!");
               filters.push("team: { id: { eq: $teamId } }");
               variables.teamId = teamId;
             }
             if (projectId) {
-              variableDefs.push("$projectId: String!");
+              variableDefs.push("$projectId: ID!");
               filters.push("project: { id: { eq: $projectId } }");
               variables.projectId = projectId;
             }
@@ -400,6 +411,9 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       create_issue: {
         description: "Create a Linear issue",
         risk: "write",
+        paramsSchema: z.looseObject({
+          teamId: z.string(), ...linearIssueFields("create"), labelIds: z.array(z.unknown()).nullish(),
+        }),
         params: {
           teamId: { type: "string", required: true },
           title: { type: "string", required: true },
@@ -407,7 +421,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           projectId: { type: "string" },
           stateId: { type: "string" },
           assigneeId: { type: "string" },
-          priority: { type: "number" },
+          priority: { type: "number", minimum: 0, maximum: 4 },
           labelIds: { type: "array" },
         },
         directApi: {
@@ -430,7 +444,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
                 ...(p.projectId ? { projectId: String(p.projectId) } : {}),
                 ...(p.stateId ? { stateId: String(p.stateId) } : {}),
                 ...(p.assigneeId ? { assigneeId: String(p.assigneeId) } : {}),
-                ...(p.priority !== undefined ? { priority: Number(p.priority) } : {}),
+                ...(p.priority !== undefined ? { priority: p.priority } : {}),
                 ...(labelIds && labelIds.length > 0 ? { labelIds } : {}),
               },
             });
@@ -440,6 +454,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       update_issue: {
         description: "Update a Linear issue",
         risk: "write",
+        paramsSchema: z.looseObject({ issueId: z.string(), ...linearIssueFields("update") }),
         params: {
           issueId: { type: "string", required: true },
           title: { type: "string" },
@@ -447,7 +462,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           projectId: { type: "string" },
           stateId: { type: "string" },
           assigneeId: { type: "string" },
-          priority: { type: "number" },
+          priority: { type: "number", minimum: 0, maximum: 4 },
         },
         directApi: {
           method: "POST",
@@ -462,12 +477,12 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           `, {
             id: String(p.issueId),
             input: {
-              ...(p.title !== undefined ? { title: String(p.title) } : {}),
-              ...(p.description !== undefined ? { description: String(p.description) } : {}),
-              ...(p.projectId !== undefined ? { projectId: String(p.projectId) } : {}),
-              ...(p.stateId !== undefined ? { stateId: String(p.stateId) } : {}),
-              ...(p.assigneeId !== undefined ? { assigneeId: String(p.assigneeId) } : {}),
-              ...(p.priority !== undefined ? { priority: Number(p.priority) } : {}),
+              ...(p.title !== undefined ? { title: p.title } : {}),
+              ...(p.description !== undefined ? { description: p.description } : {}),
+              ...(p.projectId !== undefined ? { projectId: p.projectId } : {}),
+              ...(p.stateId !== undefined ? { stateId: p.stateId } : {}),
+              ...(p.assigneeId !== undefined ? { assigneeId: p.assigneeId } : {}),
+              ...(p.priority !== undefined ? { priority: p.priority } : {}),
             },
           }),
         },

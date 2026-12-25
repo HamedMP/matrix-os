@@ -39,9 +39,9 @@ it("connects Slides and dispatches all registered actions using the exact reconn
   let enabled = false;
   let retired = false;
   let activeOwner = owner;
-  const configured = await createConfiguredGoogleWorkspace({ db, slidesClientId: clientId,
+  const configured = await createConfiguredGoogleWorkspace({ db, googleDrive: { slidesClientId: clientId,
     slidesClientSecret: "slides-fixture-secret", redirectUri: origin + GOOGLE_WORKSPACE_CALLBACK,
-    encryptionKey: Buffer.alloc(32, 24).toString("base64url"),
+    encryptionKey: Buffer.alloc(32, 24).toString("base64url") },
     isEnabled: async (uid, id) => enabled && uid === owner && id === service,
     isLegacyRetired: async (uid, id) => retired && uid === owner && id === service,
     admit: async (_uid, work) => work() });
