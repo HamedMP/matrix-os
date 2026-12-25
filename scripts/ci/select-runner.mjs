@@ -1,5 +1,5 @@
 // Chooses where ci.yml's unit, pattern and browser jobs run (specs/633-ci-runner-pool).
-// Admit a run only with a fresh heartbeat and an idle slot; its seven jobs may queue. A freed slot
+// Admit a run only with a fresh heartbeat and an idle slot; its eleven jobs may queue. A freed slot
 // takes the next queued pool job at once, so an idle slot means the pool has no backlog.
 // Fork source never reaches the pool: fork PRs, and manual dispatches
 // (which can check out a fork PR's merge), always run hosted.

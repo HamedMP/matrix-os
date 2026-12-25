@@ -58,8 +58,9 @@ describe('fast CI preserves validation while removing serialized work', () => {
     expect(scanner).toBeGreaterThanOrEqual(0);
     expect(scanner).toBeLessThan(test);
     expect(steps[scanner]?.if).toBe(steps[test]?.if);
-    expect(workflow.jobs.unit.strategy?.matrix?.shard).toEqual([1, 2, 3, 4]);
-  });
+    expect(workflow.jobs.unit.strategy?.matrix?.shard).toEqual(Array.from({ length: 8 }, (_, i) => i + 1));
+    // The shard count comes from the matrix, so a resize cannot drop shards.
+    expect(steps[test]?.run).toContain('--shard=${{ matrix.shard }}/${{ strategy.job-total }} ');  });
 
   it('starts every lane right after classification so lanes run in parallel', () => {
     for (const id of ['unit', 'e2e', 'shell-production-build', 'sync-client', 'typecheck']) {
