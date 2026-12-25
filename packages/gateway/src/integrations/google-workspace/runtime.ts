@@ -41,7 +41,7 @@ export function createGoogleWorkspaceRuntime(options: {
     || (options.linearEncryptionKey && options.linearEncryptionKey.length !== 32)
     || (providers.linear && !options.linearEncryptionKey)
     || ((providers.google_drive || providers.google_calendar) && !encryptionKey)
-    || (encryptionKey && options.linearEncryptionKey?.equals(encryptionKey))
+    || (encryptionKey && options.linearEncryptionKey && timingSafeEqual(options.linearEncryptionKey, encryptionKey))
     || origin.origin !== options.browserOrigin || origin.protocol !== "https:") {
     throw new GoogleWorkspaceOAuthError();
   }

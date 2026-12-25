@@ -57,6 +57,14 @@ export async function stageLinearRetirement(tx: Transaction<PlatformDatabase>, o
   if (!result.rows.length) throw new Error("Integration cleanup pending");
 }
 
+// Explicit disconnects must also fence the owner inventory when cleanup fails
+// before beginRevoke. Ordinary reconnect cleanup leaves the active grant alone.
+async function expireFencedLinearGrant(tx: Kysely<PlatformDatabase>, owner: string, id: string) {
+  await tx.updateTable("connected_services").set({ status: "expired" })
+    .where("id", "=", id).where("user_id", "=", owner).where("service", "=", "linear")
+    .where("pipedream_account_id", "=", workspaceAccountId(id, "linear")).where("status", "=", "active").execute();
+}
+
 interface LinearGrants { encrypted: string; pending: string[] }
 
 export function linearRetirement(db: Kysely<PlatformDatabase>) {
@@ -65,16 +73,19 @@ export function linearRetirement(db: Kysely<PlatformDatabase>) {
     // Use the rotating-token lease to fence refresh, reconnect and parallel
     // disconnects. The revoking flag stays set on an interrupted disconnect.
     const revision = randomUUID();
-    const claim = await claimOutsideLinearExchange(db, owner, tx => sql<LinearGrants>`UPDATE matrix_google_workspace_credentials w
-      SET revision=${revision}, refresh_lease_until=clock_timestamp() + interval '30 seconds', revoking=${disconnect}
-      WHERE connection_id=${id} AND user_id=${owner} AND service='linear' AND (NOT revoking OR ${disconnect})
-        AND NOT linear_rotation_pending AND cardinality(linear_pending_revocations) > 0
-        AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
-        AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp())
-        AND EXISTS (SELECT 1 FROM connected_services c WHERE c.id=w.connection_id AND c.user_id=w.user_id
-          AND c.service=w.service AND c.pipedream_account_id=${workspaceAccountId(id, "linear")})
-      RETURNING encrypted, linear_pending_revocations AS pending`.execute(tx));
-    const grants = claim?.rows[0];
+    const grants = await claimOutsideLinearExchange(db, owner, async tx => {
+      const { rows: [claimed] } = await sql<LinearGrants>`UPDATE matrix_google_workspace_credentials w
+        SET revision=${revision}, refresh_lease_until=clock_timestamp() + interval '30 seconds', revoking=${disconnect}
+        WHERE connection_id=${id} AND user_id=${owner} AND service='linear' AND (NOT revoking OR ${disconnect})
+          AND NOT linear_rotation_pending AND cardinality(linear_pending_revocations) > 0
+          AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp())
+          AND EXISTS (SELECT 1 FROM connected_services c WHERE c.id=w.connection_id AND c.user_id=w.user_id
+            AND c.service=w.service AND c.pipedream_account_id=${workspaceAccountId(id, "linear")})
+        RETURNING encrypted, linear_pending_revocations AS pending`.execute(tx);
+      if (disconnect && claimed) await expireFencedLinearGrant(tx, owner, id);
+      return claimed;
+    });
     if (!grants) return;
     // No transaction or row lock spans a provider call. Acknowledge each
     // successful retirement so a later failure doesn't restart the batch.
@@ -210,6 +221,7 @@ export function linearIssuance(db: Kysely<PlatformDatabase>) {
                 AND c.service=w.service AND c.pipedream_account_id=${workspaceAccountId(disconnectId, "linear")})
             RETURNING connection_id`.execute(tx);
           if (!fenced.rows.length) return;
+          await expireFencedLinearGrant(tx, owner, disconnectId);
         }
         const [access, refresh] = refs(issued);
         const overlaps = await sql<{ reused: boolean }>`

@@ -225,7 +225,12 @@ describe("Direct Linear through Connect Apps", () => {
     expect((await attemptConsent(platform)).status).toBe(502);
     expect(grants.size).toBe(2);
     fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await db.listConnectedServices(owner)).toMatchObject([{ id: saved.id, status: "active" }]);
     await expect(fixture().runtime.revoke(owner, "linear", saved.id)).rejects.toThrow();
+    expect.soft(await (await platform.routes.request("/")).json()).toMatchObject([
+      { id: saved.id, status: "reconnect_required" },
+    ]);
+    expect.soft(await db.listConnectedServices(owner)).toHaveLength(0);
     expect(grants.size).toBe(2);
     const calls = fetcher.mock.calls.length;
     for (const [path, action] of [["/read-call", "list_issues"], ["/call", "create_issue"]]) {
@@ -402,7 +407,12 @@ describe("Direct Linear through Connect Apps", () => {
     const first = await connect(platform);
     fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
     await reconnect(platform, "second", "next-refresh");
+    expect(await db.listConnectedServices(owner)).toMatchObject([{ id: first.id, status: "active" }]);
     expect((await platform.send(`/${first.id}`, "DELETE")).status).toBe(502);
+    expect.soft(await (await platform.routes.request("/")).json()).toMatchObject([
+      { id: first.id, status: "reconnect_required" },
+    ]);
+    expect.soft(await db.listConnectedServices(owner)).toHaveLength(0);
     const saved = { service: "linear", action: "list_issues", label: fixtureLabel, connectionId: first.id };
     const calls = fetcher.mock.calls.length;
     expect((await platform.send("/read-call", "POST", saved)).ok).toBe(false);

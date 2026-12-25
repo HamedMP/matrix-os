@@ -65,7 +65,7 @@ export function loadLinearConfig(env: NodeJS.ProcessEnv) {
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}${LINEAR_CALLBACK_PATH}`
     || [env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY,
       env.PIPEDREAM_CLIENT_SECRET, env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, env.LINEAR_OAUTH_CLIENT_SECRET]
-      .some(secret => secret && secret === env.LINEAR_CREDENTIAL_ENCRYPTION_KEY)) {
+      .some(secret => secret && timingSafeTokenEquals(env.LINEAR_CREDENTIAL_ENCRYPTION_KEY, secret))) {
     throw new Error('Linear integration configuration unavailable');
   }
   return value.data;
