@@ -87,19 +87,28 @@ Caches are accelerators, never a substitute for validation.
 
 Every unit shard uploads `unit-profile-<shard>` with Vitest JSON, including on
 test failure, retained for seven days. Profile timings describe execution;
-measure runner queue and installation separately when assessing the five-minute
-target. Duration-based shard balancing, a timing manifest and profile-refresh
-tooling are planned in a separate follow-up; they are not included in this
-hosted-workflow layer.
+measure runner queue and installation separately.
+
+Unit tests run in 8 shards. Hosted shards stay at two Vitest
+workers: a third ran short of memory and four made UI timing tests fail. More shards finish sooner only when hosted slots are free,
+and each adds about two minutes of setup. `scripts/ci/test-sequencer.ts` balances them
+from `scripts/ci/test-durations.json`, which lists only files that take a second
+or more; an unlisted file counts as import cost only. When shard times drift
+apart, download the `unit-profile-*` artifacts of a few recent runs and refresh:
+
+```sh
+node scripts/ci/test-profile.mjs --min-ms 1000 \
+  --root /home/runner/work/matrix-os/matrix-os <unit-*.json files>
+```
 
 Core workflows stay GitHub-hosted, with one exception: unit shards, Pattern Scan
 and both E2E lanes use the dedicated host's runner pool (`matrix-ci`) when its
-heartbeat is fresh and four slots are idle ([spec 633](../../specs/633-ci-runner-pool/spec.md),
+heartbeat is fresh and a slot is idle ([spec 633](../../specs/633-ci-runner-pool/spec.md),
 [`scripts/ci/runner-pool`](../../scripts/ci/runner-pool/README.md)). A public
 repository must not expose a reusable self-hosted runner to PR workflow code,
 so pool runners are single-use containers with no host access, and the runner
-image itself rejects fork and manual-dispatch jobs. The seven jobs may queue
-within four slots. The prepared image supplies ripgrep, Chromium/Electron OS
+image itself rejects fork and manual-dispatch jobs. The eleven jobs may queue
+within the four slots. The prepared image supplies ripgrep, Chromium/Electron OS
 libraries and Xvfb, so these jobs do not contact apt mirrors on the pool; each
 Playwright workspace still installs its exact browser revision. Fork PRs, manual
 dispatches and runs admitted while the pool is busy or offline use hosted

@@ -16,21 +16,28 @@ export function testWorkers(env: Record<string, string | undefined> = process.en
   return Number(workers);
 }
 
-function ranked(files: TestSpecification[], durations: Durations, root: string) {
+function ranked(files: TestSpecification[], durations: Durations, root: string, unlistedMs?: number) {
   const values = Object.values(durations).sort((a, b) => a - b);
   const midpoint = Math.floor(values.length / 2);
-  const fallback = values.length ? (values.length % 2 ? values[midpoint] : (values[midpoint - 1] + values[midpoint]) / 2) : 1000;
+  const fallback = unlistedMs ?? (values.length ? (values.length % 2 ? values[midpoint] : (values[midpoint - 1] + values[midpoint]) / 2) : 1000);
   return files.map((file) => ({ file, duration: durations[filename(file, root)] ?? fallback, id: identity(file, root) }))
     .sort((a, b) => b.duration - a.duration || compare(a.id, b.id));
 }
 
+// Reports time only a file's tests. Hosted workers also spend about 1.1s per file importing it, which
+// decides the balance for the thousands of fast files. The manifest lists slow files only (--min-ms),
+// so an unlisted file costs just this overhead.
+const FILE_OVERHEAD_MS = 1100;
+const withFileOverhead = (durations: Durations): Durations =>
+  Object.fromEntries(Object.entries(durations).map(([name, duration]) => [name, duration + FILE_OVERHEAD_MS]));
+
 /** Longest-processing-time greedy assignment. Every collected spec is retained. */
-export function balanceTestFiles(files: TestSpecification[], count: number, durations: Durations, root: string): TestSpecification[][] {
+export function balanceTestFiles(files: TestSpecification[], count: number, durations: Durations, root: string, unlistedMs?: number): TestSpecification[][] {
   if (!Number.isInteger(count) || count < 1 || count > 64) throw new Error("shard count must be an integer from 1 to 64");
   if (files.length > MAX_PROFILE_FILES) throw new Error("collected tests exceed profile file limit");
   const buckets: TestSpecification[][] = Array.from({ length: count }, () => []);
   const loads = Array.from({ length: count }, () => 0);
-  for (const { file, duration } of ranked(files, durations, root)) {
+  for (const { file, duration } of ranked(files, durations, root, unlistedMs)) {
     let target = 0;
     for (let index = 1; index < count; index++) if (loads[index] < loads[target]) target = index;
     buckets[target].push(file);
@@ -70,7 +77,9 @@ export class DurationSequencer extends BaseSequencer {
     const shard = this.ctx.config.shard;
     if (!shard) return files;
     if (!Number.isInteger(shard.index) || shard.index < 1 || shard.index > shard.count) throw new Error("invalid shard index");
-    return balanceTestFiles(files, shard.count, this.profile(), this.ctx.config.root)[shard.index - 1];
+    const profile = this.profile();
+    const unlistedMs = Object.keys(profile).length ? FILE_OVERHEAD_MS : undefined;
+    return balanceTestFiles(files, shard.count, withFileOverhead(profile), this.ctx.config.root, unlistedMs)[shard.index - 1];
   }
 
   override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {

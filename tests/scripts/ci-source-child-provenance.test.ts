@@ -25,7 +25,7 @@ it.each(['desktop', 'unit'])('passes verified checkout provenance to the actual 
     const env = { ...process.env, ...Object.fromEntries(Object.keys(step.env).map(key => [key, source])), PATH: `${bin}:${process.env.PATH}`, GITHUB_SHA: controller };
     const control = spawnSync(bun, [], { cwd: root, env, encoding: 'utf8', timeout: 10000 });
     expect(control.status).not.toBe(0); expect(control.stderr).toContain('Release commit does not match');
-    const child = spawnSync('sh', ['-c', step.run.replaceAll('${{ matrix.shard }}', '1')], { cwd: root, env, encoding: 'utf8', timeout: 10000 });
+    const child = spawnSync('sh', ['-c', step.run.replaceAll('${{ matrix.shard }}', '1').replaceAll('${{ strategy.job-total }}', '8')], { cwd: root, env, encoding: 'utf8', timeout: 10000 });
     expect(child.status, child.stderr).toBe(0);
     expect(JSON.parse(child.stdout)).toMatchObject({ commit: source, ancestors: [controller] });
   } finally { rmSync(fixture, { recursive: true, force: true }); }

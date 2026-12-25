@@ -510,7 +510,7 @@ jobs:
         run: pnpm exec vitest run tests/scripts/agent-sdk-real-runtime-spike.test.ts
 
   unit:
-    name: Unit Tests (${{ matrix.shard }}/4)
+    name: Unit Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
     runs-on: ${{ needs.changes.outputs.source_runner }}
@@ -522,7 +522,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Skip expensive CI for docs-only changes
         if: needs.changes.outputs.should_run != 'true'
@@ -565,7 +565,7 @@ jobs:
         if: needs.changes.outputs.should_run == 'true'
 
 
-      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
+      - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
         env:
           UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
           # One worker per two CPUs on both: 4 on a pool slot's 8 CPUs, 2 on a hosted runner's 4 vCPUs.
