@@ -8,19 +8,21 @@ import { createGoogleDriveAction, GOOGLE_DRIVE_SCOPE } from "./drive.js";
 import { createGoogleWorkspaceOAuth } from "./oauth.js";
 import { createGoogleWorkspaceRuntime } from "./runtime.js";
 import { createGoogleSheetsAction, GOOGLE_SHEETS_SCOPE } from "./sheets.js";
+import { createGoogleSlidesAction, GOOGLE_SLIDES_SCOPE } from "./slides.js";
 import type { GoogleWorkspaceService } from "./types.js";
 
 export async function createConfiguredGoogleWorkspace(options: {
   db: PlatformDb; clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
   docsClientId?: string; docsClientSecret?: string; sheetsClientId?: string; sheetsClientSecret?: string;
-  contactsClientId?: string; contactsClientSecret?: string; redirectUri: string; encryptionKey: string;
+  contactsClientId?: string; contactsClientSecret?: string; slidesClientId?: string; slidesClientSecret?: string;
+  redirectUri: string; encryptionKey: string;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
   const { db, redirectUri, isEnabled, isLegacyRetired, admit, clientId, clientSecret, calendarClientId, calendarClientSecret,
-    docsClientId, docsClientSecret, sheetsClientId, sheetsClientSecret, contactsClientId, contactsClientSecret } = options;
+    docsClientId, docsClientSecret, sheetsClientId, sheetsClientSecret, contactsClientId, contactsClientSecret, slidesClientId, slidesClientSecret } = options;
   const store = db.googleWorkspaceStore;
   if (!store) throw new Error("Workspace integration storage unavailable");
   const runtime = createGoogleWorkspaceRuntime({ store, encryptionKey: parseCustomMcpEncryptionKey(options.encryptionKey),
@@ -49,6 +51,11 @@ export async function createConfiguredGoogleWorkspace(options: {
         oauth: createGoogleWorkspaceOAuth({ clientId: sheetsClientId, clientSecret: sheetsClientSecret,
           redirectUri, scopes: [GOOGLE_SHEETS_SCOPE] }),
         action: createGoogleSheetsAction(),
+      } : undefined,
+      google_slides: slidesClientId && slidesClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: slidesClientId, clientSecret: slidesClientSecret,
+          redirectUri, scopes: [GOOGLE_SLIDES_SCOPE] }),
+        action: createGoogleSlidesAction(),
       } : undefined,
     },
   });
