@@ -615,7 +615,7 @@ jobs:
     runs-on: ubuntu-latest
     # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
     # after the funded tests. The routine suites run in routine-postgres.
-    timeout-minutes: 40
+    timeout-minutes: 30
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
