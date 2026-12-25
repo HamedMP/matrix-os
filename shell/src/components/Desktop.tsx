@@ -41,6 +41,8 @@ import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
 import { useGettingStartedDestination } from "./onboarding/use-getting-started-destination";
 import { ShellGetStartedGate } from "./get-started/ShellGetStartedGate";
+import { ShellLiveControl } from "./live-control/ShellLiveControl";
+import { useLiveControlToggle } from "@/stores/live-control";
 import { nameToSlug } from "@/lib/utils";
 import { iconUrlForSlug } from "@/lib/app-launch";
 import { versionedIconUrl } from "@/lib/icon-url";
@@ -672,6 +674,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         group: "Actions",
         keywords: ["aoede", "vocal", "voice", "mic", "talk"],
         execute: () => toggleVocal(),
+      },
+      {
+        id: "action:toggle-live-control",
+        label: "Toggle Live Control",
+        group: "Actions",
+        keywords: ["live", "control", "operate", "screen", "talk", "browser"],
+        execute: () => useLiveControlToggle.getState().toggle(),
       },
       ...modeCommands,
       // File menu commands
@@ -1381,6 +1390,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         </div>
       </div>
 
+      <ShellLiveControl openAppByName={openAppByName} showBrowser={() => openAppOrFocus("__browser__", "Browser")} />
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>

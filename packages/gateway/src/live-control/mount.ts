@@ -7,6 +7,7 @@ import { registerLiveControlRoutes } from "../server/live-control-routes.js";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 import { createGeminiLiveModel } from "./gemini-live-model.js";
 import { createLiveControlRuntime, type LiveControlRuntime } from "./runtime.js";
+import { createLiveControlSettingsStore } from "./settings-store.js";
 
 /**
  * Builds Live Control (spec 2798) and mounts its routes. It is off unless
@@ -24,7 +25,9 @@ export function mountLiveControl(options: {
   geminiLiveConnection: GeminiLiveConnection;
   getPrincipal(c: Context): RequestPrincipal;
 }): LiveControlRuntime {
+  const settings = createLiveControlSettingsStore({ homePath: options.homePath });
   const runtime = createLiveControlRuntime({
+    settings,
     enabled: options.env.MATRIX_LIVE_CONTROL_ENABLED === "true",
     ownerId: options.ownerId,
     broker: options.broker,
@@ -33,6 +36,6 @@ export function mountLiveControl(options: {
       : undefined,
     listApps: async () => (await listApps(options.homePath)).map((entry) => entry.name),
   });
-  registerLiveControlRoutes({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, runtime, getPrincipal: options.getPrincipal });
+  registerLiveControlRoutes({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, runtime, settings, getPrincipal: options.getPrincipal });
   return runtime;
 }

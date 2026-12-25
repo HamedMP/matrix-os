@@ -1,4 +1,7 @@
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono, type Context } from "hono";
 import { serve } from "@hono/node-server";
@@ -10,6 +13,8 @@ import type { LiveModelEvents } from "../../../packages/gateway/src/live-control
 import { createLiveControlRuntime } from "../../../packages/gateway/src/live-control/runtime.js";
 import { MissingRequestPrincipalError } from "../../../packages/gateway/src/request-principal.js";
 import { registerLiveControlRoutes } from "../../../packages/gateway/src/server/live-control-routes.js";
+import { createLiveControlSettingsStore } from "../../../packages/gateway/src/live-control/settings-store.js";
+import { DEFAULT_LIVE_CONTROL_SETTINGS } from "../../../packages/contracts/src/live-control.js";
 
 // Outcome, over a real socket: the owner's words reach the model with the
 // screen, the model's command reaches Chrome through the real broker, and the
@@ -19,6 +24,10 @@ const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function gateway(options: { enabled?: boolean } = {}) {
+  const homePath = await mkdtemp(join(tmpdir(), "live-control-routes-"));
+  cleanup.push(() => rm(homePath, { recursive: true, force: true }));
+  const settings = createLiveControlSettingsStore({ homePath });
+  let prompt = "";
   const driver = {
     execute: vi.fn(async (input: { action: string }): Promise<SharedBrowserDriverResult> => (input.action === "snapshot"
       ? { success: true, observationId: `obs-${driver.execute.mock.calls.length}`, title: "Tasks", url: "https://tasks.example/", content: "Tasks",
@@ -30,14 +39,14 @@ async function gateway(options: { enabled?: boolean } = {}) {
   const model = { sendAudio: vi.fn(), sendText: vi.fn(), sendToolResult: vi.fn(), close: vi.fn() };
   let events: LiveModelEvents | undefined;
   const runtime = createLiveControlRuntime({
-    enabled: options.enabled ?? true, ownerId: OWNER, broker, listApps: async () => ["Terminal"],
-    connectModel: async (connect) => { events = connect.events; return model; },
+    enabled: options.enabled ?? true, ownerId: OWNER, broker, listApps: async () => ["Terminal"], settings,
+    connectModel: async (connect) => { events = connect.events; prompt = connect.system; return model; },
   });
   cleanup.push(async () => { await runtime.close(); await broker.close(); });
   const app = new Hono();
   const sockets = createNodeWebSocket({ app });
   registerLiveControlRoutes({
-    app, upgradeWebSocket: sockets.upgradeWebSocket, runtime,
+    app, upgradeWebSocket: sockets.upgradeWebSocket, runtime, settings,
     getPrincipal: (c: Context) => {
       const user = new URL(c.req.url).searchParams.get("user");
       if (!user) throw new MissingRequestPrincipalError();
@@ -67,7 +76,8 @@ async function gateway(options: { enabled?: boolean } = {}) {
     }, { timeout: 2000 });
     return { socket, frames, until, send: (frame: unknown) => socket.send(typeof frame === "string" ? frame : JSON.stringify(frame)), closed: () => vi.waitFor(() => { if (closeCode === undefined) throw new Error("still open"); return closeCode; }, { timeout: 2000 }) };
   }
-  return { connect, driver, model, broker, events: () => events!, capabilities: (search: string) => fetch(`http://${origin}/api/live-control/capabilities?${search}`, { signal: AbortSignal.timeout(2000) }) };
+  const settingsRequest = (search: string, init?: RequestInit) => fetch(`http://${origin}/api/live-control/settings?${search}`, { ...init, signal: AbortSignal.timeout(2000) });
+  return { connect, driver, model, broker, prompt: () => prompt, settingsRequest, events: () => events!, capabilities: (search: string) => fetch(`http://${origin}/api/live-control/capabilities?${search}`, { signal: AbortSignal.timeout(2000) }) };
 }
 
 describe("Live Control over the gateway", () => {
@@ -143,5 +153,33 @@ describe("Live Control over the gateway", () => {
     const client = await g.connect(`user=${OWNER}`);
     client.send({ type: "start", screen: "matrix_browser" });
     expect(await client.until("ended")).toEqual({ type: "ended", reason: "unavailable" });
+  });
+
+  it("saves the owner's settings and uses them in the next session", async () => {
+    const g = await gateway();
+    const json = { "content-type": "application/json" };
+    expect(await (await g.settingsRequest(`user=${OWNER}`)).json()).toEqual(DEFAULT_LIVE_CONTROL_SETTINGS);
+    const saved = await g.settingsRequest(`user=${OWNER}`, { method: "PUT", headers: json, body: JSON.stringify({ ...DEFAULT_LIVE_CONTROL_SETTINGS, instructions: "Use Apple Mail for email." }) });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ revision: 1, instructions: "Use Apple Mail for email." });
+    const client = await g.connect(`user=${OWNER}`);
+    client.send({ type: "start", screen: "matrix_browser" });
+    await client.until("ready");
+    expect(g.prompt()).toContain("Use Apple Mail for email.");
+  });
+
+  it("refuses settings from anyone else, a stale revision, a bad shape and an oversized body", async () => {
+    const g = await gateway();
+    const json = { "content-type": "application/json" };
+    const put = (search: string, body: unknown) => g.settingsRequest(search, { method: "PUT", headers: json, body: typeof body === "string" ? body : JSON.stringify(body) });
+    expect((await g.settingsRequest("user=user_other")).status).toBe(403);
+    expect((await put("user=user_other", DEFAULT_LIVE_CONTROL_SETTINGS)).status).toBe(403);
+    expect((await put("", DEFAULT_LIVE_CONTROL_SETTINGS)).status).toBe(401);
+    expect((await put(`user=${OWNER}`, { ...DEFAULT_LIVE_CONTROL_SETTINGS, actionSpeed: "ludicrous" })).status).toBe(400);
+    expect((await put(`user=${OWNER}`, "{nope")).status).toBe(400);
+    expect((await put(`user=${OWNER}`, { ...DEFAULT_LIVE_CONTROL_SETTINGS, instructions: "x".repeat(9000) })).status).toBe(413);
+    expect((await put(`user=${OWNER}`, { ...DEFAULT_LIVE_CONTROL_SETTINGS, voiceReplies: true })).status).toBe(200);
+    expect((await put(`user=${OWNER}`, { ...DEFAULT_LIVE_CONTROL_SETTINGS, actionSpeed: "fast" })).status).toBe(409);
+    expect(await (await g.settingsRequest(`user=${OWNER}`)).json()).toMatchObject({ revision: 1, voiceReplies: true, actionSpeed: "balanced" });
   });
 });
