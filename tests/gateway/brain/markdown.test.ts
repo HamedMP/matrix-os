@@ -10,13 +10,14 @@ describe("Brain Markdown facts", () => {
     ].join("\n"));
     expect(note.title).toBe("Launch plan");
     expect(note.aliases).toEqual(["Go live", "launch plan"]);
-    expect(note.links).toEqual(["sara kim", "pricing"]);
+    expect(note.links).toEqual(["people/sara kim", "pricing"]);
     expect(note.tags.sort()).toEqual(["q4", "work"]);
   });
 
   it("falls back to the file name for the title", () => {
     expect(parseNote("Inbox/Idea.md", "no heading").title).toBe("Idea");
-    expect(normalizeTarget("Folder/Note.md|alias")).toBe("note");
+    expect(normalizeTarget("Folder/Note.md|alias")).toBe("folder/note");
+    expect(normalizeTarget("Note.md|alias")).toBe("note");
   });
 
   it("finds only unlinked, whole-word mentions and links them all in one pass", () => {
@@ -29,8 +30,8 @@ describe("Brain Markdown facts", () => {
   });
 
   it("rewrites every form of an inbound link on rename", () => {
-    const result = rewriteLinks("[[Old]] [[folder/Old|alias]] [[Old#h]] [[Older]]", "Old", "New");
-    expect(result).toEqual({ content: "[[New]] [[New|alias]] [[New#h]] [[Older]]", rewritten: 3 });
+    const result = rewriteLinks("[[Old]] [[folder/Old|alias]] [[Old#h]] [[Older]]", "folder/Old.md", "folder/New.md");
+    expect(result).toEqual({ content: "[[New]] [[folder/New|alias]] [[New#h]] [[Older]]", rewritten: 3 });
   });
 
   it("truncates UTF-8 without splitting a code point", () => {

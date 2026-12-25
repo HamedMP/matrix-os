@@ -76,7 +76,12 @@ describe("Greptile #4167 second review", () => {
       await bootstrapBrainDatabase(store.db);
       const { VaultIndex } = await import("../../../packages/gateway/src/brain/indexer/vault-index.js");
       const index = new VaultIndex(store.db, OWNER);
-      for (let i = 0; i < 1_500; i += 1) await index.upsertNote(`Inbox/n${i}.md`, "x", `e${i}`, new Date());
+      // Seeded in one statement: one-by-one upserts take the per-vault admission lock and are slow.
+      const sourceId = await index.sourceId();
+      const { sql } = await import("kysely");
+      await sql`INSERT INTO brain_items (source_id, scope_id, external_id, kind, path, title, body, occurred_at, content_hash)
+        SELECT ${sourceId}, ${OWNER}, 'Inbox/n' || i || '.md', 'note', 'Inbox/n' || i || '.md', 'n' || i, 'x', now(), 'e' || i
+        FROM generate_series(0, 1499) AS i`.execute(store.db);
       // Paused after the first batch began: the first 1,000 are removed, the rest wait for resume.
       const removed = await index.removeNotes(Array.from({ length: 1_500 }, (_, i) => `Inbox/n${i}.md`), () => true);
       expect(removed).toBe(1_000);
