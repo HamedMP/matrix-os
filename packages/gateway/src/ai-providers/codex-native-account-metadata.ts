@@ -76,6 +76,12 @@ export interface CodexNativeAccountMetadataReader {
  */
 export const CODEX_IDENTITY_REUSE_MAX_MS = 10 * 60_000;
 const OBSERVATION_FRESHNESS_MS = 30_000;
+/**
+ * A reused observation must outlive the projection and admission that follow
+ * it; one picked up in its last moments went stale mid-request and closed the
+ * owner's Codex route. Closer to expiry, the unchanged proof is restamped.
+ */
+const REUSE_FRESHNESS_MARGIN_MS = 15_000;
 
 const statIdentity = (info: { dev: number; ino: number; size: number; mtimeMs: number; ctimeMs: number }) =>
   `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
@@ -181,7 +187,7 @@ export function createCodexNativeAccountMetadataReader(input: {
       recentIdentity = null;
       return null;
     }
-    if (freshAt(recent.value, time)) return recent.value;
+    if (freshAt(recent.value, time) && Date.parse(recent.value.staleAfter) - time >= REUSE_FRESHNESS_MARGIN_MS) return recent.value;
     // The credential source is provably unchanged since the app-server proof:
     // serve it as a new observation. Allowance usage is never carried forward.
     const at = new Date(time);
