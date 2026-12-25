@@ -37,6 +37,8 @@ interface ForwardWebSocket {
 export interface StartPortForwardOptions extends ForwardSpec {
   gatewayUrl: string;
   token: string;
+  /** Resolve the pinned route's current bearer per dial. A failed lookup never falls back. */
+  getToken?: (signal: AbortSignal) => Promise<string>;
   maxConnections?: number;
   maxFrameBytes?: number;
   idleTimeoutMs?: number;
@@ -283,8 +285,10 @@ export async function startPortForward(options: StartPortForwardOptions): Promis
     idleTimer: ReturnType<typeof setTimeout>;
     close(): void;
   }>();
+  // Count lookups against the connection limit before any asynchronous work.
+  const pending = new Set<Socket>();
   const server = createServer((tcp) => {
-    if (active.size >= maxConnections) {
+    if (active.size + pending.size >= maxConnections) {
       options.onEvent?.("connection_rejected", {
         ...eventData(undefined, "connection_limit"),
       });
@@ -293,8 +297,42 @@ export async function startPortForward(options: StartPortForwardOptions): Promis
     }
 
     const connectionId = nextConnectionId++;
-    const ws = new WebSocketImpl(createForwardWebSocketUrl(options.gatewayUrl), {
-      headers: { Authorization: `Bearer ${options.token}` },
+    if (!options.getToken) {
+      dial(tcp, connectionId, options.token);
+      return;
+    }
+    pending.add(tcp);
+    const controller = new AbortController();
+    const cancel = () => {
+      if (!pending.delete(tcp)) return;
+      clearTimeout(timer);
+      controller.abort();
+      tcp.destroy();
+    };
+    const fail = () => {
+      if (!pending.has(tcp)) return;
+      cancel();
+      options.onEvent?.("connection_error", eventData(connectionId, "auth_unavailable"));
+    };
+    const timer = setTimeout(fail, Math.min(idleTimeoutMs, 10_000));
+    timer.unref();
+    tcp.once("error", cancel);
+    tcp.once("close", cancel);
+    const getToken = options.getToken;
+    void Promise.resolve().then(() => getToken(controller.signal)).then(token => {
+      if (!pending.has(tcp) || tcp.destroyed) return;
+      if (!token) return fail();
+      dial(tcp, connectionId, token);
+      pending.delete(tcp);
+      clearTimeout(timer);
+      tcp.off("error", cancel);
+      tcp.off("close", cancel);
+    }).catch(fail);
+  });
+
+  function dial(tcp: Socket, connectionId: number, token: string) {
+    const ws = new WebSocketImpl!(createForwardWebSocketUrl(options.gatewayUrl), {
+      headers: { Authorization: `Bearer ${token}` },
     });
     ws.binaryType = "arraybuffer";
     let remoteReady = false;
@@ -481,7 +519,7 @@ export async function startPortForward(options: StartPortForwardOptions): Promis
     ws.on("message", onWsMessage);
     ws.on("close", onWsClose);
     ws.on("error", onWsError);
-  });
+  }
 
   const ready = new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -498,6 +536,7 @@ export async function startPortForward(options: StartPortForwardOptions): Promis
   });
 
   const closeServer = async () => {
+    for (const tcp of pending) tcp.destroy();
     for (const state of Array.from(active)) {
       state.close();
     }

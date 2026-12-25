@@ -11,7 +11,7 @@ import {
   startPortForward,
   type PortForwardHandle,
 } from "../../packages/sync-client/src/cli/port-forward.js";
-import { saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { clearProfileAuth, saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
@@ -161,6 +161,50 @@ describe("matrix port forward", () => {
         },
       },
     ]);
+  });
+
+  it("uses a fresh credential only for the original profile, account, runtime and gateway", async () => {
+    const root = await tempHome();
+    await writeProfiles(root);
+    const original = {
+      accessToken: "initial", expiresAt: Date.now() + 60_000,
+      userId: "user_cloud", handle: "cloud", runtimeSlot: "primary",
+    };
+    await saveProfileAuth("cloud", original);
+    captureLogs();
+    const startForward = vi.fn(async (options: Parameters<typeof startPortForward>[0]) => ({
+      ...options, ready: Promise.resolve(), closed: Promise.resolve(), close: async () => {},
+    }));
+    const run = async (args: Record<string, string> = {}) => {
+      await portCommand.subCommands!.forward.run!({
+        args: { spec: "3000", json: true, startForward, ...args },
+      } as never);
+      return startForward.mock.calls.at(-1)![0].getToken;
+    };
+    // A profile rotation must never disclose the new token to an override.
+    expect(await run({ gateway: "https://elsewhere.example" })).toBeUndefined();
+    expect(await run({ token: "explicit" })).toBeUndefined();
+    const getToken = await run();
+    expect(getToken).toBeTypeOf("function");
+    const read = () => getToken!(new AbortController().signal);
+    const replacement = { ...original, accessToken: "replacement" };
+    await saveProfileAuth("cloud", replacement);
+    expect(await read()).toBe("replacement");
+    for (const change of [
+      { userId: "another" }, { runtimeSlot: "dev" }, { handle: "elsewhere" }, { expiresAt: 0 },
+    ]) {
+      await saveProfileAuth("cloud", { ...replacement, ...change });
+      await expect(read()).rejects.toThrow();
+    }
+    await saveProfileAuth("cloud", replacement);
+    await clearProfileAuth("cloud");
+    await expect(read()).rejects.toThrow();
+    await saveProfileAuth("cloud", replacement);
+    await writeFile(join(root, ".matrixos", "profiles.json"), JSON.stringify({
+      active: "cloud",
+      profiles: { cloud: { platformUrl: "https://platform.example", gatewayUrl: "https://new.example" } },
+    }));
+    await expect(read()).rejects.toThrow();
   });
 
   it("emits safe JSON errors for invalid specs", async () => {
