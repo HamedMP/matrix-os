@@ -1,3 +1,4 @@
+import type { SessionTables } from './database/migrations/client-sessions.js';
 import { randomUUID } from 'node:crypto';
 import {
   Kysely,
@@ -709,6 +710,8 @@ interface PortAssignmentsTable {
 }
 
 interface DeviceCodesTable {
+  client_public_key?: string | null;
+  client_label?: string | null;
   device_code: string;
   user_code: string;
   clerk_user_id: string | null;
@@ -886,7 +889,7 @@ export interface AccountDeletionJobsTable {
 import type { GooglePurchaseTable, GoogleCheckoutAttributionTable } from './billing/google-tracking-migration.js';
 
 import type { AppStoreTables } from './app-store/tables.js';
-export interface PlatformDatabase extends AppStoreTables {
+export interface PlatformDatabase extends AppStoreTables, SessionTables {
   preview_pairs: import('./preview-pair/types.js').PreviewPairsTable;
   preview_pair_fixtures: import('./preview-pair/types.js').PreviewPairFixturesTable;
   preview_pair_generations: import('./preview-pair/types.js').PreviewPairGenerationsTable;

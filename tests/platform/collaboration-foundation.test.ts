@@ -90,6 +90,7 @@ describe('platform schema registration (S01 foundation)', () => {
       'golden-snapshots',
       'provider-deletion',
       'directory-and-social',
+      'client-sessions',
       'preview-drive',
       'account-deletion',
       'free-tier',

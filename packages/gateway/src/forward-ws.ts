@@ -63,7 +63,7 @@ interface PendingForwardConnectionState {
 }
 
 export interface ForwardTunnelHub {
-  createHandler(): {
+  createHandler(sessionTokenExp?: number): {
     onOpen?(evt: unknown, ws: ForwardWs): void;
     onMessage?(evt: ForwardWsMessageEvent, ws: ForwardWs): void;
     onClose?(): void;
@@ -272,7 +272,10 @@ export function createForwardTunnelHub(options: ForwardTunnelHubOptions = {}): F
   const active = new Set<ForwardConnectionState>();
   const pending = new Set<PendingForwardConnectionState>();
 
-  function createHandler() {
+  function createHandler(sessionTokenExp?: number) {
+    // Traffic can extend the idle timeout, never the signed session deadline.
+    const deadline = sessionTokenExp === undefined ? Infinity : sessionTokenExp * 1000;
+    const timeout = () => Math.max(0, Math.min(idleTimeoutMs, deadline - Date.now()));
     let state: ForwardConnectionState | null = null;
     let pendingState: PendingForwardConnectionState | null = null;
 
@@ -321,7 +324,7 @@ export function createForwardTunnelHub(options: ForwardTunnelHubOptions = {}): F
           sendError(pendingState.ws, "idle_timeout");
         }
         cleanupPending();
-      }, idleTimeoutMs);
+      }, timeout());
       pendingState.idleTimer.unref?.();
     };
 
@@ -336,7 +339,7 @@ export function createForwardTunnelHub(options: ForwardTunnelHubOptions = {}): F
           sendError(state.ws, "idle_timeout");
         }
         cleanup();
-      }, idleTimeoutMs);
+      }, timeout());
       state.idleTimer.unref?.();
     };
 
@@ -416,7 +419,7 @@ export function createForwardTunnelHub(options: ForwardTunnelHubOptions = {}): F
         idleTimer: setTimeout(() => {
           sendError(ws, "idle_timeout");
           cleanup();
-        }, idleTimeoutMs),
+        }, timeout()),
       };
       state.idleTimer.unref?.();
       active.add(state);
@@ -478,12 +481,16 @@ export function createForwardTunnelHub(options: ForwardTunnelHubOptions = {}): F
               sendError(ws, "idle_timeout");
             }
             cleanupPending();
-          }, idleTimeoutMs),
+          }, timeout()),
         };
         pendingState.idleTimer.unref?.();
         pending.add(pendingState);
       },
       onMessage(evt: ForwardWsMessageEvent, ws: ForwardWs) {
+        if (Date.now() >= deadline) {
+          fail(ws, "session_expired");
+          return;
+        }
         if (isBinaryMessage(evt.data)) {
           const chunk = bufferFromMessage(evt.data);
           if (!state?.opened) {

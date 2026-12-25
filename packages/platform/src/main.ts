@@ -411,7 +411,7 @@ export function createApp(deps: {
     const syncJwtToken = bearerToken ?? appSessionToken;
     if (!platformJwtSecret || !syncJwtToken) return null;
     try {
-      const claims = await verifySyncJwt(syncJwtToken, { secret: platformJwtSecret });
+      const claims = await verifySyncJwt(syncJwtToken, { db, secret: platformJwtSecret });
       return claims.sub;
     } catch (err: unknown) {
       const kind = err instanceof Error ? err.name : typeof err;
@@ -442,7 +442,7 @@ export function createApp(deps: {
     }
   });
 
-  app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
+  app.use('*', createPilotCohortAccessGuard({ db, policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
     jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
 
   app.route('/', createAccountDeletionRoutes({service:deps.accountDeletion?.service,
@@ -524,6 +524,7 @@ export function createApp(deps: {
         jwtSecret: platformJwtSecret,
         supportIdentitySecret: appEnv.POSTHOG_CONVERSATIONS_IDENTITY_SECRET,
         platformUrl: deviceAuthPublicUrl,
+        sessionClerkSecret: appEnv.MATRIX_CLI_DEVICE_SESSIONS === 'true' ? appEnv.CLERK_SECRET_KEY : undefined,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),
         fetchUserProfile: (clerkUserId) => fetchDeviceDisplayProfile(clerkUserId, process.env),
@@ -650,7 +651,7 @@ export function createApp(deps: {
   const journeyAppOrigin = appOrigin(appEnv);
   const resolveJourneyUser = createJourneyUserResolver({
     clerkAuth: clerkAuth ?? undefined,
-    syncJwtSecret: platformJwtSecret ?? undefined,
+    db, syncJwtSecret: platformJwtSecret ?? undefined,
   });
   const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
@@ -808,7 +809,7 @@ export function createApp(deps: {
     db,
     platformSecret,
     internalIntegrationRoutes: deps.internalIntegrationRoutes,
-    verifyGmailOwnerSession: createGmailOwnerSessionVerifier(clerkAuth, platformJwtSecret),
+    verifyGmailOwnerSession: createGmailOwnerSessionVerifier(clerkAuth, platformJwtSecret, db),
     privatePreviewEligibility,
   });
   registerGetStartedBotNameRoutes(app, { db, platformSecret, env: appEnv });

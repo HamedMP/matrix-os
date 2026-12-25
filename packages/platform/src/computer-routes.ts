@@ -323,7 +323,9 @@ export function createComputerRoutes(opts: {
         handle: machine.handle,
         gatewayUrl: opts.getGatewayUrlForHandle(machine.handle),
         runtimeSlot: machine.runtimeSlot,
-        sessionProvenance: identity.sessionProvenance,
+        sessionId: identity.sessionId,
+        sessionTokenExp: identity.sessionTokenExp,
+        sessionProvenance: identity.sessionId ? undefined : identity.sessionProvenance,
         expiresInSec: remainingLifetime,
         now,
       });

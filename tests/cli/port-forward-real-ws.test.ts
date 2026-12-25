@@ -119,3 +119,28 @@ describe("port forward with real ws", () => {
     await new Promise<void>((resolve) => websocketServer.close(() => resolve()));
   });
 });
+
+it("bounds pending lookups and cancels a late result when the listener closes", async () => {
+  const gateway = createServer();
+  const upgrade = vi.fn((_request, socket) => socket.destroy());
+  gateway.on("upgrade", upgrade);
+  const port = await listen(gateway);
+  const lookup = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<AbortSignal>();
+  const forward = await startPortForward({
+    gatewayUrl: `http://127.0.0.1:${port}`, token: "unused",
+    localHost: "127.0.0.1", localPort: 0, remoteHost: "127.0.0.1", remotePort: 3000,
+    maxConnections: 1,
+    getToken: signal => { started.resolve(signal); return lookup.promise; },
+  });
+  forwards.push(forward);
+  await connect(forward);
+  const signal = await started.promise;
+  const blocked = await connect(forward);
+  await once(blocked, "close");
+  await forward.close();
+  await vi.waitFor(() => expect(signal.aborted).toBe(true));
+  lookup.resolve("too late");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(upgrade).not.toHaveBeenCalled();
+});

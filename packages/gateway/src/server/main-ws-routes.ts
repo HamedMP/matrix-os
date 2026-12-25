@@ -1,3 +1,4 @@
+import { sessionDeadline } from "../request-principal.js";
 /** Register the authenticated main shell WebSocket and its bounded replay lifecycle. */
 import { randomUUID } from "node:crypto";
 import { type Hono } from "hono";
@@ -67,6 +68,7 @@ export interface MainWebSocketRouteOptions {
   logUnexpectedJsonParseFailure(context: string, error: unknown): void;
 }
 
+
 export function registerMainWebSocketRoutes(options: MainWebSocketRouteOptions): void {
   const {
     app, upgradeWebSocket, syncReport, isSyncReportSent, markSyncReportSent,
@@ -82,6 +84,8 @@ export function registerMainWebSocketRoutes(options: MainWebSocketRouteOptions):
       // sync:subscribe branch below keys peers off the same principal as the
       // HTTP sync routes. authMiddleware ran on the upgrade request and
       // stashed claims if a JWT was presented.
+      const deadline = sessionDeadline(c);
+      let sessionTimer: ReturnType<typeof setTimeout> | undefined;
       let syncPeerLifecycle = null;
       let syncPeerSocket: WSContext | null = null;
       let conversationOwnerScope: ReturnType<typeof ownerScopeFromPrincipal> | undefined;
@@ -178,6 +182,10 @@ export function registerMainWebSocketRoutes(options: MainWebSocketRouteOptions):
 
       return {
         onOpen(_evt, ws) {
+          if (deadline) {
+            sessionTimer = setTimeout(() => ws.close(1008, "Session expired"), Math.max(0, deadline * 1000 - Date.now()));
+            sessionTimer.unref?.();
+          }
           syncPeerSocket = ws;
           evictOldestMainWsClientIfNeeded();
           clients.add(ws);
@@ -531,6 +539,7 @@ export function registerMainWebSocketRoutes(options: MainWebSocketRouteOptions):
         },
 
         onClose(_evt, ws) {
+          clearTimeout(sessionTimer);
           clearConversationRunAttachment();
           syncPeerLifecycle?.close();
           syncPeerSocket = null;

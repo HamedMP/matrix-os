@@ -1,0 +1,73 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import type { PlatformDB } from './db.js';
+import type { ClientSession } from './database/migrations/client-sessions.js';
+
+const DAY = 86_400_000;
+export const IDLE_LIMIT = 7 * DAY;
+
+export function liveSessions(db: PlatformDB, now: number) {
+  return db.executor.selectFrom('client_sessions').where('revoked_at', 'is', null)
+    .where('idle_expires_at', '>', now).where('max_expires_at', '>', now);
+}
+
+export function sessionGrant(row: ClientSession, ms: number) {
+  const now = Math.floor(ms / 1000);
+  const exp = Math.min(now + 3600, Math.floor(Math.min(row.idle_expires_at, row.max_expires_at) / 1000));
+  if (exp <= now) throw new Error('Session ended');
+  return {
+    claims: { sessionId: row.id, now, expiresInSec: exp - now, sessionTokenExp: exp },
+    metadata: { sessionId: row.id, idleExpiresAt: row.idle_expires_at, maxExpiresAt: row.max_expires_at },
+  };
+}
+
+// Caller owns the transaction consuming the approved device code.
+export async function startSession(db: PlatformDB, owner: string, publicKey: string, label: string, now: number) {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${'cli:' + owner}, 0))`.execute(db.executor);
+  const overflow = await liveSessions(db, now).where('clerk_user_id', '=', owner)
+    .select('id').orderBy('last_renewed_at', 'desc').orderBy('id').offset(19).forUpdate().execute();
+  if (overflow.length) {
+    await db.executor.updateTable('client_sessions').set({ revoked_at: now, revoked_reason: 'limit' })
+      .where('id', 'in', overflow.map(r => r.id)).execute();
+  }
+  const row: ClientSession = {
+    id: randomUUID(), clerk_user_id: owner, kind: 'cli', label, public_key: publicKey,
+    created_at: now, last_renewed_at: now, idle_expires_at: now + IDLE_LIMIT,
+    max_expires_at: now + 30 * DAY, revoked_at: null, revoked_reason: null,
+  };
+  await db.executor.insertInto('client_sessions').values(row).execute();
+  return sessionGrant(row, now);
+}
+
+export function digest(nonce: string) {
+  return createHash('sha256').update(nonce).digest('hex');
+}
+
+export async function challenge(db: PlatformDB, id: string) {
+  const nonce = randomBytes(32).toString('base64url');
+  await db.transaction(async trx => {
+    const row = await liveSessions(trx, Date.now()).where('id', '=', id).select('id').forUpdate().executeTakeFirst();
+    if (!row) return;
+    const old = await trx.executor.selectFrom('client_session_challenges').select('nonce_hash')
+      .where('session_id', '=', id).orderBy('expires_at', 'desc').offset(4).execute();
+    if (old.length) {
+      await trx.executor.deleteFrom('client_session_challenges')
+        .where('nonce_hash', 'in', old.map(r => r.nonce_hash)).execute();
+    }
+    await trx.executor.insertInto('client_session_challenges').values({
+      session_id: id, nonce_hash: digest(nonce), expires_at: Date.now() + 60_000,
+    }).execute();
+  });
+  return nonce;
+}
+
+export async function cleanupSessions(db: PlatformDB) {
+  const now = Date.now();
+  await db.transaction(async trx => {
+    await trx.executor.deleteFrom('client_session_challenges').where('expires_at', '<=', now).execute();
+    await trx.executor.deleteFrom('client_sessions').where(eb => eb.or([
+      eb('revoked_at', '<=', now - 30 * DAY), eb('idle_expires_at', '<=', now - 30 * DAY),
+      eb('max_expires_at', '<=', now - 30 * DAY),
+    ])).execute();
+  });
+}

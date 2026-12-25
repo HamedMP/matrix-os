@@ -160,7 +160,7 @@ import { createPreviewManager } from "./preview-manager.js";
 import { createProjectManager } from "./project-manager.js";
 import { registerGithubDeveloperSetup } from "./github-developer-setup.js";
 import { createProvisioner } from "./provisioner.js";
-import { getOptionalRequestPrincipal, requireRequestPrincipal } from "./request-principal.js";
+import { getOptionalRequestPrincipal, requireRequestPrincipal, sessionDeadline } from "./request-principal.js";
 import { createCodexNativeKeyReadinessReader } from "./ai-providers/codex-native-key-readiness.js";
 import { createReviewStore } from "./review-store.js";
 import {
@@ -1291,7 +1291,7 @@ export async function createGateway(config: GatewayConfig) {
     finalizeWithSummary, logUnexpectedJsonParseFailure,
   });
 
-  app.get("/ws/forward", upgradeWebSocket(() => forwardTunnelHub.createHandler()));
+  app.get("/ws/forward", upgradeWebSocket((c) => forwardTunnelHub.createHandler(sessionDeadline(c))));
 
   registerCodingAgentThreadWebSocketRoutes({
     app, upgradeWebSocket, codingAgentThreadStream,

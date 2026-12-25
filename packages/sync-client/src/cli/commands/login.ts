@@ -74,6 +74,7 @@ export const loginCommand = defineCommand({
         "Skip the device flow and authenticate the local profile. Dev only -- the gateway must be running with no MATRIX_AUTH_TOKEN.",
       default: false,
     },
+    renewable: { type: "boolean", description: "Request device-key renewal on supported platforms" },
     platform: {
       type: "string",
       description: "Override platform URL (default: from config or app.matrix-os.com)",
@@ -159,9 +160,14 @@ export const loginCommand = defineCommand({
     const auth = await login({
       platformUrl,
       clientId: "matrixos-cli",
+      ...(ctx.args.renewable ? { renewable: true } : {}),
       tokenStorePath: authFilePathForProfile(profileName),
       quiet: json,
     });
+
+    if (ctx.args.renewable && !auth.sessionId && !json) {
+      console.warn("This platform returned a fixed login. Device renewal is unavailable.");
+    }
 
     // Discover the user's gateway URL via /api/me. Contract: 404 means the
     // user has no container yet (the ONLY "no container" signal); 200 always
@@ -259,6 +265,7 @@ export const loginCommand = defineCommand({
     const data = {
       profile: profileName,
       handle: auth.handle,
+      ...(ctx.args.renewable ? { renewable: Boolean(auth.sessionId) } : {}),
       gatewayUrl: next.gatewayUrl,
       platformUrl,
     };

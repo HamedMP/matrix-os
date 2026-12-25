@@ -35,6 +35,7 @@ export function approvalPage(
   scriptNonce: string,
   nativeRedirectUri: string | null,
   nativeRedirectSig: string | null,
+  renewable = false,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -751,7 +752,9 @@ export function approvalPage(
       <div class="panel-intro">
         <p class="eyebrow">One last step</p>
         <h2>Approve ${productLabel}</h2>
-        <p>Allow this device to open your Matrix OS cloud computer.</p>
+        <p>${renewable
+          ? 'Allow this CLI to access your computers for up to 30 days. You’ll need to sign in again after 7 days without use.'
+          : 'Allow this device to open your Matrix OS cloud computer.'}</p>
       </div>
       <div id="signin-area" style="display:none"></div>
       <form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">

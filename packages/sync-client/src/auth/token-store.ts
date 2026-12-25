@@ -1,3 +1,4 @@
+import { withProfileRefreshLock } from "../mcp/remote-oauth-lock.js";
 import { readFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -6,6 +7,9 @@ import { writeUtf8FileAtomic } from "../lib/atomic-write.js";
 import { profileAuthPath } from "../lib/profiles.js";
 
 export const AuthDataSchema = z.object({
+  sessionId: z.uuid().optional(),
+  idleExpiresAt: z.number().optional(),
+  maxExpiresAt: z.number().optional(),
   accessToken: z.string().min(1),
   refreshToken: z.string().min(1).optional(),
   expiresAt: z.number().nonnegative(),
@@ -48,10 +52,15 @@ export async function loadAuth(path?: string): Promise<AuthData | null> {
 export async function saveAuth(
   data: AuthData,
   path?: string,
+  key?: { privateKey: string; origin: string },
 ): Promise<void> {
   const filePath = path ?? authFilePath();
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
-  await writeUtf8FileAtomic(filePath, JSON.stringify(data, null, 2), 0o600);
+  await withProfileRefreshLock(filePath + ".lock", () => writeGrant(data, filePath, key));
+}
+
+export async function writeGrant(data: AuthData, path: string, key?: { privateKey: string; origin: string }) {
+  await writeUtf8FileAtomic(path, JSON.stringify({ ...data, ...key }, null, 2), 0o600);
 }
 
 export async function clearAuth(path?: string): Promise<void> {
@@ -71,11 +80,15 @@ export async function clearAuth(path?: string): Promise<void> {
   }
 }
 
-export function loadProfileAuth(
+export async function loadProfileAuth(
   profileName: string,
   configDir?: string,
 ): Promise<AuthData | null> {
-  return loadAuth(authFilePathForProfile(profileName, configDir));
+  const path = authFilePathForProfile(profileName, configDir);
+  const auth = await loadAuth(path);
+  if (!auth?.sessionId) return auth;
+  const { getFreshAuth } = await import("./device-session.js");
+  return getFreshAuth(path, profileName, configDir, auth);
 }
 
 export function saveProfileAuth(
@@ -86,11 +99,17 @@ export function saveProfileAuth(
   return saveAuth(data, authFilePathForProfile(profileName, configDir));
 }
 
-export function clearProfileAuth(
+export async function clearProfileAuth(
   profileName: string,
   configDir?: string,
 ): Promise<void> {
-  return clearAuth(authFilePathForProfile(profileName, configDir));
+  const path = authFilePathForProfile(profileName, configDir);
+  const auth = await loadAuth(path);
+  if (auth?.sessionId) {
+    const { logoutSession } = await import("./device-session.js");
+    return logoutSession(path, auth.sessionId);
+  }
+  return clearAuth(path);
 }
 
 export function isExpired(auth: AuthData): boolean {

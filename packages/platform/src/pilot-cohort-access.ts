@@ -65,6 +65,7 @@ export function parseBearerAuthorization(header: string | undefined): string | u
  * Internal machine/operator tokens are not user JWTs and retain their guards.
  */
 export function createPilotCohortAccessGuard(opts: {
+  db?: import('./db.js').PlatformDB;
   policy: PilotCohortPolicy;
   clerkAuth?: ClerkAuth;
   jwtSecret: string;
@@ -94,7 +95,7 @@ export function createPilotCohortAccessGuard(opts: {
       }
       if (!opts.jwtSecret) continue;
       try {
-        const claims = await verifySyncJwt(token, { secret: opts.jwtSecret });
+        const claims = await verifySyncJwt(token, { db: opts.db, secret: opts.jwtSecret });
         if (!isPilotCohortMember(opts.policy, claims.sub)) return deny(403);
       } catch (error: unknown) {
         // Signature/claim refusal is ordinary; configuration failures must not
