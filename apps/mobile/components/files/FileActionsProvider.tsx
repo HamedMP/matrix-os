@@ -13,7 +13,8 @@ import { FileMenuContext, type AfterFileChange, type FileMenuFor } from "./file-
 
 const NAME_MAX = 255;
 
-type FileDialog = { file: HomeFile; after: AfterFileChange; error: string | null }
+/** `opened` is the file that was there when the dialog opened: the one that the person is asked about. */
+type FileDialog = { file: HomeFile; opened: Promise<HomeFile>; after: AfterFileChange; error: string | null }
   & ({ type: "rename"; name: string } | { type: "trash" });
 
 const noun = ({ type }: HomeFile) => (type === "directory" ? "folder" : "file");
@@ -21,6 +22,9 @@ const noun = ({ type }: HomeFile) => (type === "directory" ? "folder" : "file");
 function failureMessage(change: FileDialog["type"], file: HomeFile, reason: FileChangeFailure): string {
   const what = `This ${noun(file)}`;
   if (reason === "missing") return `${what} is no longer there.`;
+  if (reason === "replaced") {
+    return `${what} changed on your computer, so it was not ${change === "rename" ? "renamed" : "moved to Trash"}. Check it and try again.`;
+  }
   if (reason === "taken") return "An item with this name already exists.";
   if (reason === "refused") return change === "rename" ? `${what} cannot be renamed here.` : `${what} cannot be moved to Trash here.`;
   const tried = change === "rename" ? `rename this ${noun(file)}` : `move this ${noun(file)} to Trash`;
@@ -35,7 +39,7 @@ function failureMessage(change: FileDialog["type"], file: HomeFile, reason: File
  * what is said are for the account and computer the file is on, and go with them.
  */
 export function FileActionsProvider({ children }: { children: ReactNode }) {
-  const { isTaken, rename, moveToTrash, restore } = useFileChanges();
+  const { identify, isTaken, rename, moveToTrash, restore } = useFileChanges();
   const [dialog, setDialog] = useState<FileDialog | null>(null);
   const [busy, setBusy] = useState(false);
   const { scope, isCurrent, showToast } = useAccountToasts();
@@ -52,7 +56,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
       key: "rename",
       label: "Rename",
       systemImage: "pencil",
-      onSelect: () => setDialog({ type: "rename", file, after, name: fileName(file.path), error: null }),
+      onSelect: () => setDialog({ type: "rename", file, opened: identify(file), after, name: fileName(file.path), error: null }),
     },
     {
       id: "item",
@@ -60,9 +64,9 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
       label: "Move to Trash",
       systemImage: "trash",
       destructive: true,
-      onSelect: () => setDialog({ type: "trash", file, after, error: null }),
+      onSelect: () => setDialog({ type: "trash", file, opened: identify(file), after, error: null }),
     },
-  ] : []), []);
+  ] : []), [identify]);
 
   const undo = async (file: HomeFile, receipt: TrashReceipt) => {
     const result = await restore(file, receipt);
@@ -81,7 +85,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
   /** Shows why it did not work: in the dialog when another try can help, or else in its place. */
   const fail = (asked: FileDialog, reason: FileChangeFailure) => {
     const message = failureMessage(asked.type, asked.file, reason);
-    if (reason !== "missing") return setDialog({ ...asked, error: message });
+    if (reason !== "missing" && reason !== "replaced") return setDialog({ ...asked, error: message });
     setDialog(null);
     showToast(message, "error");
   };
@@ -111,7 +115,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
     if (!canChangeFile(to)) return setDialog({ ...asked, error: "This name is reserved. Choose another one." });
     if (isTaken(to)) return fail(asked, "taken");
     void run(async () => {
-      const result = await rename(file, to);
+      const result = await rename(await asked.opened, to);
       if (!isCurrent()) return;
       if (!result.ok) return fail(asked, result.reason);
       setDialog(null);
@@ -121,8 +125,8 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
   };
 
   const confirmTrash = (asked: FileDialog) => run(async () => {
-    const { file, after } = asked;
-    const result = await moveToTrash(file);
+    const { file, opened, after } = asked;
+    const result = await moveToTrash(await opened);
     if (!isCurrent()) return;
     if (!result.ok) return fail(asked, result.reason);
     const receipt = result.value;

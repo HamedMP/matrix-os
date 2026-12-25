@@ -7,6 +7,10 @@ const FILE_CHANGE_ERROR = "This change could not be made. Try again.";
 /** The gateway's refusals. Anything else leaves open whether the change was made. */
 const REFUSALS = [400, 403, 404, 409];
 
+const FileIdentitySchema = z.object({
+  type: z.enum(["file", "directory"]),
+  created: z.string().max(64),
+});
 const RenamedSchema = z.object({ ok: z.literal(true) });
 const RestoredSchema = z.object({ ok: z.literal(true) });
 /** What names one move to the Trash, and no later one of the same file. */
@@ -21,6 +25,8 @@ const TrashedSchema = z.looseObject({ ok: z.literal(true) }).transform((body): T
 });
 
 export type TrashReceipt = z.infer<typeof TrashReceiptSchema>;
+/** Tells a file from another one at the same path. Editing or moving a file changes neither. */
+export type FileIdentity = z.infer<typeof FileIdentitySchema>;
 
 function change<T>(
   token: RequestToken,
@@ -41,6 +47,13 @@ function change<T>(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/** Which file or folder is at the path now. */
+export function fetchFileIdentity(token: RequestToken, gatewayUrl: string, path: string): Promise<RequestAnswer<FileIdentity>> {
+  const url = gatewayRequestUrl(gatewayUrl, "/api/files/stat", { path });
+  if (!url) return Promise.reject(new Error(FILE_CHANGE_ERROR));
+  return fetchAuthenticatedAnswer({ url, token, schema: FileIdentitySchema, errorMessage: FILE_CHANGE_ERROR, refusalStatuses: [404] });
 }
 
 /** Gives a file or folder another path. The gateway refuses one that is taken. */

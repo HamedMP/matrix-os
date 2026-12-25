@@ -65,12 +65,15 @@ The server is the only truth: a change shows in the lists after the computer con
 | Folder deleted elsewhere | "This folder could not be found." |
 | Name already taken, also when taken a moment ago (409) | The dialog says so and stays open |
 | Renamed or deleted elsewhere (404) | "This file is no longer there." It leaves the list |
+| Another file or folder put at the path while the dialog was open | "This file changed on your computer, so it was not moved to Trash. Check it and try again." Nothing is changed, the dialog closes and the folder is read again. The same for a rename |
 | Rename or delete answer lost | The folder is read again and decides: a rename that was made counts as done, and a file still in its place can be tried again |
 | Undo refused because the place is taken (409) | "The original location is occupied or unavailable." The item stays in the Trash |
 | Undo did not reach the computer | "Could not restore from Trash." with Try again |
 | Signed out, or another account or computer chosen meanwhile | The answer reaches only the lists of the account and computer it was sent for. An open dialog, a note and its Undo go away, and a late answer says nothing |
 
-**Known limit.** The gateway checks that a new name is free just before it renames. Two devices choosing the same name in the same instant could still collide. That needs a server change and is not part of this work.
+**Which file a dialog is about.** The app reads the file's type and creation time (`/api/files/stat`) when the dialog opens and again right before the change, and asks for the change only when both are the same. Editing a file in place keeps them. A program that saves by writing a new file changes them, and the person is asked to check. When the first read fails, the type and creation time from the list count; for a folder or a search result that is the type alone.
+
+**Known limits.** The gateway takes only a path for a rename or a delete, so a file swapped in the moment between the last read and the change would still be changed. Closing that needs the gateway to compare the file itself. The gateway also checks that a new name is free just before it renames. Two devices choosing the same name in the same instant could still collide. Both need a server change and are not part of this work.
 
 ## Out of scope
 

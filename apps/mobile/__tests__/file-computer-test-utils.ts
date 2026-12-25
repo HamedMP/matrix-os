@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { types } from "node:util";
@@ -51,6 +51,8 @@ export function fileComputer() {
     projectFiles: {} as Record<string, string>,
     /** Every request, as `METHOD /path?query`. */
     requests: [] as string[],
+    /** The requests that have been answered. */
+    answered: [] as string[],
     /** Answers with this status instead; 0 gives no answer. */
     refuse: null as number | null,
     /** Refuses only changes, with this status. */
@@ -59,7 +61,7 @@ export function fileComputer() {
     loseNextAnswer: false,
     /** Holds back the answer to these searches until the promise resolves. */
     slowSearches: {} as Record<string, Promise<void>>,
-    /** Holds back every file read until the promise resolves. */
+    /** Holds back the content of every file until the promise resolves. */
     slowReads: undefined as Promise<void> | undefined,
     /** Makes changes at once, and holds back their answers until the promise resolves. */
     slowChanges: undefined as Promise<void> | undefined,
@@ -72,6 +74,7 @@ export function fileComputer() {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, content);
     },
+    move(from: string, to: string) { renameSync(join(home, from), join(home, to)); },
     remove(path: string) { rmSync(join(home, path), { recursive: true }); },
     exists: (path: string) => existsSync(join(home, path)),
     read: (path: string) => readFileSync(join(home, path), "utf8"),
@@ -96,7 +99,6 @@ export function fileComputer() {
         return entries ? answer({ path, entries }) : answer({ error: "Invalid path" }, 400);
       }
       case "/api/files/stat": {
-        await computer.slowReads;
         const stat = await fileStat(home, path);
         return stat ? answer(stat) : answer({ error: "Not found" }, 404);
       }
@@ -121,6 +123,7 @@ export function fileComputer() {
         return answer(computer.searchTimesOut ? { ...found, results: [], truncated: true } : found);
       }
       case "/api/files/blob":
+        await computer.slowReads;
         return computer.exists(path) ? answer(readFileSync(join(home, path), "utf8")) : answer({ error: "Not found" }, 404);
       case "/api/file-previews/metadata":
       case "/api/file-previews/content": {
@@ -145,7 +148,9 @@ export function fileComputer() {
     init?.signal?.addEventListener("abort", () => computer.aborted.push(request));
     if (computer.refuse === 0) throw new TypeError("Network request failed");
     if (computer.refuse) return answer({ error: "unavailable" }, computer.refuse);
-    return respond(url, init?.body);
+    const response = await respond(url, init?.body);
+    computer.answered.push(request);
+    return response;
   });
   return computer;
 }
