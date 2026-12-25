@@ -106,6 +106,12 @@ export const mobileQueryKeys = {
     computerKey,
     path,
   ] as const,
+  fileSearches: (userId: string, computerKey: string) => ["mobile", "files", "search", userId, computerKey] as const,
+  fileSearch: (userId: string, computerKey: string, query: string, limit: number) => [
+    ...mobileQueryKeys.fileSearches(userId, computerKey),
+    query,
+    limit,
+  ] as const,
   /** `place` is null until the file's project is known. */
   filePreview: (userId: string, computerKey: string, place: FilePlace | null) => [
     "mobile",

@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import type { ReactElement, ReactNode } from "react";
+import { FlatList, RefreshControl, ScrollView, Text, View, type ListRenderItem } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { Spacer } from "@/components/ui";
@@ -23,9 +23,73 @@ export function Page({
   refreshing = false,
   onRefresh,
 }: PageProps) {
-  const { theme } = useUnistyles();
+  const refreshControl = usePageRefreshControl(refreshing, onRefresh);
   const content = (
     <View testID="page-content" style={styles.content}>
+      <PageHeading title={title} subtitle={subtitle} />
+      {children}
+      <Spacer size="3xl" />
+    </View>
+  );
+
+  return (
+    <View style={styles.screen}>
+      {scroll ? (
+        <ScrollView
+          alwaysBounceVertical={Boolean(onRefresh)}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={refreshControl}
+        >
+          {content}
+        </ScrollView>
+      ) : content}
+    </View>
+  );
+}
+
+interface PageListProps<Item> extends Pick<PageProps, "title" | "subtitle" | "refreshing" | "onRefresh"> {
+  /** Between the title and the rows. */
+  header: ReactNode;
+  data: readonly Item[];
+  keyExtractor: (item: Item) => string;
+  renderItem: ListRenderItem<Item>;
+  /** Below the rows, with the rest of the screen's height to itself. */
+  footer: ReactElement;
+}
+
+/** A page whose rows can be many. They are drawn as they are scrolled to, and the title scrolls away with them. */
+export function PageList<Item>({
+  title, subtitle, refreshing = false, onRefresh, header, data, keyExtractor, renderItem, footer,
+}: PageListProps<Item>) {
+  const refreshControl = usePageRefreshControl(refreshing, onRefresh);
+  return (
+    <FlatList
+      style={styles.screen}
+      contentContainerStyle={[styles.scrollContent, styles.listContent]}
+      data={data}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      alwaysBounceVertical={Boolean(onRefresh)}
+      keyboardShouldPersistTaps="handled"
+      // The keyboard would cover the end of the list.
+      keyboardDismissMode="on-drag"
+      refreshControl={refreshControl}
+      ListHeaderComponent={(
+        <>
+          <PageHeading title={title} subtitle={subtitle} />
+          {header}
+        </>
+      )}
+      ListFooterComponent={<>{footer}<Spacer size="3xl" /></>}
+      ListFooterComponentStyle={styles.listFooter}
+    />
+  );
+}
+
+function PageHeading({ title, subtitle }: Pick<PageProps, "title" | "subtitle">) {
+  return (
+    <>
       <Spacer size="lg" />
       {title ? (
         <>
@@ -41,33 +105,22 @@ export function Page({
           <Spacer size="xl" />
         </>
       ) : null}
-      {children}
-      <Spacer size="3xl" />
-    </View>
+    </>
   );
+}
 
+function usePageRefreshControl(refreshing: boolean, onRefresh: (() => void) | undefined) {
+  const { theme } = useUnistyles();
+  if (!onRefresh) return undefined;
   return (
-    <View style={styles.screen}>
-      {scroll ? (
-        <ScrollView
-          alwaysBounceVertical={Boolean(onRefresh)}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          refreshControl={onRefresh ? (
-            <RefreshControl
-              testID="page-refresh-control"
-              refreshing={refreshing}
-              onRefresh={withRefreshTap(onRefresh)}
-              tintColor={theme.v2.appColors.ink}
-              colors={[theme.v2.appColors.ink]}
-              progressBackgroundColor={theme.v2.appColors.canvas}
-            />
-          ) : undefined}
-        >
-          {content}
-        </ScrollView>
-      ) : content}
-    </View>
+    <RefreshControl
+      testID="page-refresh-control"
+      refreshing={refreshing}
+      onRefresh={withRefreshTap(onRefresh)}
+      tintColor={theme.v2.appColors.ink}
+      colors={[theme.v2.appColors.ink]}
+      progressBackgroundColor={theme.v2.appColors.canvas}
+    />
   );
 }
 
@@ -82,6 +135,12 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     flex: 1,
     paddingHorizontal: 20,
+  },
+  listContent: {
+    paddingHorizontal: 20,
+  },
+  listFooter: {
+    flexGrow: 1,
   },
   heading: {},
   title: {
