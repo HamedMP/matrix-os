@@ -85,6 +85,14 @@ Pipedream Linear use and import for those same owners after reconnection.
 Owners can still disconnect the old grant. Both switches default off.
 See the [Linear rollout spec](../../specs/2735-matrix-linear/spec.md).
 
+### Slack Connect Apps into Matrix OAuth
+
+`slack-connect-matrix-oauth` controls owner consent and direct Slack actions when
+its dedicated OAuth client is installed. `slack-connect-pipedream-retired`
+blocks the owner's legacy Slack action and import paths after reconnection.
+Owners can still disconnect the legacy grant. Both switches default off.
+See the [Slack rollout spec](../../specs/2739-matrix-slack/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

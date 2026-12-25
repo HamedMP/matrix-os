@@ -1,13 +1,14 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
+import { loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const headers = { host: 'app.matrix-os.com' };
 
-describe.each(['google-workspace', 'linear'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -61,4 +62,17 @@ describe.each(['google-workspace', 'linear'])('Matrix %s launcher routing', fami
     expect((await app.request(`${callback}/extra`, { headers })).status).toBe(401);
     expect(completed).toHaveBeenCalledOnce();
   });
+});
+
+
+it('loads only a separately configured Slack Connect Apps OAuth client', () => {
+  const messaging = { SLACK_CLIENT_ID: '333.444', SLACK_CLIENT_SECRET: 'messaging-secret', SLACK_TOKEN_ENCRYPTION_KEY: 'm'.repeat(43) };
+  const direct = { ...messaging, SLACK_CONNECT_OAUTH_CLIENT_ID: '111.222', SLACK_CONNECT_OAUTH_CLIENT_SECRET: 'connect-secret',
+    SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    SLACK_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/slack/oauth/callback' };
+  expect(loadSlackConnectConfig(messaging)).toBeUndefined();
+  expect(loadSlackConnectConfig(direct)).toMatchObject({ clientId: '111.222', clientSecret: 'connect-secret' });
+  expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_OAUTH_CLIENT_ID: messaging.SLACK_CLIENT_ID })).toThrow();
+  expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: messaging.SLACK_TOKEN_ENCRYPTION_KEY })).toThrow();
+  expect(() => loadSlackConnectConfig({ ...direct, SLACK_CONNECT_OAUTH_CALLBACK_URL: direct.SLACK_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
 });

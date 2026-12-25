@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { shouldRequireApproval, type ApprovalPolicy } from "./approval.js";
 import { createAuditLogger, type AuditLogger } from "./audit.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES } from "./tools/documents.js";
+import { hasUnexpectedSlackMessageFields } from "./tools/integrations.js";
 
 export interface HookInput {
   hook_event_name: string;
@@ -335,6 +336,12 @@ export function createIntegrationApprovalHook(
 ): (input: HookInput) => Promise<HookOutput> {
   return async (input) => {
     if (input.tool_name === "mcp__matrix-os-ipc__call_service") {
+      if (hasUnexpectedSlackMessageFields(input.tool_input)) {
+        return {
+          hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+          systemMessage: "Put Slack message fields inside params. Use params.thread_ts for replies.",
+        };
+      }
       const args = input.tool_input as { service?: unknown; action?: unknown } | undefined;
       const key = `${String(args?.service ?? "")}/${String(args?.action ?? "")}`;
       if (!MANAGED_WRITE_ACTIONS.has(key)) return {};

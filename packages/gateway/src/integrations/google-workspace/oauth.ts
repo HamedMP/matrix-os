@@ -19,13 +19,18 @@ const tokenSchema = z.object({ access_token: opaqueToken, refresh_token: opaqueT
 const accountSchema = z.object({ sub: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
   email: z.email().max(254), email_verified: z.literal(true) });
 const providerError = z.object({ error: z.string().max(64) });
-export const WorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
+const RefreshableWorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
   refreshToken: opaqueToken, expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
-export type GoogleWorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
+export type GoogleWorkspaceCredentials = z.infer<typeof RefreshableWorkspaceCredentialsSchema>;
+export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, z.strictObject({
+  clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
+  subject: z.string().regex(/^T[A-Z0-9]{1,63}:[UW][A-Z0-9]{1,63}$/),
+})]);
+export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {
   constructor(readonly code: "consent_required" | "invalid_grant" | "unavailable" = "unavailable") {
-    super("Google connection unavailable");
+    super("Integration connection unavailable");
     this.name = "GoogleWorkspaceOAuthError";
   }
 }
@@ -93,11 +98,12 @@ export function createGoogleWorkspaceOAuth(options: {
       if (!account.success) throw new GoogleWorkspaceOAuthError("consent_required");
       return { subject: account.data.sub, email: account.data.email.toLowerCase(), credentials };
     },
-    refresh(previous: GoogleWorkspaceCredentials, signal?: AbortSignal) {
-      if (previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+    refresh(previous: WorkspaceCredentials, signal?: AbortSignal) {
+      if (!("refreshToken" in previous) || previous.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       return token({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, previous, signal);
     },
-    async revoke(credentials: GoogleWorkspaceCredentials, callerSignal?: AbortSignal) {
+    async revoke(credentials: WorkspaceCredentials, callerSignal?: AbortSignal) {
+      if (!("refreshToken" in credentials)) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = deadline(callerSignal);
       const response = await post(revokeEndpoint, { token: credentials.refreshToken }, signal);
       if (response.status === 200) {

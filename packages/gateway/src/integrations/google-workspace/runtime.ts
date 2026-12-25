@@ -1,12 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { LINEAR_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { timingSafeStringEquals } from "../../security/timing-safe.js";
 import type { createLinearOAuth } from "../linear/oauth.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
-import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type GoogleWorkspaceOAuth } from "./oauth.js";
+import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type WorkspaceCredentials } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
 import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, isWorkspaceOAuthService, workspaceOAuthFamily,
   type GoogleWorkspaceAction, type GoogleWorkspaceActionInput, type WorkspaceOAuthFamily, type WorkspaceOAuthService } from "./types.js";
@@ -19,16 +19,22 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const binding = (family: WorkspaceOAuthFamily, owner: string, key: string) => ({ userId: `${family}:${owner}`, serverId: key });
 
 export interface GoogleWorkspaceProvider {
-  oauth: GoogleWorkspaceOAuth & {
+  oauth: {
     readonly clientId?: string;
     exchangeLinear?: ReturnType<typeof createLinearOAuth>["exchangeLinear"];
     refreshLinear?: ReturnType<typeof createLinearOAuth>["refreshLinear"];
+    authorize(state: string, verifier: string): string;
+    exchange(code: string, verifier: string, signal?: AbortSignal): Promise<{
+      subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
+    }>;
+    refresh(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials>;
+    revoke(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
   };
   action: GoogleWorkspaceAction;
 }
 
 export function createGoogleWorkspaceRuntime(options: {
-  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; browserOrigin: string;
+  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -37,17 +43,16 @@ export function createGoogleWorkspaceRuntime(options: {
 }) {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
-  if ((encryptionKey && encryptionKey.length !== 32)
-    || (options.linearEncryptionKey && options.linearEncryptionKey.length !== 32)
-    || (providers.linear && !options.linearEncryptionKey)
-    || ((providers.google_drive || providers.google_calendar) && !encryptionKey)
-    || (encryptionKey && options.linearEncryptionKey && timingSafeEqual(options.linearEncryptionKey, encryptionKey))
+  const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey };
+  const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
+  if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => timingSafeEqual(key, other)))
+    || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
     || origin.origin !== options.browserOrigin || origin.protocol !== "https:") {
     throw new GoogleWorkspaceOAuthError();
   }
   const nativeReturn = nativeMobileTargetPolicy(options.nativeMobileTarget).integrationRedirectUri;
   function credentialKey(family: WorkspaceOAuthFamily) {
-    const key = family === "linear" ? options.linearEncryptionKey : encryptionKey;
+    const key = keys[family];
     if (!key) throw new GoogleWorkspaceOAuthError("unavailable");
     return key;
   }
@@ -127,7 +132,8 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, subject: row.subject, provider };
+    if (service === "slack" && (!("subject" in credential) || credential.subject !== row.subject)) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
     const rotating = service === "linear";
     const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
@@ -206,7 +212,8 @@ export function createGoogleWorkspaceRuntime(options: {
       const payload = statePayload.parse({ service, verifier, label: accountLabel, redirectUri });
       await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
-      const url = new URL(family === "linear" ? LINEAR_AUTHORIZE_PATH : GOOGLE_WORKSPACE_AUTHORIZE, origin);
+      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH, slack: SLACK_CONNECT_AUTHORIZE_PATH };
+      const url = new URL(authorizePaths[family], origin);
       url.searchParams.set("state", state);
       return url.href;
     },
@@ -240,7 +247,7 @@ export function createGoogleWorkspaceRuntime(options: {
       try {
         if (lease && performance.now() >= latestStart) throw new GoogleWorkspaceOAuthError("unavailable");
         if (lease && !provider.oauth.exchangeLinear) throw new GoogleWorkspaceOAuthError();
-        const result = lease && provider.oauth.exchangeLinear
+        const result: Awaited<ReturnType<typeof provider.oauth.exchange>> = lease && provider.oauth.exchangeLinear
           ? await provider.oauth.exchangeLinear(code, attempt.verifier, signal, async grant => {
               issued = encrypt("linear", grant, row.owner, "uncommitted");
               await store.recordLinearIssue(row.owner, lease, issued);
@@ -250,7 +257,7 @@ export function createGoogleWorkspaceRuntime(options: {
         connection = await admitted(async () => {
           await requireEnabled(row.owner, attempt.service);
           return store.connect({ owner: row.owner, service: attempt.service, subject: result.subject, email: result.email,
-            label: attempt.label, scopes: result.credentials.scopes, linearExchange: lease,
+            label: attempt.label, displayName: result.displayName, scopes: result.credentials.scopes, linearExchange: lease,
             linearRefs: lease ? linearRefs(result.credentials) : undefined,
             encrypt: id => encrypt(family, result.credentials, row.owner, `grant:${id}`) });
         });
@@ -284,6 +291,12 @@ export function createGoogleWorkspaceRuntime(options: {
           await requireEnabled(owner, service);
           if ((await activeGrant(owner, service, connection.id)).revision !== current.revision) throw new GoogleWorkspaceOAuthError("consent_required");
         } });
+      } catch (error: unknown) {
+        if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") {
+          await store.markExpired(owner, service, connection.id, current.revision);
+          throw new GoogleWorkspaceOAuthError("consent_required");
+        }
+        throw error;
       } finally {
         // A failed release must not turn a successful create into an ambiguous result. The lease will expire.
         await claim?.release().catch((error: unknown) => {

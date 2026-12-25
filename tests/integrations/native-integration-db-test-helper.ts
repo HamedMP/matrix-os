@@ -23,9 +23,10 @@ function bootstrap(dialect: unknown): IntegrationFixtureDb {
     },
   });
 }
-export function createNativeIntegrationFixtureManager() {
+export function createNativeIntegrationFixtureManager(options: { concurrentTransactions?: boolean } = {}) {
   return createNativeFixtureManager({
-    createPool: config => new pg.Pool(config),
+    // Keep the clone and all its sessions under one owner, including race tests.
+    createPool: config => new pg.Pool(options.concurrentTransactions ? { ...config, max: 10 } : config),
     createDb: ({ dialect }) => bootstrap(dialect),
     createFallback: async () => {
       const instance = await createTestPGlite();

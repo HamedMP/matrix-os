@@ -95,6 +95,44 @@ describe('native Gmail consent through real integration actions', () => {
     expect(fetcher.mock.lastCall?.[0]).toBe('https://oauth2.googleapis.com/revoke');
   });
 
+  it('uses the saved native mailbox ID across a label collision and never replaces a removed mailbox', async () => {
+    await connect();
+    const [first] = await db.listConnectedServices(owner);
+    expect(first?.account_email).toBe('owner@gmail.test');
+    fetcher.mockResolvedValueOnce(Response.json({
+      access_token: 'second-access', refresh_token: 'second-refresh', token_type: 'Bearer', scope: GMAIL_SCOPE, expires_in: 3600,
+    })).mockResolvedValueOnce(Response.json({ emailAddress: 'second@gmail.test', historyId: '101' }));
+    await connect();
+    const both = await db.listConnectedServices(owner);
+    expect(both).toHaveLength(2);
+    const second = both.find(row => row.id !== first!.id)!;
+    expect(second.account_label).toBe(first!.account_label);
+    expect(second.account_email).toBe('second@gmail.test');
+    const action = { service: 'gmail', action: 'get_profile', label: first!.account_label };
+    const binding = { service: 'gmail', accountLabel: first!.account_label, connectionId: first!.id, expectedEmail: first!.account_email };
+    const read = (accountBinding = binding) => post(app, '/api/integrations/read-call', owner, { ...action, accountBinding });
+    const call = (connectionId?: string, label = action.label) =>
+      post(app, '/api/integrations/call', owner, { ...action, label, connectionId });
+    fetcher.mockClear();
+    expect((await read()).status).toBe(200);
+    expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get('authorization')).toBe('Bearer private-access');
+    expect((await call(second.id)).status).toBe(200);
+    expect(new Headers(fetcher.mock.lastCall?.[1]?.headers).get('authorization')).toBe('Bearer second-access');
+    fetcher.mockClear();
+    expect((await call()).status).toBe(409);
+    expect((await read({ ...binding, expectedEmail: second.account_email })).status).toBe(403);
+    expect((await call(first!.id, 'Different label')).status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const removed = await app.request('/api/integrations/' + first!.id, { method: 'DELETE', headers: { 'x-owner': owner } });
+    expect(removed.status).toBe(200);
+    fetcher.mockClear();
+    expect((await read()).status).toBeGreaterThanOrEqual(400);
+    expect((await call(first!.id)).status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(legacy.proxyGet).not.toHaveBeenCalled();
+  });
+
   it('keeps a saved Gmail label ambiguous after the original account expires', async () => {
     app = mount();
     await connect();
