@@ -11,6 +11,7 @@ export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
+  clickup: "https://clickup.com/favicons/apple-touch-icon.png",
   airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
   asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
@@ -101,6 +102,8 @@ export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize
 export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
 export const AIRTABLE_AUTHORIZE_PATH = "/api/integrations/airtable/oauth/authorize";
 export const AIRTABLE_CALLBACK_PATH = "/api/integrations/airtable/oauth/callback";
+export const CLICKUP_CONNECT_AUTHORIZE_PATH = "/api/integrations/clickup/oauth/authorize";
+export const CLICKUP_CONNECT_CALLBACK_PATH = "/api/integrations/clickup/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -119,6 +122,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   asana: "matrix_asana_",
   intercom: "matrix_intercom_",
   airtable: "matrix_airtable_",
+  clickup: "matrix_clickup_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -129,7 +133,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -151,6 +155,7 @@ const directAuthorizationPaths = {
   asana: ASANA_CONNECT_AUTHORIZE_PATH,
   intercom: INTERCOM_CONNECT_AUTHORIZE_PATH,
   airtable: AIRTABLE_AUTHORIZE_PATH,
+  clickup: CLICKUP_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
