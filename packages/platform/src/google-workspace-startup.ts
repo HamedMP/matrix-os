@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { timingSafeTokenEquals } from './platform-token.js';
 import type { NativeMobileTarget } from '@matrix-os/contracts';
 import type { PlatformDB } from './db.js';
 import { withAccountDeletionOwnerLock } from './account-deletion/admission.js';
@@ -16,7 +17,7 @@ export function loadGoogleWorkspaceConfig(env: NodeJS.ProcessEnv) {
   if (!value.success || value.data.redirectUri !== `${appOrigin(env)}/api/integrations/google-workspace/oauth/callback`
     || [env.GMAIL_CREDENTIAL_ENCRYPTION_KEY, env.MCP_CREDENTIAL_ENCRYPTION_KEY, env.PIPEDREAM_CLIENT_SECRET,
     env.PLATFORM_SECRET, env.PLATFORM_JWT_SECRET, env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET]
-    .some(secret => secret && secret === env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY)
+    .some(secret => secret && timingSafeTokenEquals(env.GOOGLE_WORKSPACE_CREDENTIAL_ENCRYPTION_KEY, secret))
     || (env.GMAIL_OAUTH_CLIENT_ID && value.data.clientId.split('-', 1)[0] === env.GMAIL_OAUTH_CLIENT_ID.split('-', 1)[0])) {
     throw new Error('Workspace integration configuration unavailable');
   }
