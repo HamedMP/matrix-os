@@ -1,5 +1,5 @@
-// Chooses where ci.yml's unit, pattern and browser jobs run (specs/633-ci-runner-pool).
-// Admit a run only with a fresh heartbeat and an idle slot; its eleven jobs may queue. A freed slot
+// Chooses where ci.yml's pattern and browser jobs run (specs/633-ci-runner-pool).
+// Admit a run only with a fresh heartbeat and an idle slot; its three jobs fit in the four slots. A freed slot
 // takes the next queued pool job at once, so an idle slot means the pool has no backlog.
 // Fork source never reaches the pool: fork PRs, and manual dispatches
 // (which can check out a fork PR's merge), always run hosted.
@@ -69,6 +69,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     repository: process.env.REPOSITORY,
   });
   const browserRunner = runner === POOL_LABEL ? POOL_LABEL : BROWSER_HOSTED_LABEL;
-  console.log(`Unit/pattern jobs: ${runner}; browser jobs: ${browserRunner} (pool heartbeat: ${process.env.POOL_HEARTBEAT || "none"}, read at ${readAt}, ${now - readAt}s before selection).`);
+  console.log(`Pattern jobs: ${runner}; browser jobs: ${browserRunner} (pool heartbeat: ${process.env.POOL_HEARTBEAT || "none"}, read at ${readAt}, ${now - readAt}s before selection).`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `source_runner=${runner}\nbrowser_runner=${browserRunner}\n`);
 }

@@ -75,18 +75,19 @@ describe("source runner selection", () => {
     expect(readAt).toBe(now);
   });
 
-  it("routes unit, pattern and browser jobs through the same trusted-source decision", () => {
+  it("routes pattern and browser jobs through the same trusted-source decision", () => {
     const workflow = parse(readFileSync(resolve(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"));
     // Mobile Tests calls mobile-tests.yml, which runs on hosted ubuntu-latest, so it has no runs-on here.
     const routed = Object.entries(workflow.jobs as Record<string, { "runs-on"?: string; uses?: string }>)
       .filter(([, job]) => !job.uses && job["runs-on"] !== "ubuntu-latest" && !String(job["runs-on"]).startsWith("ubuntu-"))
       .map(([id]) => id);
-    expect(routed).toEqual(["patterns", "unit", "e2e", "mobile-root-tests"]);
+    expect(routed).toEqual(["patterns", "e2e", "mobile-root-tests"]);
     expect(workflow.jobs["mobile-root-tests"]["runs-on"]).toBe("${{ needs.changes.outputs.source_runner }}");
     expect(workflow.jobs.patterns["runs-on"]).toBe("${{ needs.changes.outputs.source_runner }}");
     expect(workflow.jobs.e2e["runs-on"]).toBe("${{ needs.changes.outputs.browser_runner }}");
     expect(workflow.jobs.changes.outputs.browser_runner).toBe("${{ steps.runner.outputs.browser_runner || 'ubuntu-24.04' }}");
-    expect(workflow.jobs.unit["runs-on"]).toBe("${{ needs.changes.outputs.source_runner }}");
+    // Sixteen unit shards would queue behind the pool's four slots.
+    expect(workflow.jobs.unit["runs-on"]).toBe("ubuntu-latest");
     expect(workflow.jobs.unit.needs).toBe("changes");
     expect(workflow.jobs.changes.outputs.source_runner).toBe("${{ steps.runner.outputs.source_runner || 'ubuntu-latest' }}");
     const step = workflow.jobs.changes.steps.find((s: { id?: string }) => s.id === "runner");
@@ -95,7 +96,7 @@ describe("source runner selection", () => {
     expect(step.env.REPOSITORY).toBe("${{ github.repository }}");
     // One worker per two CPUs; more starves the gateway build inside customer-vps-runtime-loader.
     const test = workflow.jobs.unit.steps.find((s: { run?: string }) => s.run?.includes("bun run test -- --shard="));
-    expect(test.env.MATRIX_TEST_WORKERS).toBe("${{ runner.environment == 'self-hosted' && '4' || '2' }}");
+    expect(test.env.MATRIX_TEST_WORKERS).toBe("2");
     expect(step.env.POOL_HEARTBEAT).toBe("${{ vars.MATRIX_CI_POOL_HEARTBEAT }}");
     expect(step.env.GITHUB_TOKEN).toBe("${{ github.token }}");
     expect(workflow.permissions.actions).toBe("read");

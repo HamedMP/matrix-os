@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
+import { selectShard } from './postgres-shard.mjs';
 import { gmailPostgresFiles } from './gmail-postgres.mjs';
 import postgresOnlyFiles from './remaining-postgres-only-files.json' with { type: 'json' };
 
@@ -144,7 +145,7 @@ export function remainingPostgresInventory(root = process.cwd(), remainingFiles 
         const unitPatterns = [...command.matchAll(/(?:^|\s)(tests\/[a-zA-Z0-9_./*?-]+\.test\.tsx?)(?=\s|$)/g)].map(value => value[1]);
         // Integration files are excluded by the default config. Count only this
         // dedicated real-DB lane with its explicit URL mapping and worker bounds.
-        const routine = command.match(/^--config vitest\.routine-cli-integration\.config\.ts (tests\/gateway\/bots\/routine-cli-[a-z0-9*-]+\.postgres\.integration\.ts) --maxWorkers=[1-4]$/);
+        const routine = command.match(/^--config vitest\.routine-cli-integration\.config\.ts (tests\/gateway\/bots\/routine-cli-[a-z0-9*-]+\.postgres\.integration\.ts) --maxWorkers=[1-4](?: --shard="\$ROUTINE_CLI_SHARD")?$/);
         return routine && step.env?.MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL === '${{ env.MATRIX_TEST_POSTGRES_URL }}'
           ? [...unitPatterns, routine[1]] : unitPatterns;
       }));
@@ -227,14 +228,16 @@ export function runRemainingPostgres(root = process.cwd(), env = process.env, ex
   // Keep a bounded per-batch cap, and a total that grows with the batch count:
   // hosted batches take 30-60s, and a fixed 240s ran out once the list reached 8 batches.
   const batchCount = Math.ceil(files.length / 4);
-  const deadline = now() + batchCount * 60000;
   // Related suites cluster in this sorted inventory and often share expensive database setup.
   // Distribute neighbors across children while preserving each suite and the existing budgets.
-  const scheduled = Array.from({ length: batchCount }, (_, index) => {
+  const batchesInOrder = Array.from({ length: batchCount }, (_, index) => {
     const selected = [];
     for (let position = index; position < files.length; position += batchCount) selected.push(files[position]);
     return selected;
-  }).flatMap(splitSlowIntegrationBatch);
+  });
+  const sharded = selectShard(batchesInOrder, env.POSTGRES_SHARD);
+  const deadline = now() + sharded.length * 60000;
+  const scheduled = sharded.flatMap(splitSlowIntegrationBatch);
   for (const [index, selected] of scheduled.entries()) {
     const report = path.join(output, `batch-${index + 1}.json`);
     if (existsSync(report)) throw Error('Remaining PostgreSQL report already exists');

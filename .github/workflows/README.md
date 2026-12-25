@@ -79,6 +79,12 @@ Each E2E and funded PostgreSQL job builds shared prerequisites once with
 `bun run test:prepare`; subsequent invocations use direct Vitest execution.
 Local `bun run test:e2e` retains its prerequisite build for convenience.
 
+The PostgreSQL lanes split across runners, each with its own database, and stay
+serial inside a runner: funded (`settlement`, `gmail`, `remaining-1`,
+`remaining-2`), routine (`lifecycle`, `cli-1`, `cli-2`) and collaboration (three
+shards). `POSTGRES_SHARD=<index>/<count>` selects a runner script's share;
+`tests/scripts/postgres-shards.test.ts` checks that the shards cover every suite.
+
 Next incremental compilation and Playwright browser revisions are cached by
 OS, architecture, Node/pnpm toolchain and the frozen lockfile. The shell bundle
 is rebuilt on every run. Both Playwright workspace installs still run on cache
@@ -89,9 +95,7 @@ Every unit shard uploads `unit-profile-<shard>` with Vitest JSON, including on
 test failure, retained for seven days. Profile timings describe execution;
 measure runner queue and installation separately.
 
-Unit tests run in 8 shards. Hosted shards stay at two Vitest
-workers: a third ran short of memory and four made UI timing tests fail. More shards finish sooner only when hosted slots are free,
-and each adds about two minutes of setup. `scripts/ci/test-sequencer.ts` balances them
+Unit tests run in 16 hosted shards. `scripts/ci/test-sequencer.ts` balances them
 from `scripts/ci/test-durations.json`, which lists only files that take a second
 or more; an unlisted file counts as import cost only. When shard times drift
 apart, download the `unit-profile-*` artifacts of a few recent runs and refresh:
@@ -101,14 +105,14 @@ node scripts/ci/test-profile.mjs --min-ms 1000 \
   --root /home/runner/work/matrix-os/matrix-os <unit-*.json files>
 ```
 
-Core workflows stay GitHub-hosted, with one exception: unit shards, Pattern Scan
+Core workflows stay GitHub-hosted, with one exception: Pattern Scan
 and both E2E lanes use the dedicated host's runner pool (`matrix-ci`) when its
 heartbeat is fresh and a slot is idle ([spec 633](../../specs/633-ci-runner-pool/spec.md),
 [`scripts/ci/runner-pool`](../../scripts/ci/runner-pool/README.md)). A public
 repository must not expose a reusable self-hosted runner to PR workflow code,
 so pool runners are single-use containers with no host access, and the runner
-image itself rejects fork and manual-dispatch jobs. The eleven jobs may queue
-within the four slots. The prepared image supplies ripgrep, Chromium/Electron OS
+image itself rejects fork and manual-dispatch jobs. The three jobs fit
+in the four slots. The prepared image supplies ripgrep, Chromium/Electron OS
 libraries and Xvfb, so these jobs do not contact apt mirrors on the pool; each
 Playwright workspace still installs its exact browser revision. Fork PRs, manual
 dispatches and runs admitted while the pool is busy or offline use hosted

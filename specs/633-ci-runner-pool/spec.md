@@ -33,16 +33,15 @@ single point of failure.
    repository variable `MATRIX_CI_POOL_HEARTBEAT` to `<unix seconds> <idle
    slots>` every minute, counting this host's online, idle runners. Stopping
    the service stops the heartbeat.
-3. **Routing.** The `changes` job sends the eight unit shards, Pattern Scan and
+3. **Routing.** The `changes` job sends Pattern Scan and
    both E2E lanes to `matrix-ci` when the run is a `main` push, merge-queue run
    or same-repository PR, the heartbeat was under three minutes old when the
    run attempt started (GitHub resolves `vars` then, and the `changes` job may
    queue for a hosted runner long after) and at least one slot is idle. A freed
-   slot takes the next queued pool job at once, so an idle slot means no pool backlog. The eleven jobs may queue within the four slots; no slot
-   runs two jobs concurrently. Otherwise unit/pattern jobs use `ubuntu-latest`
+   slot takes the next queued pool job at once, so an idle slot means no pool backlog. The three jobs fit in the four slots; no slot
+   runs two jobs concurrently. The 16 unit shards always use `ubuntu-latest`. Otherwise pattern jobs use `ubuntu-latest`
    and E2E uses `ubuntu-24.04`. Manual dispatches stay hosted because an
    exact-source refresh can check out a fork PR. Other lanes always stay hosted.
-   Pool shards use four Vitest workers on eight CPUs.
    The prepared image supplies ripgrep, browser/Electron system libraries and
    Xvfb. Pool setup must not call apt: check ripgrep and install only the exact
    Chromium revisions required by the workspace lockfile. Hosted fallback keeps
@@ -107,8 +106,7 @@ for the contributor CI page once the pool carries `main`.
 
 ## Acceptance
 
-- `main` push or same-repository PR with the pool online and idle: all eight unit
-  shards, Pattern Scan and both E2E lanes run on `matrix-ci`; system setup makes
+- `main` push or same-repository PR with the pool online and idle: Pattern Scan and both E2E lanes run on `matrix-ci`; system setup makes
   no apt request; real browser/Electron assertions execute and `CI Results` passes.
 - Reproduce the setup fault with workflow command tests: the original commands
   invoke apt/`--with-deps` on a prepared runner; the fixed commands do not.

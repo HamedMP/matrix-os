@@ -120,7 +120,7 @@ printf '\\n' >> "$WAIVER_CI_COMMANDS_PATH"
         const result = spawnSync("bash", ["-eu", "-c", steps.map(step => step.run).join("\n")], {
           encoding: "utf8", timeout: 5_000,
           env: { PATH: `${directory}:${process.env.PATH}`, MATRIX_TEST_POSTGRES_URL: url,
-            WAIVER_CI_COMMANDS_PATH: log, MATRIX_ROUTINE_PROCESS_BUILD: processBuild ? join(directory, "fixture-process-build") : undefined },
+            ROUTINE_CLI_SHARD: "1/2", WAIVER_CI_COMMANDS_PATH: log, MATRIX_ROUTINE_PROCESS_BUILD: processBuild ? join(directory, "fixture-process-build") : undefined },
         });
         return { ...result, commands: readFileSync(log, "utf8").trim().split("\n") };
       };
