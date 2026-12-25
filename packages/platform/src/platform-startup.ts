@@ -1,3 +1,4 @@
+import { outlookCallbackAdmission, resolveOutlookIntegrationConfig, type GatewayOutlookRuntimeModule, type PlatformOutlookRuntime } from './outlook-integration.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -257,6 +258,7 @@ interface GatewayPipedreamConfig {
 
 interface GatewayPipedreamModule {
   createPipedreamClient(config: GatewayPipedreamConfig): Promise<NonNullable<AccountDeletionAdapterOptions['pipedream']>>;
+  createUnavailablePipedreamClient(): NonNullable<AccountDeletionAdapterOptions['pipedream']>;
 }
 
 interface GatewayIntegrationRoutesModule {
@@ -271,6 +273,9 @@ interface GatewayIntegrationRoutesModule {
     nativeGmailCleanup?: unknown;
     nativeGmailEligible?: (userId: string) => Promise<boolean>;
     webhookSecret: string;
+    outlook?: PlatformOutlookRuntime;
+    outlookGraph?: unknown;
+    pipedreamAvailable?: boolean;
     resolveUserId: (c: Context) => Promise<string | null>;
     authorizeJevLabelCall?: (c: Context) => Promise<boolean>;
     mcpPresetBroker?: unknown;
@@ -711,18 +716,19 @@ async function startPlatformServerWithCleanup(
   let internalCustomMcpApprovalRoutes: Hono | undefined;
   let externalCoreMcp: ExternalCoreMcp | undefined;
   // Spec 2691: Connect Apps reach Matrix Core through the same platform-owned Pipedream client.
-  let coreConnectedAppDeps: { db: unknown; pipedream: unknown } | undefined;
+  let coreConnectedAppDeps: { db: unknown; pipedream: unknown; outlookGraph?: unknown; outlookLegacyRetired?: boolean } | undefined;
   let customMcpSweepInterval: NodeJS.Timeout | undefined;
   let customMcpShutdown: (() => Promise<void>) | undefined;
   let managedMcpPresetBroker: ManagedMcpPresetBroker | undefined;
   const managedMcpPresetProxy = createDeferredManagedPresetBroker(() => managedMcpPresetBroker);
   const pipedreamGmailAttempts = loadGmailPipedreamAttemptConfig(process.env);
   const integrationConfig = resolvePlatformIntegrationConfig(process.env, runtimeConfig.platformDatabaseUrl);
+  const outlookConfig = resolveOutlookIntegrationConfig(process.env);
   if ((requiresPlatformGmailRuntime(process.env) || pipedreamGmailAttempts) && !integrationConfig) throw new Error('Gmail integration runtime unavailable');
-  if (integrationConfig || process.env.CUSTOM_MCP_ENABLED === "true") {
+  if (integrationConfig || outlookConfig || process.env.CUSTOM_MCP_ENABLED === "true") {
     const [
       { createIntegrationRoutes, executeIntegrationAction, authorizeInternalJevLabels, createGoogleCollectionAdmissionForPlatform },
-      { createPipedreamClient },
+      { createPipedreamClient, createUnavailablePipedreamClient },
       { createPlatformDb: createGatewayPlatformDb },
       { getService, getAction },
     ] = await Promise.all([
@@ -732,9 +738,16 @@ async function startPlatformServerWithCleanup(
       importRuntimeModule<GatewayIntegrationRegistryModule>('../../gateway/dist/integrations/registry.js'),
     ]);
 
+    let outlook: PlatformOutlookRuntime | undefined;
     const trustedPlatformDb = await initializeOwnedIntegrationDb({
       create: () => createGatewayPlatformDb(runtimeConfig.platformDatabaseUrl),
-      registerClose: close => { integrationShutdown = close; registerCustomMcpStartupCleanup(close); },
+      registerClose: close => {
+        let closing: Promise<void> | undefined;
+        integrationShutdown = () => closing ??= (async () => {
+          try { await outlook?.close(); } finally { await close(); }
+        })();
+        registerCustomMcpStartupCleanup(integrationShutdown);
+      },
     });
     const legacyPipedream = integrationConfig ? await createPipedreamClient({
       clientId: integrationConfig.pipedreamClientId,
@@ -749,8 +762,24 @@ async function startPlatformServerWithCleanup(
     const pipedream = gmail?.client;
     deletionPipedream = legacyPipedream;
     deletionNativeGmail = gmail?.cleanup;
+    if (outlookConfig) {
+      const outlookModule = await importRuntimeModule<GatewayOutlookRuntimeModule>('../../gateway/dist/integrations/outlook/runtime.js');
+      outlook = await outlookModule.createOutlookRuntime({
+        ...outlookConfig,
+        db: trustedPlatformDb,
+        pipedream: deletionPipedream,
+        maintenance: backgroundWorkersEnabled,
+        admit: outlookCallbackAdmission({ db, users: trustedPlatformDb, env: process.env }),
+      });
+    }
+    const integrationProviders = { outlook, outlookGraph: outlook?.graph, pipedreamAvailable: Boolean(integrationConfig) };
     if (legacyPipedream) {
       coreConnectedAppDeps = { db: trustedPlatformDb, pipedream: legacyPipedream };
+    }
+    if (outlook) {
+      coreConnectedAppDeps ??= { db: trustedPlatformDb, pipedream: createUnavailablePipedreamClient() };
+      coreConnectedAppDeps.outlookGraph = outlook.graph;
+      coreConnectedAppDeps.outlookLegacyRetired = outlook.legacyRetired;
     }
     const verifiedConnectedWebhook = pipedream && process.env.ACCOUNT_DELETION_SECRET !== undefined
       ? createAccountDeletionIntegrationWebhookAdmission({ db, pipedream, env: process.env }) : undefined;
@@ -787,6 +816,7 @@ async function startPlatformServerWithCleanup(
       nativeGmailCleanup: gmail?.cleanup,
       nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
+      ...integrationProviders,
       verifiedConnectedWebhook,
       resolveUserId: async (c) => {
         const clerkUserId = c.get('platformUserId') as string | undefined;
@@ -807,6 +837,7 @@ async function startPlatformServerWithCleanup(
       nativeGmailCleanup: gmail?.cleanup,
       nativeGmailEligible: gmail?.isEligible,
       webhookSecret,
+      ...integrationProviders,
       verifiedConnectedWebhook,
       authorizeJevLabelCall: authorizeInternalJevLabels,
       resolveUserId: async (c) => {

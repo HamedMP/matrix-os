@@ -5,6 +5,7 @@ import type { PlatformDb } from "../platform-db.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
 import { getAction, getService } from "./registry.js";
+import { isNativeOutlookConnection } from "./outlook/store.js";
 import { AMBIGUOUS_CONNECTION_ERROR, resolveIntegrationConnection } from "./connection-selection.js";
 import {
   executeIntegrationAction,
@@ -93,6 +94,10 @@ export function createIntegrationBridgeRoutes(options: IntegrationBridgeRoutesOp
       return context.json({ error: `Service ${service} is not connected` }, 404);
     }
     const connection = selection.connection;
+    // Only the platform integration routes own Graph grants. The development bridge has no Graph executor.
+    if (isNativeOutlookConnection(connection)) {
+      return context.json({ error: "Integration service unavailable" }, 503);
+    }
 
     const fullUser = await options.platformDb.getUserById(userId);
     const externalId = fullUser?.pipedream_external_id || userId;
