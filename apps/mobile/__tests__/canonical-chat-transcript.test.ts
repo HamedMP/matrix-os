@@ -262,6 +262,72 @@ describe("turns that did not finish", () => {
   });
 });
 
+describe("runs that end without a reply", () => {
+  const at = "2026-09-09T00:00:00.000Z";
+
+  function run(id: string, status: string) {
+    return {
+      id, chatId: "chat_1", turnId: "cturn_1", attempt: 1, status, outcome: status, driverKind: "codex",
+      selection: { model: "codex:gpt-6-luna" },
+      createdAt: at, updatedAt: at, startedAt: at, completedAt: at,
+    };
+  }
+
+  function command(runId: string, status: string) {
+    return {
+      id: `act_${runId}`, chatId: "chat_1", runId, sequence: 1, occurredAt: at, type: "agent.activity",
+      activityId: `call_${runId}`, kind: "command", label: "Run command", status,
+      preview: "curl -sI https://example.com", previewKind: "command", summary: "Command failed.",
+    };
+  }
+
+  function chatWith(runs: unknown[], activities: unknown[]) {
+    return {
+      record: { chat: { id: "chat_1", revision: 4 } },
+      turns: [{
+        id: "cturn_1", chatId: "chat_1", clientRequestId: "req_1", inputMessageId: "msg_q",
+        baseMessageSeq: 0, createdAt: at, updatedAt: at,
+      }],
+      runs,
+      activities,
+      messages: [userMessage("msg_q", 1, "Run curl")],
+    } as unknown as CanonicalChatDetailResponse;
+  }
+
+  /** Oldest first, as the chat reads. */
+  const read = (detail: CanonicalChatDetailResponse) => buildTranscript(detail).reverse();
+
+  it("shows the failed command that is all a finished run left", () => {
+    const [question, steps, ...rest] = read(chatWith([run("run_1", "completed")], [command("run_1", "failed")]));
+
+    expect(question).toMatchObject({ id: "msg_q" });
+    expect(steps).toMatchObject({
+      role: "assistant",
+      text: "",
+      isRunning: false,
+      activities: [{ label: "Run command", state: "failed", preview: "curl -sI https://example.com" }],
+    });
+    // There is no reply to copy or share, and nothing says the run failed.
+    expect(steps).not.toHaveProperty("endsTurn");
+    expect(rest).toEqual([]);
+  });
+
+  it.each([
+    ["aborted", "stopped"],
+    ["failed", "failed"],
+  ])("leaves a run that ended as %s to its one notice, even with a step that never ended", (status, tone) => {
+    const [question, notice, ...rest] = read(chatWith([run("run_1", status)], [command("run_1", "running")]));
+
+    expect(question).toMatchObject({ id: "msg_q" });
+    expect(notice!.notice).toEqual({ tone });
+    expect(rest).toEqual([]);
+  });
+
+  it("adds nothing for a finished run that left no steps", () => {
+    expect(read(chatWith([run("run_1", "completed")], [])).map((message) => message.id)).toEqual(["msg_q"]);
+  });
+});
+
 describe("where a reply ends", () => {
   const at = "2026-09-09T00:00:00.000Z";
 

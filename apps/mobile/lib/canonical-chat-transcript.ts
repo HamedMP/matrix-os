@@ -241,12 +241,14 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
   // A run can be actively working (tool calls, reasoning) for a while before
   // its first assistant text delta ever lands -- without a placeholder there
   // is nothing to render at all during that window, so a fast final response
-  // looks like it appeared in one shot.
+  // looks like it appeared in one shot. A run that completed without a reply
+  // keeps its steps too: nothing else says what the agent did. A stopped or
+  // failed run has its notice instead, and can hold a step that never ended.
   for (const run of detail.runs) {
     if (runIdsWithAssistantMessage.has(run.id)) continue;
     const activities = canonicalChatToolActivities(run, detail.activities);
     const isRunning = !TERMINAL_RUN_STATUSES.has(run.status);
-    if (!isRunning && !activities.some((activity) => activity.subagent)) continue;
+    if (!isRunning && !activities.some((activity) => activity.subagent || run.status === "completed")) continue;
     const createdAt = Date.parse(run.startedAt ?? run.createdAt);
     const index = transcript.findIndex(message => message.createdAt <= createdAt);
     transcript.splice(index < 0 ? transcript.length : index, 0, {
