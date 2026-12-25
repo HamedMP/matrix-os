@@ -18,13 +18,13 @@ export async function runBrainExtraction(
   repository: BrainEntityRepository,
   ownerId: string,
   docs: readonly SourceDoc[],
-  options: { ownAddresses?: readonly string[] },
+  options: { ownAddresses?: readonly string[]; googleSourceId?: string; signal?: AbortSignal },
 ): Promise<BrainExtractionCounts> {
   const batch = docs.slice(0, EXTRACTION_MAX_DOCS);
   const subscriptions = extractSubscriptions(batch);
   const people = extractPeople(batch, { ownAddresses: options.ownAddresses });
   const dates = extractImportantDates(batch);
   const recurring = extractRecurring(batch);
-  const stored = await repository.upsertCandidates(ownerId, [...subscriptions, ...people, ...dates, ...recurring]);
+  const stored = await repository.upsertCandidates(ownerId, [...subscriptions, ...people, ...dates, ...recurring], options.googleSourceId, options.signal);
   return { subscription: subscriptions.length, person: people.length, important_date: dates.length, recurring: recurring.length, stored };
 }

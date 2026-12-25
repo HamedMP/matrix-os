@@ -48,7 +48,7 @@ export interface BotIntegrationConnection {
 
 /** Sends one request for the owner and returns the upstream response. */
 export type BotIntegrationTransport = (ownerId: string, request: {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   path: string;
   body?: Record<string, unknown>;
   readScope?: boolean;
