@@ -24,13 +24,14 @@ it("adds Docs to existing Drive and Calendar storage while retaining project iso
   const drive = await connect(owner, "google_drive");
   const active = await store.getGrant(owner, "google_drive", drive.id);
   const old = await store.getGrant(owner, "google_calendar", calendar.id);
+  expect(old).toMatchObject({ status: "active", revoking: false });
   const revision = await store.beginRevoke(owner, calendar.id, old!.revision);
   expect(revision).toBeTruthy();
 
   await store.migrate();
   await store.migrate();
   expect(await store.getGrant(owner, "google_drive", drive.id)).toEqual(active);
-  expect(await store.getGrant(owner, "google_calendar", calendar.id)).toEqual({ ...old, revoking: true, revision });
+  expect(await store.getGrant(owner, "google_calendar", calendar.id)).toEqual({ ...old, status: "expired", revoking: true, revision });
   expect(await store.beginRevoke(owner, calendar.id, revision!)).toBeNull();
   const docs = await connect(owner, "google_docs");
   expect(await store.getGrant(owner, "google_docs", docs.id)).toMatchObject({ revoking: false, status: "active" });
