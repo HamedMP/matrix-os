@@ -37,7 +37,11 @@ export const SNAPSHOT_FUNCTION = `function MATRIX_SNAPSHOT(observationId) {
     const role = (e.getAttribute('role') || (e.tagName === 'A' ? 'link' : e.tagName === 'BUTTON' ? 'button' : e.tagName === 'SELECT' ? 'combobox' : 'textbox')).slice(0,40);
     const name = nameOf(e);
     const ref = 'r' + (elements.length + 1);
-    nodes.set(ref,{element:e,role,name}); elements.push({ref,role,name});
+    // Whether a control is ticked or disabled, never what a field contains.
+    const toggle = e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio') ? e.checked
+      : ['checkbox','radio','switch'].includes(e.getAttribute('role') || '') ? e.getAttribute('aria-checked') === 'true' : null;
+    const state = [toggle === null ? '' : toggle ? 'checked' : 'unchecked', e.disabled || e.getAttribute('aria-disabled') === 'true' ? 'disabled' : ''].filter(Boolean).join(' ');
+    nodes.set(ref,{element:e,role,name}); elements.push(state ? {ref,role,name,state} : {ref,role,name});
   }
   let content = ''; let scanned = 0;
   const walk = doc.createTreeWalker(modal || doc.body || doc.documentElement,NodeFilter.SHOW_TEXT);
@@ -78,4 +82,21 @@ export const ACTION_FUNCTION = `function MATRIX_ACTION(observationId,ref,action,
     e.value = value; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));
   } else if (action !== 'wait') return {ok:false,reason:'unsupported'};
   return {ok:true};
+}`;
+
+/** Runs before keyboard, wheel or text input. Input has no observed element, so
+ * this only proves the page is still the observed one and is not waiting for
+ * the owner; it also reports the viewport so a wheel event lands inside it. */
+export const INPUT_GUARD_FUNCTION = `function MATRIX_INPUT_GUARD(observationId) {
+  const doc = this; const state = globalThis.__matrixBrowserObservation;
+  ${NAME_FUNCTION}
+  if (!state || state.id !== observationId || state.document !== doc || state.url !== doc.URL) return {ok:false,reason:'stale'};
+  const secret = e => e instanceof HTMLInputElement && (e.type === 'password' || e.autocomplete === 'one-time-code' || [e.name,e.id,e.placeholder,e.getAttribute('aria-label') || '',nameOf(e)].some(value => /password|passcode|secret.?key|one.?time|verification.?code|authentication.?code|security.?code|confirmation.?code|two.?factor|2fa|\\botp\\b|^code$/i.test(value)));
+  const visible = e => e.isConnected && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[hidden],[inert],[aria-hidden="true"],[data-matrix-private]');
+  if (Array.from(doc.querySelectorAll('[data-matrix-owner-handoff]')).some(visible) || Array.from(doc.querySelectorAll('input')).some(e => visible(e) && secret(e))) return {ok:false,reason:'owner'};
+  const active = doc.activeElement;
+  if (active && active !== doc.body && active.closest('[data-matrix-private]')) return {ok:false,reason:'owner'};
+  const view = doc.defaultView;
+  return {ok:true,width:view ? view.innerWidth : 0,height:view ? view.innerHeight : 0,
+    left:view ? view.scrollX : 0,top:view ? view.scrollY : 0,ratio:view ? view.devicePixelRatio : 1};
 }`;
