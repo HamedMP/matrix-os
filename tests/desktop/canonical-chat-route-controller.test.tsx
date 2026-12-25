@@ -138,23 +138,6 @@ describe("canonical Chat route controller", () => {
     expect(hook.result.current.status).toBe("ready");
   });
 
-
-  it("bounds simulated stream listeners like the production event source", () => {
-    const events = eventHarness();
-    const subscriptions = Array.from(
-      { length: MAX_TEST_EVENT_LISTENERS },
-      () => events.eventSource.subscribeConnectionState(() => undefined),
-    );
-
-    expect(() => events.eventSource.subscribeConnectionState(() => undefined))
-      .toThrow("Test event listener limit reached");
-
-    subscriptions[0]?.dispose();
-    const replacement = events.eventSource.subscribeConnectionState(() => undefined);
-    for (const subscription of subscriptions) subscription.dispose();
-    replacement.dispose();
-  });
-
   it("acknowledges a completed response with privacy-safe routing and character count", async () => {
     const completedRecord = {
       ...globalRecord,

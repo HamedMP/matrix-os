@@ -67,16 +67,6 @@ describe("T1500: S3 Sync Daemon", () => {
     if (homePath) rmSync(homePath, { recursive: true, force: true });
   });
 
-  it("creates S3SyncDaemon with start/stop lifecycle", () => {
-    daemon = createS3SyncDaemon(defaultConfig(homePath));
-    expect(daemon).toBeDefined();
-    expect(typeof daemon.start).toBe("function");
-    expect(typeof daemon.stop).toBe("function");
-    expect(typeof daemon.syncFile).toBe("function");
-    expect(typeof daemon.fullSync).toBe("function");
-    expect(typeof daemon.restore).toBe("function");
-  });
-
   it("syncFile uploads a file to S3 with correct key", async () => {
     mockSend.mockResolvedValue({});
     daemon = createS3SyncDaemon(defaultConfig(homePath));

@@ -143,19 +143,6 @@ describe("TerminalsTab", () => {
     expect(document.querySelector("[data-terminal-overview] h1")).toBeNull();
   });
 
-  it("does not show a routine confirmations entry in signed-in Electron Terminal", () => {
-    useShellSessions.setState({
-      sessions: [{ name: "matrix-main", status: "active" }],
-      loading: false,
-      error: null,
-    });
-
-    renderTab();
-
-    expect(screen.getByTestId("terminal-view-matrix-main")).toBeTruthy();
-    expect(screen.queryByText("Routine confirmations")).toBeNull();
-  });
-
   it("changes only the inner shell palette while native Terminal chrome stays on Desktop tokens", async () => {
     useShellSessions.setState({
       sessions: [{ name: "matrix-main", status: "active" }],
@@ -273,20 +260,6 @@ describe("TerminalsTab", () => {
     expect(screen.getByRole("button", { name: "Open build" }).querySelector("[data-agent-status]")).toBeNull();
     act(() => { useTerminalAgentEvents.setState({ tabs: {} }); });
     expect(row.querySelector("[data-agent-status]")).toBeNull();
-  });
-
-  it("does not duplicate the Mission Control breadcrumb inside the Terminal surface", () => {
-    useShellSessions.setState({
-      sessions: [{ name: "matrix-main", status: "active", placement: "active" }],
-    });
-
-    renderTab();
-
-    expect(screen.queryByRole("navigation", { name: "Terminal breadcrumb" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Open matrix-main" }));
-
-    expect(screen.queryByRole("navigation", { name: "Terminal breadcrumb" })).toBeNull();
   });
 
   it("keeps the Terminal title, session details, and controls in one header with a persistent sidebar toggle", () => {

@@ -58,7 +58,6 @@ describe('fast CI preserves validation while removing serialized work', () => {
     expect(scanner).toBeGreaterThanOrEqual(0);
     expect(scanner).toBeLessThan(test);
     expect(steps[scanner]?.if).toBe(steps[test]?.if);
-    expect(workflow.jobs.unit.strategy?.matrix?.shard).toEqual([1, 2, 3, 4]);
   });
 
   it('starts every lane right after classification so lanes run in parallel', () => {

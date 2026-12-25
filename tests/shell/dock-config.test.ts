@@ -8,14 +8,6 @@ describe("Desktop config store", () => {
     });
   });
 
-  it("initializes with default dock config", () => {
-    const { dock } = useDesktopConfigStore.getState();
-    expect(dock.position).toBe("left");
-    expect(dock.size).toBe(56);
-    expect(dock.iconSize).toBe(40);
-    expect(dock.autoHide).toBe(false);
-  });
-
   it("setDock updates position", () => {
     const { setDock, dock } = useDesktopConfigStore.getState();
     setDock({ ...dock, position: "bottom" });

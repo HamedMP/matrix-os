@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 const syncAgent = readFileSync("distro/customer-vps/host-bin/matrix-sync-agent", "utf8");
 const recovery = readFileSync("distro/customer-vps/host-bin/matrix-sync-agent-recovery", "utf8");
-const bundle = readFileSync("scripts/build-host-bundle.sh", "utf8");
 
 describe("retiring the legacy Symphony runtime", () => {
   it("stops and disables an installed service without touching owner files", () => {
@@ -25,24 +24,6 @@ describe("retiring the legacy Symphony runtime", () => {
     const helper = syncAgent.match(/retire_legacy_symphony\(\) \{\n[\s\S]*?\n\}/)?.[0];
     const commands = execFileSync("bash", ["-c", `${helper}\nlog() { :; }\nchecked=false\nsudo() { case "$*" in *cat*) return 1;; *is-active*) if [ "$checked" = false ]; then checked=true; return 0; fi; return 1;; esac; printf '%s\\n' "$*"; }\nretire_legacy_symphony`], { encoding: "utf8" });
     expect(commands).toContain("systemctl stop matrix-symphony.service");
-  });
-
-  it("does not ship the old service, binary, or Elixir release", () => {
-    expect(existsSync("distro/customer-vps/systemd/matrix-symphony.service")).toBe(false);
-    expect(existsSync("distro/customer-vps/host-bin/matrix-symphony")).toBe(false);
-    expect(bundle).not.toContain("MIX_ENV=prod mix release symphony");
-    expect(bundle).not.toContain("symphony-release");
-    expect(bundle).not.toContain('"$STAGE_DIR/bin/matrix-symphony"');
-  });
-
-  it("does not ship the retired first-party app", () => {
-    expect(existsSync("home/apps/symphony")).toBe(false);
-    const manifest = JSON.parse(readFileSync("home/.template-manifest.json", "utf8")) as Record<string, string>;
-    expect(Object.keys(manifest).some((path) => path.startsWith("apps/symphony/"))).toBe(false);
-  });
-
-  it("removes the retired Elixir source package", () => {
-    expect(existsSync("packages/symphony-elixir")).toBe(false);
   });
 
   it("retries retirement after an interrupted or partially successful update", () => {

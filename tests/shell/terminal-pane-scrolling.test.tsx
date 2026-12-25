@@ -676,6 +676,8 @@ describe("TerminalPane scrolling", () => {
   });
 
   it("keeps the first automatic reconnect silent, then warns after the retry fails", async () => {
+    // A late viewport measurement reconnects a closed terminal, which would skip the banner under test.
+    globalThis.requestAnimationFrame = (() => 1) as typeof requestAnimationFrame;
     const view = render(
       <TerminalPane
         paneId="pane-quiet-reconnect"

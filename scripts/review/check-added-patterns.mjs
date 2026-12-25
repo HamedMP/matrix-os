@@ -213,14 +213,21 @@ export function changedFileStats(range) {
 export const PR_LIMITS = { files: 50, additions: 3000 };
 const PR_SIZE_IGNORED = /(?:^|\/)pnpm-lock\.yaml$/;
 
-function checkPrSize(stats, report) {
+// Whole-file deletions add nothing to review line by line, so they do not count toward the limit.
+function deletedPaths(range) {
+  return new Set(git(["diff", "--name-only", "--diff-filter=D", "-z", "-M", "--no-ext-diff", ...range.diffArgs]).split("\0").filter(Boolean));
+}
+
+function checkPrSize(allStats, range, report) {
+  const deleted = deletedPaths(range);
+  const stats = allStats.filter((s) => !deleted.has(s.path));
   const counted = stats.filter((s) => !PR_SIZE_IGNORED.test(s.path));
   const additions = counted.reduce((sum, s) => sum + s.added, 0);
   if (counted.length <= PR_LIMITS.files && additions <= PR_LIMITS.additions) return;
   report.violation(
     "pr-size",
     `this change touches ${counted.length} files with ${additions} additions ` +
-      `(limit ${PR_LIMITS.files} files / ${PR_LIMITS.additions} additions, pnpm-lock.yaml excluded). ` +
+      `(limit ${PR_LIMITS.files} files / ${PR_LIMITS.additions} additions, pnpm-lock.yaml and deleted files excluded). ` +
       "Split it into GitHub native stack layers with gh stack init / gh stack add (docs/dev/stacked-prs.md); " +
       "for a stack layer, check it with --diff <parent-branch>.",
   );
@@ -276,12 +283,12 @@ export function run({ base = null, prSize = false, only = null, today = new Date
   }
   const stats = changedFileStats(range);
   if (only === "pr-size") {
-    checkPrSize(stats, report);
+    checkPrSize(stats, range, report);
     return findings;
   }
   checkSwallowedErrors(addedLines(range), range.readFile, today, report);
   checkLargeFiles(stats, range.readFile, today, report);
-  if (prSize) checkPrSize(stats, report);
+  if (prSize) checkPrSize(stats, range, report);
   return findings;
 }
 

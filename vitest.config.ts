@@ -3,6 +3,10 @@ import { defineConfig } from "vitest/config";
 import postgresOnlyFiles from "./scripts/ci/remaining-postgres-only-files.json";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
 
+// Owner-only checks refuse group-writable paths. Many Linux logins default to umask 0002, which
+// failed those suites locally while CI (0022) passed. Workers inherit this.
+process.umask(0o022);
+
 export default defineConfig({
   plugins: [
     {
@@ -145,6 +149,8 @@ export default defineConfig({
         "packages/kernel/src/skill-registry.ts",
       ),
       "@matrix-os/kernel": path.resolve(__dirname, "packages/kernel/src/index.ts"),
+      // Restores one empty database image instead of running initdb for every engine.
+      "kysely-pglite": path.resolve(__dirname, "tests/helpers/kysely-pglite-snapshot.ts"),
       vitest: path.resolve(__dirname, "node_modules/vitest"),
       "@tanstack/react-query": path.resolve(__dirname, "shell/node_modules/@tanstack/react-query"),
       react: path.resolve(__dirname, "node_modules/react"),
