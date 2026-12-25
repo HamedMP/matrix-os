@@ -17,7 +17,14 @@ export const BrainNoteChangedEventSchema = z.object({
   }),
 });
 
-export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema]);
+export const BrainPausedEventSchema = z.object({
+  type: z.literal("brain.paused"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.object({ paused: z.boolean(), revision: z.number().int().positive() }),
+});
+
+export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema]);
 export type BrainEvent = z.infer<typeof BrainEventSchema>;
 export type BrainEventType = BrainEvent["type"];
 

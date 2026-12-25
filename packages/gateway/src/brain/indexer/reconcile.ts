@@ -33,20 +33,26 @@ export async function indexFromDisk(homePath: string, index: VaultIndex, path: s
 }
 
 /** Full reconcile: disk is the truth. Runs in batches of 200 and yields between them. */
-export async function reconcileVault(homePath: string, vault: VaultService, index: VaultIndex): Promise<{ indexed: number; removed: number; truncated: boolean }> {
+/** `shouldStop` is checked before every file (pause, ingest kill); a stopped reconcile removes nothing. */
+export async function reconcileVault(homePath: string, vault: VaultService, index: VaultIndex, shouldStop: () => boolean = () => false): Promise<{ indexed: number; removed: number; truncated: boolean; stopped: boolean }> {
   const { paths, truncated } = await vault.walkNotes();
   const indexed = await index.indexedHashes();
   let changed = 0;
   let removed = 0;
   for (let i = 0; i < paths.length; i += BATCH) {
     for (const path of paths.slice(i, i + BATCH)) {
+      if (shouldStop()) return { indexed: changed, removed: 0, truncated, stopped: true };
       indexed.delete(path);
       if ((await indexFromDisk(homePath, index, path)) === "indexed") changed++;
     }
     await new Promise((done) => setImmediate(done));
   }
-  if (!truncated) {
-    for (const path of indexed.keys()) { await index.removeNote(path); removed++; }
+  if (!truncated && !shouldStop()) {
+    for (const path of indexed.keys()) {
+      if (shouldStop()) break;
+      await index.removeNote(path);
+      removed++;
+    }
   }
-  return { indexed: changed, removed, truncated };
+  return { indexed: changed, removed, truncated, stopped: false };
 }

@@ -12,14 +12,17 @@ import { indexFromDisk, reconcileVault } from "../brain/indexer/reconcile.js";
 import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
 import { BrainSearchService } from "../brain/search/service.js";
 import { BrainLinksService } from "../brain/links-service.js";
+import { BrainGraphService } from "../brain/graph-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
 import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainSettingsService } from "../brain/settings-service.js";
 import { BrainDailyService } from "../brain/daily-service.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
 
 /** Paths with index work queued at once; beyond it the watcher rescans instead. */
 export const MAX_INDEX_QUEUE = 2_000;
+export const BRAIN_TEMP_SWEEP_INTERVAL_MS = 10 * 60_000;
 
 export interface StartBrainOptions {
   app: Hono;
@@ -55,6 +58,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
   let watcher: VaultWatcher | null = null;
+  let sweepTimer: NodeJS.Timeout | null = null;
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
@@ -72,8 +76,33 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     });
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
+    // Then every 10 min, single-flight, so a temp left just before a restart is still removed (P-1).
+    let sweeping = false;
+    sweepTimer = setInterval(() => {
+      if (sweeping) return;
+      sweeping = true;
+      void vault.sweepTemps()
+        .catch((error: unknown) => console.warn("[brain] temp sweep failed:", error instanceof Error ? error.name : typeof error))
+        .finally(() => { sweeping = false; });
+    }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
+    sweepTimer.unref();
     const captures = new BrainCaptureService({ db, vault });
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
+    const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
+    // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
+    const stopLearning = () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
+    if (settings) {
+      await settings.get();
+      // Pause events carry the committed row and are appended in commit order (one chain).
+      let pauseEvents: Promise<unknown> = Promise.resolve();
+      settings.onChange(async (committed) => {
+        pauseEvents = pauseEvents.then(() => events.append(ownerId!, { type: "brain.paused", payload: { paused: committed.paused, revision: committed.revision } }))
+          .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
+        if (!committed.paused) { watcher?.requestRescan(); return; }
+        // Indexing checks the pause before every file; wait for the in-flight batch to notice.
+        await watcher?.idle();
+      });
+    }
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
@@ -96,8 +125,9 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         let mode: VaultWatchMode | "off" = "off";
         let limitReached = false;
         const reconcile = async () => {
-          if (isBrainIngestKilled(env)) return;
-          limitReached = (await reconcileVault(options.homePath, vault, index)).truncated;
+          if (stopLearning()) return;
+          const result = await reconcileVault(options.homePath, vault, index, stopLearning);
+          if (!result.stopped) limitReached = result.truncated;
         };
         // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
         const ensureWatcher = () => {
@@ -105,8 +135,9 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           watcher = new VaultWatcher({
             root: vaultRoot(options.homePath),
             onPaths: async (paths) => {
+              // Paused: nothing new is learned; resume rescans, so nothing is missed either.
               for (const path of paths) {
-                if (isBrainIngestKilled(env)) return;
+                if (stopLearning()) return;
                 await indexPath(path);
               }
             },
@@ -132,6 +163,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         const search = new BrainSearchService({ db, index, computerName });
         runtime.index = {
           search,
+          graph: new BrainGraphService(db, index),
           ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
@@ -159,6 +191,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     idle: async () => { await watcher?.idle(); },
     async close() {
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
       started?.events.close();
       await watcher?.close();
     },
