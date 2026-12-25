@@ -8,6 +8,13 @@ export class NativeGmailOAuthError extends Error {
   constructor(readonly invalidGrant = false) { super("Gmail connection unavailable"); }
 }
 
+// Cleanup must not delay or reverse an outcome already known to the caller.
+function discard(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null | undefined) {
+  void body?.cancel().catch((error: unknown) => {
+    if (error instanceof Error) console.warn("[gmail-oauth] Response cancellation failed");
+  });
+}
+
 /** A deadline covers fetch and every stream read, including injected fetchers. */
 async function boundedAwait<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -33,6 +40,11 @@ export async function gmailOAuthRequest(options: {
         : { Authorization: `Bearer ${options.accessToken}` },
       ...(options.body ? { body: options.body.toString() } : {}),
     }), signal);
+    // RFC 7009 §2.2 confirms revocation with the status alone, even if the body fails.
+    if (options.endpoint === "revoke" && response.status === 200) {
+      discard(response.body);
+      return { status: 200, body: "" };
+    }
     if (response.status >= 300 && response.status < 400) throw new NativeGmailOAuthError();
     const length = response.headers.get("content-length");
     if (length && (!/^\d+$/.test(length) || Number(length) > LIMIT)) throw new NativeGmailOAuthError();
@@ -48,10 +60,7 @@ export async function gmailOAuthRequest(options: {
     }
     return { status: response.status, body: Buffer.concat(chunks, bytes).toString("utf8") };
   } catch (error) {
-    if (reader) void reader.cancel().catch((cancelError: unknown) => {
-      // Cancellation is best-effort after the bounded operation has already failed.
-      if (cancelError instanceof Error) console.warn("[gmail-oauth] Response cancellation failed");
-    });
+    discard(reader);
     if (error instanceof NativeGmailOAuthError) throw error;
     throw new NativeGmailOAuthError();
   } finally { reader?.releaseLock(); }

@@ -16,7 +16,7 @@ describe('feature-off native Gmail user disconnect', () => {
   let app: Hono;
   let fetcher: ReturnType<typeof vi.fn>;
   let paid: ReturnType<typeof vi.fn>;
-  let broadcast: ReturnType<typeof vi.fn>;
+  let broadcast: ReturnType<typeof vi.fn<(event: unknown) => void>>;
   beforeEach(async () => {
     const instance = await KyselyPGlite.create();
     db = createPlatformDb({ dialect: instance.dialect });
@@ -59,7 +59,15 @@ describe('feature-off native Gmail user disconnect', () => {
     expect((await app.request(`/api/integrations/${connectionId}`,{method:'DELETE',headers:{'x-owner':owner}})).status).toBe(200);
     expect(await db.googleData!.purgeDelivery.poll('user_owner','machine-one')).toMatchObject([{googleAccountId:connectionId,consentId:consent.id}]);
   });
-  it('revokes and deletes only the owned grant after provider confirmation, notifying once', async () => {
+  it.each([
+    ['no body', () => new Response(null)],
+    ['an empty JSON object', () => Response.json({})],
+    ['a large body', () => new Response('x'.repeat(65_537), { headers: { 'content-length': '65537' } })],
+    ['a broken body stream', () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error('Response interrupted after headers')); },
+    }))],
+  ] as const)('removes only the owned grant and notifies once after a 200 with %s', async (_label, success) => {
+    fetcher.mockResolvedValueOnce(success());
     const response = await disconnect(owner);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
