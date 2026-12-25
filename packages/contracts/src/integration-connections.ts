@@ -11,6 +11,7 @@ export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
+  box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
   discord: "https://discord.com/assets/favicon.ico",
   dropbox: "https://cfl.dropboxstatic.com/static/images/favicon.ico",
   github: "https://github.githubassets.com/favicons/favicon.png",
@@ -86,6 +87,8 @@ export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authori
 export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/authorize";
 export const DROPBOX_CONNECT_CALLBACK_PATH = "/api/integrations/dropbox/oauth/callback";
+export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize";
+export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -99,6 +102,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   jira: "matrix_jira_",
   notion: "matrix_notion_",
   dropbox: "matrix_dropbox_",
+  box: "matrix_box_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -109,7 +113,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -126,6 +130,7 @@ const directAuthorizationPaths = {
   jira: JIRA_CONNECT_AUTHORIZE_PATH,
   notion: NOTION_AUTHORIZE_PATH,
   dropbox: DROPBOX_CONNECT_AUTHORIZE_PATH,
+  box: BOX_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
