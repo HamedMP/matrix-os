@@ -10,8 +10,8 @@ import { useChatChanges, usePendingChatChanges, type ChatChangeResult } from "@/
 import { canonicalChatRequestId, isChatUnread } from "@/lib/requests/canonical-chat";
 import { chatReadAction } from "@/lib/shared-chat-state";
 import { CHAT_SCREEN_HREF, isProjectChatScreen } from "@/lib/shell-routes";
-import { showToast } from "@/lib/toast";
 import { showUndoToast } from "@/lib/undo-toast";
+import { useScopedToast } from "@/lib/use-scoped-toast";
 
 import { ManageChatsContext, chatManageMenu, type ManageChoice, type ManageMenuFor, type ManageMenuPlace } from "./manage-menu";
 
@@ -28,22 +28,36 @@ type ChatDialog =
  * The actions of the person's own chats, for every list and for the open chat:
  * what each one does, the dialogs that ask for a name or before deleting, and
  * what the person is told. One of these sits around the signed-in shell.
+ * All of it is for the account and computer the chats are on, and goes with them.
  */
 export function ManageChatsProvider({ children }: { children: ReactNode }) {
   const { userId, computerKey } = useActiveGateway();
-  const { changeChat } = useChatChanges();
+  const chatChanges = useChatChanges();
+  const scope = `${userId} ${computerKey}`;
+  const { isCurrent, showToast } = useScopedToast(scope);
   const pending = usePendingChatChanges(userId, computerKey);
   const { activeChatId, selectChat, leaveChat } = useCanonicalChatSession();
   const router = useRouter();
   const segments = useSegments();
   const [dialog, setDialog] = useState<ChatDialog | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [dialogScope, setDialogScope] = useState(scope);
+  if (dialogScope !== scope) {
+    setDialogScope(scope);
+    setDialog(null);
+  }
 
   // What is on screen when an answer arrives, not when the change was sent.
   const shown = useRef({ activeChatId, inProject: false });
   useEffect(() => {
     shown.current = { activeChatId, inProject: isProjectChatScreen(segments) };
   }, [activeChatId, segments]);
+
+  /** Makes the change. Null when there is nothing to say about it, or nobody left to say it to. */
+  const changeChat = async (change: ChatChange): Promise<ChatChangeResult | null> => {
+    const result = await chatChanges.changeChat(change);
+    return isCurrent() ? result : null;
+  };
 
   /** Leaves the chat if it is open. Says whether the chat screen shows a new chat in its place. */
   const leave = (chatId: string): boolean => {
@@ -76,7 +90,7 @@ export function ManageChatsProvider({ children }: { children: ReactNode }) {
     }
     const reopen = leave(record.chat.id);
     const archived = result.record ?? record;
-    await showUndoToast(`Archived ${chatTitle(record)}`, () => void restore(archived, reopen));
+    await showUndoToast(showToast, `Archived ${chatTitle(record)}`, () => void restore(archived, reopen));
   };
 
   /** Pin and read marks. Lists show them; in the open chat nothing else would. */
@@ -132,9 +146,9 @@ export function ManageChatsProvider({ children }: { children: ReactNode }) {
       return;
     }
     const { reason, current } = result.error;
-    if (reason === "not_found") {
+    if (reason === "not_found" || reason === "agent") {
       setDialog(null);
-      leave(asked.record.chat.id);
+      if (reason === "not_found") leave(asked.record.chat.id);
       showToast(chatChangeFailureMessage(asked.type, reason), "error");
     } else if (reason === "conflict" && current && asked.type === "rename") {
       setDialog({ ...asked, record: current, error: `This chat is now called “${chatTitle(current)}”. Save again to use your name.` });
@@ -163,6 +177,8 @@ export function ManageChatsProvider({ children }: { children: ReactNode }) {
     <ManageChatsContext value={menuFor}>
       {children}
       <ManageChatDialog
+        // It keeps what it last asked about while it fades away: not for the next account.
+        key={scope}
         dialog={dialog}
         busy={submitting}
         onChangeTitle={(title) => setDialog((current) => (current?.type === "rename" ? { ...current, title, error: null } : current))}

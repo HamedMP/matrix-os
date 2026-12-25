@@ -119,7 +119,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
     const receipt = result.value;
     setDialog(null);
     after.onTrashed?.();
-    if (receipt) await showUndoToast("Moved to Trash", () => void undo(file, receipt));
+    if (receipt) await showUndoToast(showToast, "Moved to Trash", () => void undo(file, receipt));
     else showToast("Moved to Trash");
   });
 

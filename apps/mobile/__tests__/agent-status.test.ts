@@ -197,15 +197,16 @@ describe("readAgentStatuses", () => {
     });
   });
 
-  it("marks an agent that is not from a template unavailable without reading anything", async () => {
+  it("finds the chat of an agent that is not from a template, which has no status to read", async () => {
     const source = reads();
 
     const statuses = await readAgentStatuses([custom("bot_custom01")], source, { now: clock });
 
     expect(statuses).toEqual({
-      bot_custom01: { state: "unavailable", label: "Status unavailable", chatId: null, lastActivityAt: null },
+      bot_custom01: { state: "unavailable", label: "Status unavailable", chatId: "chat_custom01", lastActivityAt: null },
     });
-    expect(source.directChat).not.toHaveBeenCalled();
+    expect(source.tasks).not.toHaveBeenCalled();
+    expect(source.interactions).not.toHaveBeenCalled();
   });
 
   it("is idle for a template agent that has no chat yet, without reading tasks", async () => {
@@ -218,9 +219,14 @@ describe("readAgentStatuses", () => {
     expect(source.interactions).not.toHaveBeenCalled();
   });
 
-  it.each(["directChat", "tasks", "interactions"] as const)(
+  it.each([
+    ["directChat", null],
+    // The chat is still the agent's, so the side panel must go on leaving it out.
+    ["tasks", "chat_broken01"],
+    ["interactions", "chat_broken01"],
+  ] as const)(
     "marks an agent unavailable when its %s read fails, and still answers for the others",
-    async (failing) => {
+    async (failing, chatId) => {
       const healthy = reads();
       const fail = async (): Promise<never> => {
         throw new Error("offline");
@@ -235,7 +241,7 @@ describe("readAgentStatuses", () => {
       const statuses = await readAgentStatuses([template("bot_broken01"), template("bot_healthy1")], source, { now: clock });
 
       expect(statuses.bot_broken01).toEqual({
-        state: "unavailable", label: "Status unavailable", chatId: null, lastActivityAt: null,
+        state: "unavailable", label: "Status unavailable", chatId, lastActivityAt: null,
       });
       expect(statuses.bot_healthy1!.state).toBe("idle");
     },
