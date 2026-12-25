@@ -24,6 +24,7 @@ import { createSystemActivityRoutes } from "../system-activity/routes.js";
 import { createTerminalAgentRoutes } from "../terminal-agent/routes.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-routes.js";
+import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -171,6 +172,11 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
       projectOperationAdmission: gatewayCollaboration.projectOperationAdmission,
     } : {}),
   });
+  app.route("/api/terminal/engine", createTerminalEngineRoutes({
+    runtime: terminalEngineRuntimeFromSocket(terminalWorkspaceRuntime),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
     managedLaunch: options.managedLaunch,

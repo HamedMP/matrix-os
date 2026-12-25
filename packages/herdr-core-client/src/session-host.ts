@@ -45,7 +45,8 @@ export type HerdrTransportFailure = "not-installed" | "identity-changed" | "not-
  * kind and no detail.
  */
 export class HerdrTransportError extends Error {
-  constructor(readonly kind: HerdrTransportFailure) { super("herdr session transport failed"); this.name = "HerdrTransportError"; }
+  readonly kind: HerdrTransportFailure;
+  constructor(kind: HerdrTransportFailure) { super("herdr session transport failed"); this.name = "HerdrTransportError"; this.kind = kind; }
 }
 
 export type HerdrSessionHostStatus = "ready" | "unsupported" | HerdrTransportFailure;

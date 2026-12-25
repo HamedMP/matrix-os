@@ -1,3 +1,4 @@
+import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defineStudioV2Port,
@@ -5,6 +6,7 @@ import {
   STUDIO_V2_MODULES,
   type StudioV2Ports,
 } from "../../packages/gateway/src/server/studio-v2-startup.js";
+import { createTerminalEngineRoutes } from "../../packages/gateway/src/terminal/engine-routes.js";
 import { startTerminalsStudio } from "../../packages/gateway/src/terminal/studio-module.js";
 import {
   FEATURE_GATE_PORT,
@@ -97,7 +99,7 @@ describe("ws1-terminals Studio v2 module", () => {
     expect(STUDIO_V2_MODULES.map((module) => module.id)).toContain("ws1-terminals");
   });
 
-  it("reads the gate another module provides, lazily at request time", async () => {
+  it("reads the gate another module provides, lazily at request time, and gates the engine route", async () => {
     const gate = gateFor(["studio_v2"]);
     const gatePort = defineStudioV2Port<Gate>("public-api.featureGate");
     const started = await runStudioV2Modules({} as never, [
@@ -108,10 +110,25 @@ describe("ws1-terminals Studio v2 module", () => {
     closers.push(started.close);
     expect(started.started).toEqual(["ws1-terminals", "ws2-public-api"]);
 
-    await expect(studioV2TerminalsEnabled({ env: FLAGS_ON })).resolves.toBe(false);
+    let touched = false;
+    const hono = new Hono();
+    hono.route("/api/terminal/engine", createTerminalEngineRoutes({
+      runtime: { engineStatus: async () => { touched = true; return null; } },
+      getPrincipal: () => ({ userId: "owner", source: "jwt" }) as never,
+      terminalOwnerIds: ["owner"],
+    }));
+    const off = await hono.request("/api/terminal/engine");
+    expect(off.status).toBe(503);
+    await expect(off.json()).resolves.toEqual({ error: "unavailable" });
+    expect(touched).toBe(false);
     expect(gate.asked).toContain("studio_v2_terminals");
-    gate.isEnabled = gateFor(["studio_v2", "studio_v2_terminals"]).isEnabled;
-    await expect(studioV2TerminalsEnabled({ env: {} })).resolves.toBe(true);
+
+    gate.asked.length = 0;
+    const onGate = gateFor(["studio_v2", "studio_v2_terminals"]);
+    gate.isEnabled = onGate.isEnabled;
+    const on = await hono.request("/api/terminal/engine");
+    expect(on.status).toBe(200);
+    expect(touched).toBe(true);
   });
 
   it("falls back to the stub after the composer closes", async () => {
