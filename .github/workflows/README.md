@@ -89,8 +89,8 @@ Every unit shard uploads `unit-profile-<shard>` with Vitest JSON, including on
 test failure, retained for seven days. Profile timings describe execution;
 measure runner queue and installation separately.
 
-Unit tests run in 8 shards. Hosted shards use three Vitest workers; four made
-UI timing tests fail. More shards finish sooner only when hosted slots are free,
+Unit tests run in 8 shards. Hosted shards stay at two Vitest
+workers: a third ran short of memory and four made UI timing tests fail. More shards finish sooner only when hosted slots are free,
 and each adds about two minutes of setup. `scripts/ci/test-sequencer.ts` balances them
 from `scripts/ci/test-durations.json`, which lists only files that take a second
 or more; an unlisted file counts as import cost only. When shard times drift

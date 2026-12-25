@@ -95,7 +95,7 @@ describe("source runner selection", () => {
     expect(step.env.REPOSITORY).toBe("${{ github.repository }}");
     // One worker per two CPUs; more starves the gateway build inside customer-vps-runtime-loader.
     const test = workflow.jobs.unit.steps.find((s: { run?: string }) => s.run?.includes("bun run test -- --shard="));
-    expect(test.env.MATRIX_TEST_WORKERS).toBe("${{ runner.environment == 'self-hosted' && '4' || '3' }}");
+    expect(test.env.MATRIX_TEST_WORKERS).toBe("${{ runner.environment == 'self-hosted' && '4' || '2' }}");
     expect(step.env.POOL_HEARTBEAT).toBe("${{ vars.MATRIX_CI_POOL_HEARTBEAT }}");
     expect(step.env.GITHUB_TOKEN).toBe("${{ github.token }}");
     expect(workflow.permissions.actions).toBe("read");

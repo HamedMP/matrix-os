@@ -570,7 +570,7 @@ jobs:
           UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
           # One worker per two CPUs on both: 4 on a pool slot's 8 CPUs, 2 on a hosted runner's 4 vCPUs.
           # Six starved customer-vps-runtime-loader's gateway build past its 120s limit on the pool.
-          MATRIX_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '3' }}
+          MATRIX_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '2' }}
         if: needs.changes.outputs.should_run == 'true'
 
       - name: Upload unit profiling
