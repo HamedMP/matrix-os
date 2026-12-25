@@ -11,6 +11,7 @@ export const MAX_CONNECTED_INTEGRATIONS = 200;
 export const INTEGRATION_RECONNECT_REQUIRED = "reconnect_required";
 export const GMAIL_LOGO_URL = "https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png";
 export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
+  asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
   discord: "https://discord.com/assets/favicon.ico",
   dropbox: "https://cfl.dropboxstatic.com/static/images/favicon.ico",
@@ -84,6 +85,8 @@ export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/aut
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
 export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/authorize";
 export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
+export const ASANA_CONNECT_AUTHORIZE_PATH = "/api/integrations/asana/oauth/authorize";
+export const ASANA_CONNECT_CALLBACK_PATH = "/api/integrations/asana/oauth/callback";
 export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authorize";
 export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/authorize";
@@ -107,6 +110,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   dropbox: "matrix_dropbox_",
   box: "matrix_box_",
   zendesk: "matrix_zendesk_",
+  asana: "matrix_asana_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -117,7 +121,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -136,6 +140,7 @@ const directAuthorizationPaths = {
   dropbox: DROPBOX_CONNECT_AUTHORIZE_PATH,
   box: BOX_CONNECT_AUTHORIZE_PATH,
   zendesk: ZENDESK_CONNECT_AUTHORIZE_PATH,
+  asana: ASANA_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
