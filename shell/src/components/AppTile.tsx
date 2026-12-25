@@ -1,5 +1,5 @@
 "use client";
-import { SharedAppBadge } from "@matrix-os/ui/collaborative-app-sharing";
+import { SharedAppBadge, SHARED_APP_OWNER_CHECK_LABEL } from "@matrix-os/ui/collaborative-app-sharing";
 import { NewAppDot, sharedTileLabel } from "@matrix-os/ui/share";
 import { PinIcon, PlusIcon, RefreshCwIcon, PencilIcon, EyeOffIcon } from "@/lib/hugeicons";
 import { useIconWithFallback } from "@/hooks/useIconWithFallback";
@@ -14,6 +14,7 @@ import {
 interface AppTileProps {
   name: string;
   shared?: boolean;
+  needsOwnerCheck?: boolean;
   /** Sharing organization for an org-shared app (badge = its initial and colour). */
   sharedOrganization?: { organizationId: string; name: string } | null;
   /** Newly shared and not opened yet. */
@@ -30,14 +31,14 @@ interface AppTileProps {
   onAddToDesktop?: () => void;
 }
 
-export function AppTile({ name, shared, sharedOrganization, isNew = false, isOpen, onClick, pinned, onTogglePin, iconUrl, onRegenerateIcon, onRename, onRemoveFromCanvas, createApp = false, onAddToDesktop }: AppTileProps) {
+export function AppTile({ name, shared, needsOwnerCheck, sharedOrganization, isNew = false, isOpen, onClick, pinned, onTogglePin, iconUrl, onRegenerateIcon, onRename, onRemoveFromCanvas, createApp = false, onAddToDesktop }: AppTileProps) {
   const initial = name.charAt(0).toUpperCase();
   const { showImage, onError: onImgError } = useIconWithFallback(iconUrl);
 
   const tile = (
     <button
       type="button"
-      aria-label={sharedTileLabel(name, sharedOrganization, isNew)}
+      aria-label={sharedTileLabel(name, sharedOrganization, isNew) + (needsOwnerCheck ? `, ${SHARED_APP_OWNER_CHECK_LABEL}` : "")}
       onClick={onClick}
       data-app-tile
       className="relative flex flex-col items-center gap-1.5 p-1.5 rounded-xl hover:bg-accent/50 transition-colors group"
@@ -91,6 +92,7 @@ export function AppTile({ name, shared, sharedOrganization, isNew = false, isOpe
       <span className="text-xs text-white truncate max-w-[100px]">
         {isNew ? <NewAppDot /> : null}{name}
       </span>
+      {needsOwnerCheck ? <span className="text-center text-xs text-white">{SHARED_APP_OWNER_CHECK_LABEL}</span> : null}
       {isOpen && (
         <span className="size-1.5 rounded-full bg-primary" />
       )}

@@ -134,6 +134,7 @@ describe("collaborative app readiness drift", () => {
     };
     expect(payload).toMatchObject({
       metadataRevision: 2,
+      audience: "current_membership",
       app: { state: "needs_recheck", shareRevision: 2 },
     });
     expect(await fixture.db.selectFrom("collaboration_scopes").select(["revision", "auth_epoch"])

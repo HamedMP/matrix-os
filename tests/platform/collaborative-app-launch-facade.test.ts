@@ -350,6 +350,33 @@ describe("collaborative app authenticated launch facade", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("keeps an app requiring an owner check discoverable without allowing the unverified build to launch", async () => {
+    const headers = { "x-test-actor": actorId };
+    const directory = "/api/collaboration/shared-apps";
+    await repository.applyDirectoryEvent({
+      eventId: "20000000-0000-4000-8000-000000000003", scopeId, runtimeId: "runtime_owner",
+      ownerId: platformCollaborationActors.owner, kind: "app", organizationId,
+      authorityGeneration: 1, metadataRevision: 2, app: { ...app, state: "needs_recheck", shareRevision: 2 },
+      recipients: [{ actorId: platformCollaborationActors.owner, status: "accepted" }],
+    });
+    const listing = await routes.request(`${directory}?fields=display-status`, { headers });
+    expect(await listing.json()).toMatchObject({ items: [{ scopeId, availability: "needs_recheck" }] });
+    const lookup = await routes.request(`${directory}/${scopeId}?fields=display-status`, { headers });
+    expect(await lookup.json()).toMatchObject({ scopeId, availability: "needs_recheck" });
+    const legacy = await routes.request(`${directory}?fields=display`, { headers });
+    expect(await legacy.json()).toEqual({ items: [] });
+    const launch = await routes.request(`${directory}/${scopeId}/launch`, {
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ clientRequestId: requestId, expectedShareRevision: "2", expectedBuildId: app.buildId }),
+    });
+    expect(launch.status).toBe(404);
+    currentOrganizations = [];
+    currentMembership = false;
+    const formerMember = await routes.request(`${directory}?fields=display-status`, { headers });
+    expect(await formerMember.json()).toEqual({ items: [] });
+    expect((await routes.request(`${directory}/${scopeId}?fields=display-status`, { headers })).status).toBe(404);
+  });
+
   it("bounds TTL/LRU, response size and type, rejects redirects, and propagates stream cancellation", async () => {
     const identity = { actorId, scopeId, organizationId, runtimeId: "runtime_owner", authorityGeneration: 1,
       appId: app.appId, catalogId: app.catalogId, buildId: app.buildId, shareRevision: 1 };

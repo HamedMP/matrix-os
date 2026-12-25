@@ -37,6 +37,11 @@ An app builder checks readiness before inviting colleagues. The check validates 
 1. **Given** an app with shared storage, compatible runtime, and verified member operations, **when** its owner checks readiness, **then** Matrix marks that version collaborative and enables sharing.
 2. **Given** an app storing records only in the current browser, **when** its owner checks readiness, **then** Matrix blocks live sharing and names the missing capability.
 3. **Given** a later app change that breaks its shared contract, **when** readiness is rechecked, **then** new shares stop and current participants see a safe unavailable state until repair; stored data remains intact.
+4. **Given** an organization share whose build needs another owner check, **then** current members still find it in the launcher with **Owner check needed**. Opening assets or app records requires an active share with an approved build. Stopped shares and former memberships are excluded from discovery.
+
+The existing directory and single-share routes expose the unavailable state through
+`fields=display-status` for current organization members. Older clients retain their
+existing response shape. Clients retry with `fields=display` on older platforms.
 
 ---
 

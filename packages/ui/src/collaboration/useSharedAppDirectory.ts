@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CollaborativeAppDirectoryResponseSchema, type CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { subscribeCollaborationDiscoveryChanged } from "./discovery-events.js";
+import { readSharedAppDisplay } from "./shared-app-lookup.js";
 
 type DirectoryApi = { get(path: string): Promise<unknown> };
 const EMPTY: CollaborativeAppDirectoryItem[] = [];
@@ -48,9 +49,8 @@ export function useSharedAppDirectory(api: DirectoryApi | null, identity: string
         const cursors = new Set<string>();
         // Initial discovery is bounded. Further pages are a deliberate user action.
         for (let pageIndex = 0; pageIndex < (continuation?.pageCount ?? MAX_PAGES); pageIndex++) {
-          const page = CollaborativeAppDirectoryResponseSchema.parse(await api.get(
-            // `fields=display` opts in to the owner's name and icon URL (ENG-490); released clients omit it.
-            `/api/collaboration/shared-apps?limit=100&fields=display${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+          const page = CollaborativeAppDirectoryResponseSchema.parse(await readSharedAppDisplay(api,
+            `/api/collaboration/shared-apps?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
           ));
           if (!active) return;
           pages.push({ cursor, items: page.items });
@@ -111,6 +111,9 @@ export function sharedAppDisplayName(appId: string): string {
 export function sharedAppTargetName(target: { appId: string; name?: string }): string {
   return target.name ?? sharedAppDisplayName(target.appId);
 }
+
+export const SHARED_APP_OWNER_CHECK_LABEL = "Owner check needed";
+export const SHARED_APP_OWNER_CHECK_MESSAGE = "The owner needs to check this app again before it can open.";
 
 /**
  * The owner's platform-served icon for a shared app, resolved against the collaboration API origin

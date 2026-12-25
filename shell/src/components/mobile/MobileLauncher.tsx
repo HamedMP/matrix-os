@@ -6,7 +6,8 @@ import { fadeUp, staggerContainer, tapScale } from "@/lib/motion";
 import { MobileQuickActions } from "./MobileQuickActions";
 import { MobileAppIcon } from "./MobileAppIcon";
 import type { MobileApp } from "./mobile-app";
-import { SharedAppBadge, SharedAppDirectoryNotice } from "@matrix-os/ui/collaborative-app-sharing";
+import { SharedAppBadge, SharedAppDirectoryNotice, SHARED_APP_OWNER_CHECK_LABEL, SHARED_APP_OWNER_CHECK_MESSAGE } from "@matrix-os/ui/collaborative-app-sharing";
+import { toast } from "sonner";
 
 const LAUNCHER_APP_BUTTON_STYLE: CSSProperties = {
   display: "flex",
@@ -87,7 +88,10 @@ export function MobileLauncher({ apps, onOpen, onOpenSettings, openStackCount, o
             data-testid={`mobile-launcher-app-${app.path}`}
             className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
             type="button"
-            onClick={() => onOpen(app)}
+            onClick={() => {
+              if (app.sharedAppTarget?.availability === "needs_recheck") toast.info(SHARED_APP_OWNER_CHECK_MESSAGE);
+              else onOpen(app);
+            }}
             variants={fadeUp}
             {...tapScale}
             style={LAUNCHER_APP_BUTTON_STYLE}
@@ -97,6 +101,9 @@ export function MobileLauncher({ apps, onOpen, onOpenSettings, openStackCount, o
               {app.sharedAppTarget ? <SharedAppBadge /> : null}
             </span>
             <span style={LAUNCHER_APP_LABEL_STYLE}>{app.name}</span>
+            {app.sharedAppTarget?.availability === "needs_recheck" ? (
+              <span className="text-center text-xs text-muted-foreground">{SHARED_APP_OWNER_CHECK_LABEL}</span>
+            ) : null}
           </motion.button>
         ))}
       </motion.div>

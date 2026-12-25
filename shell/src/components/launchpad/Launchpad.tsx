@@ -1,5 +1,5 @@
 "use client";
-import { SharedAppBadge, SharedAppDirectoryNotice } from "@matrix-os/ui/collaborative-app-sharing";
+import { SharedAppBadge, SharedAppDirectoryNotice, SHARED_APP_OWNER_CHECK_LABEL } from "@matrix-os/ui/collaborative-app-sharing";
 import { LauncherFilterChips, NewAppDot, sharedTileLabel, type ShareOrganization } from "@matrix-os/ui/share";
 import { useLauncherFilter } from "@/hooks/useLauncherFilter";
 
@@ -326,7 +326,7 @@ function LaunchpadTile({ app, organization, isNew, onLaunch, onContextMenu }: { 
     : undefined;
   const useFixedIcon = BuiltInIcon && builtInAppearance?.iconSource === "fixed";
   return (
-    <button type="button" aria-label={sharedTileLabel(app.name, organization, isNew)} data-launchpad-tile className="launchpad-tile" onClick={onLaunch} onContextMenu={onContextMenu ? (event) => { event.preventDefault(); onContextMenu(event); } : undefined}>
+    <button type="button" aria-label={sharedTileLabel(app.name, organization, isNew) + (app.sharedAppTarget?.availability === "needs_recheck" ? `, ${SHARED_APP_OWNER_CHECK_LABEL}` : "")} data-launchpad-tile className="launchpad-tile" onClick={onLaunch} onContextMenu={onContextMenu ? (event) => { event.preventDefault(); onContextMenu(event); } : undefined}>
       <span className="relative inline-flex">
       {app.sharedAppTarget ? <SharedAppBadge appName={app.name} organization={organization} /> : null}
       <span className="launchpad-icon">
@@ -378,6 +378,9 @@ function LaunchpadTile({ app, organization, isNew, onLaunch, onContextMenu }: { 
       </span>
       </span>
       <span className="launchpad-label">{isNew ? <NewAppDot /> : null}{app.name}</span>
+      {app.sharedAppTarget?.availability === "needs_recheck" ? (
+        <span className="text-center text-xs text-muted-foreground">{SHARED_APP_OWNER_CHECK_LABEL}</span>
+      ) : null}
     </button>
   );
 }
