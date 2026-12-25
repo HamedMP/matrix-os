@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isMatrixOAuthAuthorizeUrl, parseIntegrationConnectResponse } from '@matrix-os/contracts';
+import { gmailBrowserHandoff } from '../../packages/platform/src/gmail-browser-handoff.js';
 import { Hono } from 'hono';
 import { KyselyPGlite } from 'kysely-pglite';
 import { createPlatformDb, type PlatformDb } from '../../packages/gateway/src/platform-db.js';
@@ -52,6 +54,51 @@ describe('internal Gmail pilot actual runtime', () => {
     expect(consent).toHaveBeenCalledTimes(2);
     expect((await connect(app, pilot, { service: 'gmail' })).status).toBe(200); expect(consent).toHaveBeenCalledTimes(2);
   });
+  it.each([
+    { browser: 'https://app.matrix-os.com', api: 'https://api.matrix-os.com', origins: {} },
+    { browser: 'https://app.example.test:44660', api: 'https://api.example.test:4433',
+      origins: { MATRIX_APP_ORIGIN: 'https://app.example.test:44660/', MATRIX_API_ORIGIN: 'https://api.example.test:4433/',
+        NEXT_PUBLIC_MATRIX_APP_URL: 'https://unused.example.test', PLATFORM_PUBLIC_URL: 'https://unused-api.example.test' } },
+    { browser: 'https://app.example.test', api: 'https://api.example.test',
+      origins: { NEXT_PUBLIC_MATRIX_APP_URL: 'https://app.example.test', PLATFORM_PUBLIC_URL: 'https://api.example.test' } },
+    { browser: 'https://localhost:44660', api: 'https://localhost:44660', origins: { MATRIX_APP_ORIGIN: 'https://localhost:44660' } },
+  ])('launches on $browser through the client validator while Google keeps $api for consent and exchange', async ({ browser, api, origins }) => {
+    const callback = `${api}/api/integrations/gmail/oauth/callback`;
+    const app = routes(runtime({ ...config, ...origins, GMAIL_OAUTH_CALLBACK_URL: callback }));
+    const response = await app.request('https://untrusted.example/api/integrations/connect', {
+      method: 'POST', headers: { 'x-owner': pilot, 'content-type': 'application/json', 'x-forwarded-host': 'untrusted.example' },
+      body: JSON.stringify({ service: 'gmail', connectionMethod: 'matrix', browserOrigin: 'https://untrusted.example' }),
+    });
+    expect(response.status).toBe(200);
+    const started = parseIntegrationConnectResponse(await response.json());
+    expect(started).not.toBeNull();
+    expect(isMatrixOAuthAuthorizeUrl(started!.url, 'gmail', browser)).toBe(true);
+    if (browser !== api) expect(isMatrixOAuthAuthorizeUrl(started!.url, 'gmail', api)).toBe(false);
+    const launched = await app.request(started!.url, { headers: { 'x-owner': pilot } });
+    expect(launched.status).toBe(302);
+    const location = new URL(launched.headers.get('location')!);
+    expect(location.origin).toBe('https://accounts.google.com');
+    expect(location.searchParams.get('redirect_uri')).toBe(callback);
+    const state = new URL(started!.url).searchParams.get('state')!;
+    expect(location.searchParams.get('state')).toBe(state);
+    expect(location.searchParams.get('code_challenge_method')).toBe('S256');
+    const cookie = launched.headers.get('set-cookie')!.split(';')[0]!;
+    const returned = `${callback}?state=${state}&code=fixture`;
+    let target = returned;
+    if (browser !== api) {
+      const handoff = new Hono().get('/api/integrations/gmail/oauth/callback', c =>
+        gmailBrowserHandoff(c, new URL(api).host, origins) ?? c.notFound());
+      const redirect = await handoff.request(returned);
+      expect(redirect.status).toBe(302);
+      target = redirect.headers.get('location')!;
+      expect(new URL(target).origin).toBe(browser);
+    }
+    const completed = await app.request(target, { headers: { cookie } });
+    expect(completed.status).toBe(200);
+    expect(new URLSearchParams(fetcher.mock.calls[0]![1].body).get('redirect_uri')).toBe(callback);
+    expect(consent).not.toHaveBeenCalled();
+    expect(paid).not.toHaveBeenCalled();
+  });
   it('carries actual pilot consent and native reads through the full route chain, then blocks writes after removal', async () => {
     const r = runtime(); const app = routes(r);
     const started = await connect(app, pilot, { service: 'gmail', connectionMethod: 'matrix', label: 'Pilot Gmail' });
@@ -85,6 +132,24 @@ describe('internal Gmail pilot actual runtime', () => {
     expect(fetcher).toHaveBeenCalledTimes(count); expect(paid).not.toHaveBeenCalled();
     const response = await routes(removed).request(`/api/integrations/${connected.connectionId}`, { method: 'DELETE', headers: { 'x-owner': pilot } });
     expect(response.status).toBe(200); expect(await db.getConnectedService(connected.connectionId)).toBeNull();
+  });
+  it('keeps revocation available when rollback retires the original app and API hosts', async () => {
+    const enabled = runtime();
+    const { state, browser } = await begin(enabled);
+    const connected = await enabled.oauth!.complete(state, 'code', browser.browserProof);
+    const env = { ...config, GMAIL_OAUTH_ENABLED: 'false', MATRIX_APP_ORIGIN: 'https://new-app.example.test',
+      MATRIX_API_ORIGIN: 'https://new-api.example.test' };
+    const disabled = runtime(env);
+    expect(disabled.oauth).toBeUndefined();
+    expect(disabled.launchRoutes).toBeUndefined();
+    const app = routes(disabled);
+    expect((await connect(app, pilot, { service: 'gmail', connectionMethod: 'matrix' })).status).toBe(503);
+    const removed = await app.request(`/api/integrations/${connected.connectionId}`, { method: 'DELETE', headers: { 'x-owner': pilot } });
+    expect(removed.status).toBe(200);
+    expect(await db.getConnectedService(connected.connectionId)).toBeNull();
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe('https://oauth2.googleapis.com/revoke');
+    expect(consent).not.toHaveBeenCalled();
+    expect(paid).not.toHaveBeenCalled();
   });
   it('fails safe on malformed enabled allowlists and never falls back explicit Matrix while off', async () => {
     for (const ids of ['user_pilot,', 'user_pilot,user_pilot', 'pilot@example.test', Array.from({ length: 101 }, (_, i) => `user_test${i}`).join(',')])
