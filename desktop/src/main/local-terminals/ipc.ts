@@ -6,7 +6,6 @@ import { LOCAL_TERMINAL_INVOKE_CHANNELS, type LocalCreateFailure } from "../../s
 import { describeError } from "./describe-error";
 import { HcCallError, HcProtocolError } from "./hc-client";
 import { LocalTerminalFolderError, type LocalTerminalHost } from "./host";
-import type { LocalTerminalStreams } from "./streams";
 
 /** A failed start as a bounded kind for the window; the error itself stays in this log. */
 export function localCreateFailure(error: unknown): LocalCreateFailure {
@@ -26,7 +25,16 @@ interface IpcMainLike {
 }
 
 type Channel = (typeof LOCAL_TERMINAL_INVOKE_CHANNELS)[number];
-type Handlers = { [C in Channel]: (request: InvokeRequest<C>) => Promise<InvokeResponse<C>> | InvokeResponse<C> };
+type Handlers = { [C in Channel]: (request: InvokeRequest<C>, event: unknown) => Promise<InvokeResponse<C>> | InvokeResponse<C> };
+
+/** A port target: the invoking window's webContents (Electron's `event.sender`), when it can take one. */
+type PortWindow = { postMessage(channel: string, message: unknown, transfer: unknown[]): void };
+function requestingWindow(event: unknown): PortWindow | null {
+  const sender = (event as { sender?: unknown } | null | undefined)?.sender as Partial<PortWindow & { isDestroyed(): boolean }> | undefined;
+  if (!sender || typeof sender.postMessage !== "function") return null;
+  if (typeof sender.isDestroyed === "function" && sender.isDestroyed()) return null;
+  return sender as PortWindow;
+}
 
 function logFailure(channel: string, error: unknown): void {
   console.warn(`[local-terminals] ${channel} failed:`, describeError(error));
@@ -36,7 +44,7 @@ export function registerLocalTerminalIpc(
   ipcMain: IpcMainLike,
   host: LocalTerminalHost,
   authorizeSender: (event: unknown, channel: string) => boolean,
-  streams: Pick<LocalTerminalStreams, "open" | "release">,
+  streams: { open(attachId: number, requester?: PortWindow | null): boolean; release(attachId: number): void },
 ): void {
   if (typeof host?.list !== "function" || typeof authorizeSender !== "function" || typeof streams?.open !== "function") {
     throw new Error("local terminal service unavailable");
@@ -121,7 +129,7 @@ export function registerLocalTerminalIpc(
       try { return { ok: true, path: await host.put(id, name, dataBase64) }; }
       catch (error: unknown) { logFailure("local-terminal:put", error); return { ok: false }; }
     },
-    "local-terminal:attach": async ({ id, cols, rows }) => {
+    "local-terminal:attach": async ({ id, cols, rows }, event) => {
       let attachId: number;
       try { attachId = await host.attach(id, { cols, rows }); }
       catch (error: unknown) {
@@ -130,7 +138,8 @@ export function registerLocalTerminalIpc(
         return { ok: false };
       }
       // The port goes out before the reply, so the window has it once it knows the id.
-      if (streams.open(attachId)) return { ok: true, attachId };
+      // It goes to the window that attached: the main window for Studio v2, or the Terminal window.
+      if (streams.open(attachId, requestingWindow(event))) return { ok: true, attachId };
       host.detach(attachId);
       return { ok: false };
     },
@@ -154,8 +163,8 @@ export function registerLocalTerminalIpc(
     ipcMain.handle(channel, async (event, payload) => {
       const request = INVOKE_CHANNELS[channel].request.safeParse(payload ?? {});
       if (!request.success || !authorizeSender(event, channel)) throw new Error("invalid request");
-      const run = handlers[channel] as (input: unknown) => Promise<unknown> | unknown;
-      const response = INVOKE_CHANNELS[channel].response.safeParse(await run(request.data));
+      const run = handlers[channel] as (input: unknown, event: unknown) => Promise<unknown> | unknown;
+      const response = INVOKE_CHANNELS[channel].response.safeParse(await run(request.data, event));
       if (!response.success) throw new Error("internal error");
       return response.data;
     });

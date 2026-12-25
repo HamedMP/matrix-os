@@ -6,6 +6,7 @@ import { connectHc } from "@matrix-os/herdr-core-client/client";
 import { HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { createHcSessions } from "@matrix-os/herdr-core-client/sessions";
 import { createOperatorBridge } from "@desktop/shared/operator-bridge";
+import { createLocalTerminalStreams } from "@desktop/main/local-terminals/streams";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 import { localTerminalPorts } from "./fixtures/local-terminal-ports";
@@ -155,12 +156,56 @@ describe("local terminal streams", () => {
   });
 });
 
+// Studio v2 hosts terminals in the main window (P0: nothing opened there): each
+// attachment's port goes to the window that asked for it, and only that window's
+// ports close when it reloads or goes.
+describe("local terminal ports per window", () => {
+  function fakeTarget() {
+    return { postMessage: vi.fn() };
+  }
+  function streamsWith(terminalWindow: ReturnType<typeof fakeTarget> | null) {
+    const channel = () => {
+      const port1 = { postMessage: vi.fn(), close: vi.fn(), on: vi.fn(), start: vi.fn() };
+      return { port1, port2: {} };
+    };
+    return createLocalTerminalStreams({ target: () => terminalWindow, createChannel: channel });
+  }
+
+  it("hands the port to the window that asked for the attachment, not the Terminal window", () => {
+    const terminalWindow = fakeTarget();
+    const mainWindow = fakeTarget();
+    const streams = streamsWith(terminalWindow);
+    expect(streams.open(1, mainWindow)).toBe(true);
+    expect(mainWindow.postMessage).toHaveBeenCalledWith("local-terminal:port", { attachId: 1 }, [expect.anything()]);
+    expect(terminalWindow.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("opens attachments in the main window while the Terminal window is closed", () => {
+    const mainWindow = fakeTarget();
+    const streams = streamsWith(null);
+    expect(streams.open(4, mainWindow)).toBe(true);
+    expect(streams.size()).toBe(1);
+  });
+
+  it("closes only the ports of the window that went, and names their attachments", () => {
+    const terminalWindow = fakeTarget();
+    const mainWindow = fakeTarget();
+    const streams = streamsWith(terminalWindow);
+    streams.open(1, mainWindow);
+    streams.open(2, terminalWindow);
+    streams.open(3, mainWindow);
+    expect(streams.releaseFor(mainWindow)).toEqual([1, 3]);
+    expect(streams.size()).toBe(1);
+  });
+});
+
 describe("local terminal stream bridge", () => {
-  it("is offered to the Terminal window only", () => {
-    const ipc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
-    expect("localTerminalStream" in createOperatorBridge(ipc, "main")).toBe(false);
-    expect(ipc.on).not.toHaveBeenCalled();
-    expect(typeof (createOperatorBridge(ipc, "terminal") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
+  it("is offered to both the main window (Studio) and the Terminal window", () => {
+    const mainIpc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
+    expect(typeof (createOperatorBridge(mainIpc, "main") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
+    expect(mainIpc.on.mock.calls.map(([channel]) => channel)).toEqual(["local-terminal:port"]);
+    const terminalIpc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
+    expect(typeof (createOperatorBridge(terminalIpc, "terminal") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
   });
 
   it("connects a window that asked for its port before the port arrived, and sends what it typed meanwhile", async () => {
