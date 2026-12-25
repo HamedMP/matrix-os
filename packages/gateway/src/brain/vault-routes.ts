@@ -19,6 +19,9 @@ import { createBrainCaptureRoutes, type BrainCaptureRuntime } from "./capture-ro
 import { createBrainAskRoutes } from "./ask/routes.js";
 import { BrainSettingsConflict, type BrainSettingsService } from "./settings-service.js";
 import type { BrainAnswerPort } from "./ask/service.js";
+import { createBrainOnboardingRoutes } from "./onboarding/routes.js";
+import { BrainOnboardingConflict, type BrainOnboardingService } from "./onboarding/session-repository.js";
+import { BrainSuggestionConflict, type BrainSuggestionService } from "./onboarding/suggestions.js";
 
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
@@ -30,6 +33,7 @@ export interface BrainRuntime {
   /** Null when there is no owner id (misconfigured computer); pause and privacy then answer 503. */
   settings: BrainSettingsService | null;
   answer: BrainAnswerPort | null;
+  onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService } | null;
 }
 
 export interface BrainRouteOptions {
@@ -60,6 +64,12 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       const mapped = mapRequestPrincipalError(error, "Brain unavailable");
       if (mapped.log) console.warn("[brain] principal initialization failed");
       return c.json(mapped.body, mapped.status);
+    }
+    if (error instanceof BrainSuggestionConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, suggestion: error.current }, 409);
+    }
+    if (error instanceof BrainOnboardingConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, session: error.current }, 409);
     }
     if (error instanceof BrainSettingsConflict) {
       return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
@@ -164,6 +174,12 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     };
     return c.json(facts);
   });
+
+  app.route("/", createBrainOnboardingRoutes(() => {
+    const started = runtime();
+    if (!started.onboarding) throw new BrainError("unavailable");
+    return { ...started.onboarding, vault: started.vault };
+  }, owner, options.flags));
 
   app.get("/index", (c) => {
     const index = runtime().index;
