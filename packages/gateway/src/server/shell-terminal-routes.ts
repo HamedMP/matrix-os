@@ -27,6 +27,10 @@ import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-
 import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
 import { createTerminalDirectoryRoutes } from "../terminal-search/directory-routes.js";
 import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js";
+import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
+import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
+import type { Kysely } from "kysely";
+import type { ServerMessage } from "./types.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -42,6 +46,10 @@ export interface ShellTerminalRouteOptions {
   terminalAgentServices: TerminalAgentServices;
   /** The owner's Herdr terminals (spec 2701), so pasted files reach Herdr panes too; null when off. */
   herdrSessions?: HerdrAdapter | null;
+  /** The owner database (spec 2772 B1): the terminal appearance document lives there. */
+  ownerKysely?: Kysely<unknown> | null;
+  /** Sends a generic event to the owner's connected clients (main `/ws`). */
+  notifyOwner(ownerId: string, message: ServerMessage): void;
 }
 
 export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) {
@@ -189,6 +197,13 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
             chatRepository.listBoundTerminalSessionIds({ type: "personal", ownerId: principal.userId }, refKeys),
         }
       : {}),
+  }));
+  app.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
+    repository: options.ownerKysely ? new TerminalAppearanceRepository(options.ownerKysely) : null,
+    legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
   }));
   app.route("/api/terminal/search", createTerminalSearchRoutes({
     runtime: terminalWorkspaceRuntime,
