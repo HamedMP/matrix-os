@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import FileBrowserLayout from "../app/file-browser/_layout";
 import { ToastHost } from "../components/ui/Toast";
+import { AccountToastsProvider } from "../lib/account-toasts";
 
 import { fileComputer } from "./file-computer-test-utils";
 import { disposeTestQueryClient } from "./query-test-cleanup";
@@ -70,8 +71,15 @@ afterEach(async () => {
 
 function open(path: string, params: Record<string, string> = {}) {
   mockParams = { name: path.split("/").at(-1)!, path, ...params };
-  render(<QueryClientProvider client={client}><FileBrowserLayout /><ToastHost wakeSource={null} /></QueryClientProvider>);
+  render(app(true));
 }
+
+const app = (browser: boolean) => (
+  <QueryClientProvider client={client}>
+    <AccountToastsProvider>{browser ? <FileBrowserLayout /> : null}</AccountToastsProvider>
+    <ToastHost wakeSource={null} />
+  </QueryClientProvider>
+);
 
 const options = () => screen.queryAllByRole("menuitem").map((item) => item.props.accessibilityLabel);
 const choose = (name: string) => fireEvent.press(screen.getByRole("menuitem", { name }));
@@ -126,6 +134,20 @@ it("goes back once the file is in Trash, and Undo still works", async () => {
   await screen.findByText("Moved to Trash");
   expect(mockRouter.back).toHaveBeenCalledTimes(1);
   expect(computer.exists("docs/plan.txt")).toBe(false);
+
+  press("Undo");
+  await screen.findByText("Restored from Trash");
+  expect(computer.read("docs/plan.txt")).toBe("the plan");
+});
+
+it("keeps Undo when the whole file browser closes with the file", async () => {
+  computer.write("docs/plan.txt", "the plan");
+  open("docs/plan.txt");
+  await screen.findByText("the plan");
+  choose("Move to Trash");
+  press("Move to Trash");
+  await screen.findByText("Moved to Trash");
+  screen.rerender(app(false));
 
   press("Undo");
   await screen.findByText("Restored from Trash");

@@ -61,6 +61,8 @@ export function fileComputer() {
     slowSearches: {} as Record<string, Promise<void>>,
     /** Holds back every file read until the promise resolves. */
     slowReads: undefined as Promise<void> | undefined,
+    /** Makes changes at once, and holds back their answers until the promise resolves. */
+    slowChanges: undefined as Promise<void> | undefined,
     /** Requests that were called off. */
     aborted: [] as string[],
     /** Ends every search before it finds anything, as the gateway can when it takes too long. */
@@ -103,6 +105,7 @@ export function fileComputer() {
       case "/api/files/trash/restore": {
         if (computer.refuseChanges) return answer({ error: "Use the shared project route" }, computer.refuseChanges);
         const result = await change(url.pathname.replace(/^\/vm\/\w+/, ""), JSON.parse(String(sent)));
+        await computer.slowChanges;
         if (computer.loseNextAnswer) {
           computer.loseNextAnswer = false;
           throw new TypeError("Network request failed");

@@ -1,12 +1,12 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useAccountToasts } from "@/lib/account-toasts";
 import { canChangeFile, fileName } from "@/lib/computer-files";
 import { parentFolder } from "@/lib/queries/file-directory-cache";
 import { useFileChanges, type FileChangeFailure, type HomeFile } from "@/lib/queries/use-file-changes";
 import { isValidNewFileEntryName } from "@/lib/requests";
 import type { TrashReceipt } from "@/lib/requests/file-changes";
-import { showToast } from "@/lib/toast";
 import { showUndoToast } from "@/lib/undo-toast";
 
 import { FileMenuContext, type AfterFileChange, type FileMenuFor } from "./file-menu";
@@ -31,12 +31,19 @@ function failureMessage(change: FileDialog["type"], file: HomeFile, reason: File
  * What a person can do with the files and folders of their home, for the lists
  * and the open file inside it: the dialogs that ask first, and what is said
  * once it is done. The file browser covers the tabs, and a dialog shows only
- * over the screens that hold it, so each of the two has its own.
+ * over the screens that hold it, so each of the two has its own. A dialog and
+ * what is said are for the account and computer the file is on, and go with them.
  */
 export function FileActionsProvider({ children }: { children: ReactNode }) {
   const { isTaken, rename, moveToTrash, restore } = useFileChanges();
   const [dialog, setDialog] = useState<FileDialog | null>(null);
   const [busy, setBusy] = useState(false);
+  const { scope, isCurrent, showToast } = useAccountToasts();
+  const [dialogScope, setDialogScope] = useState(scope);
+  if (dialogScope !== scope) {
+    setDialogScope(scope);
+    setDialog(null);
+  }
   const running = useRef(false);
 
   const menuFor = useCallback<FileMenuFor>((file, after = {}) => (canChangeFile(file.path) ? [
@@ -105,6 +112,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
     if (isTaken(to)) return fail(asked, "taken");
     void run(async () => {
       const result = await rename(file, to);
+      if (!isCurrent()) return;
       if (!result.ok) return fail(asked, result.reason);
       setDialog(null);
       after.onRenamed?.(to);
@@ -115,6 +123,7 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
   const confirmTrash = (asked: FileDialog) => run(async () => {
     const { file, after } = asked;
     const result = await moveToTrash(file);
+    if (!isCurrent()) return;
     if (!result.ok) return fail(asked, result.reason);
     const receipt = result.value;
     setDialog(null);
@@ -127,6 +136,8 @@ export function FileActionsProvider({ children }: { children: ReactNode }) {
     <FileMenuContext value={menuFor}>
       {children}
       <FileChangeDialog
+        // It keeps what it last asked about while it fades away: not for the next account.
+        key={scope}
         dialog={dialog}
         busy={busy}
         onChangeName={(name) => setDialog((current) => (current?.type === "rename" ? { ...current, name, error: null } : current))}

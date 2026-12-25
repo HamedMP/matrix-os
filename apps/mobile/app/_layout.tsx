@@ -54,6 +54,7 @@ import { motion } from "@/lib/theme-v2";
 import { useStartupColors } from "@/lib/use-startup-colors";
 import { OtaUpdatePrompt } from "@/components/OtaUpdatePrompt";
 import { ToastHost } from "@/components/ui/Toast";
+import { AccountToastsProvider } from "@/lib/account-toasts";
 import {
   captureScreen,
   getAnalyticsClient,
@@ -385,26 +386,28 @@ function GatewayShell() {
         <GatewayContext.Provider value={contextValue}>
           <VisibleNotificationChatProvider>
             <CanonicalChatSessionProvider>
-              <Stack
-                screenOptions={{
-                  headerStyle: { backgroundColor: theme.colors.background },
-                  headerTintColor: theme.colors.foreground,
-                  headerTitleStyle: { fontFamily: theme.fonts.sansSemiBold },
-                  contentStyle: { backgroundColor: theme.colors.background },
-                }}
-              >
-                {/* How each one comes and goes is in lib/root-screens. */}
-                <Stack.Screen name="index" options={ROOT_SCREEN_OPTIONS.index} />
-                <Stack.Screen name="(drawer)" options={ROOT_SCREEN_OPTIONS["(drawer)"]} />
-                <Stack.Screen name="file-browser" options={ROOT_SCREEN_OPTIONS["file-browser"]} />
-                <Stack.Screen name="terminal-session" options={ROOT_SCREEN_OPTIONS["terminal-session"]} />
-                <Stack.Screen name="app-preview" options={ROOT_SCREEN_OPTIONS["app-preview"]} />
-                <Stack.Screen name="integrations-installed" options={ROOT_SCREEN_OPTIONS["integrations-installed"]} />
-                <Stack.Screen name="integration-detail" options={ROOT_SCREEN_OPTIONS["integration-detail"]} />
-                <Stack.Screen name="settings-detail" options={ROOT_SCREEN_OPTIONS["settings-detail"]} />
-                <Stack.Screen name="sign-in" options={ROOT_SCREEN_OPTIONS["sign-in"]} />
-                <Stack.Screen name="sign-in-computer" options={ROOT_SCREEN_OPTIONS["sign-in-computer"]} />
-              </Stack>
+              <AccountToastsProvider>
+                <Stack
+                  screenOptions={{
+                    headerStyle: { backgroundColor: theme.colors.background },
+                    headerTintColor: theme.colors.foreground,
+                    headerTitleStyle: { fontFamily: theme.fonts.sansSemiBold },
+                    contentStyle: { backgroundColor: theme.colors.background },
+                  }}
+                >
+                  {/* How each one comes and goes is in lib/root-screens. */}
+                  <Stack.Screen name="index" options={ROOT_SCREEN_OPTIONS.index} />
+                  <Stack.Screen name="(drawer)" options={ROOT_SCREEN_OPTIONS["(drawer)"]} />
+                  <Stack.Screen name="file-browser" options={ROOT_SCREEN_OPTIONS["file-browser"]} />
+                  <Stack.Screen name="terminal-session" options={ROOT_SCREEN_OPTIONS["terminal-session"]} />
+                  <Stack.Screen name="app-preview" options={ROOT_SCREEN_OPTIONS["app-preview"]} />
+                  <Stack.Screen name="integrations-installed" options={ROOT_SCREEN_OPTIONS["integrations-installed"]} />
+                  <Stack.Screen name="integration-detail" options={ROOT_SCREEN_OPTIONS["integration-detail"]} />
+                  <Stack.Screen name="settings-detail" options={ROOT_SCREEN_OPTIONS["settings-detail"]} />
+                  <Stack.Screen name="sign-in" options={ROOT_SCREEN_OPTIONS["sign-in"]} />
+                  <Stack.Screen name="sign-in-computer" options={ROOT_SCREEN_OPTIONS["sign-in-computer"]} />
+                </Stack>
+              </AccountToastsProvider>
               <ToastHost />
               <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
               <PushRegistrationSync />

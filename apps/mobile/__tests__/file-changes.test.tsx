@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Text } from "react-native";
 
 import FilesRoute from "../app/(drawer)/(tabs)/(apps)/files";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { ToastHost } from "../components/ui/Toast";
+import { AccountToastsProvider } from "../lib/account-toasts";
+import { mobileQueryKeys } from "../lib/requests";
 
 import { menuAround, menuItem, menuItemLabels } from "./context-menu-test-utils";
 import { fileComputer } from "./file-computer-test-utils";
@@ -12,13 +14,15 @@ import { disposeTestQueryClient } from "./query-test-cleanup";
 
 jest.mock("@expo/ui/swift-ui", () => require("./context-menu-test-utils").swiftUiContextMenuModule());
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn(), canGoBack: () => true }) }));
+let mockUserId: string | null = "user_a";
+let mockComputer = "alice";
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "session-token" }),
+  useAuth: () => ({ isLoaded: true, isSignedIn: mockUserId !== null, userId: mockUserId, getToken: async () => (mockUserId ? "session-token" : null) }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@/lib/requests", () => ({
   ...jest.requireActual("@/lib/requests"),
-  fetchActiveComputer: async () => ({ handle: "alice", runtimeSlot: "primary", gatewayPath: "/vm/alice" }),
+  fetchActiveComputer: async () => ({ handle: mockComputer, runtimeSlot: "primary", gatewayPath: `/vm/${mockComputer}` }),
 }));
 
 notifyManager.setNotifyFunction((notify) => { act(notify); });
@@ -30,6 +34,8 @@ beforeEach(() => {
   jest.restoreAllMocks();
   jest.spyOn(console, "warn").mockImplementation(() => {});
   jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(false);
+  mockUserId = "user_a";
+  mockComputer = "alice";
   computer = fileComputer();
   computer.write("plan.md", "the plan");
   computer.write("notes.txt", "the notes");
@@ -42,8 +48,16 @@ afterEach(async () => {
   computer.dispose();
 });
 
+/** The app: notes are drawn at its root, over the shell and over the sign-in screen alike. */
+const app = () => (
+  <QueryClientProvider client={client}>
+    <AccountToastsProvider>{mockUserId ? <FilesRoute /> : <Text>Sign in</Text>}</AccountToastsProvider>
+    <ToastHost wakeSource={null} />
+  </QueryClientProvider>
+);
+
 async function openFiles() {
-  render(<QueryClientProvider client={client}><FilesRoute /><ToastHost wakeSource={null} /></QueryClientProvider>);
+  render(app());
   await screen.findByLabelText("Open drafts folder");
 }
 
@@ -323,5 +337,72 @@ describe("in search results", () => {
     expect(await screen.findByLabelText("Open drafts list.md file in old drafts")).toBeTruthy();
     expect(screen.queryByLabelText("Open drafts list.md file in drafts")).toBeNull();
     expect(within(screen.getAllByTestId("file-result")[0]!).getByText("old drafts")).toBeTruthy();
+  });
+});
+
+describe("after the account or its computer has left the screen", () => {
+  const signIn = (userId: string | null) => {
+    mockUserId = userId;
+    screen.rerender(app());
+  };
+  const elsewhere: [string, () => Promise<unknown> | void][] = [
+    ["signing out", () => signIn(null)],
+    ["signing in as someone else", () => signIn("user_b")],
+    ["choosing another computer", async () => {
+      mockComputer = "bob";
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: mobileQueryKeys.activeComputer("user_a") });
+        // Queries tell the screens about it a moment later.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }],
+  ];
+  /** Holds back the answers to changes until the function it returns is called. */
+  const holdAnswers = () => {
+    let release = () => {};
+    computer.slowChanges = new Promise((resolve) => { release = resolve; });
+    return async () => act(async () => {
+      release();
+      // The answer, the lists that take it in, and what the person would be told.
+      for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  const nothingIsSaid = () => {
+    expect(screen.queryByTestId("toast")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(dialogOpen()).toBe(false);
+  };
+
+  it.each(elsewhere)("takes the note and its Undo away on %s", async (_how, leave) => {
+    await openFiles();
+    trash(PLAN);
+    await screen.findByText("Moved to Trash");
+    await leave();
+
+    nothingIsSaid();
+  });
+
+  it.each(elsewhere)("says nothing of a file moved just before %s", async (_how, leave) => {
+    await openFiles();
+    const release = holdAnswers();
+    trash(PLAN);
+    await waitFor(() => expect(computer.exists("plan.md")).toBe(false));
+    await leave();
+    await release();
+
+    nothingIsSaid();
+  });
+
+  it.each(elsewhere)("closes the dialog on %s, and a late refusal does not open it again", async (_how, leave) => {
+    await openFiles();
+    computer.write("launch.md", "in the way");
+    const release = holdAnswers();
+    renameTo(PLAN, "launch.md");
+    await waitFor(() => expect(changes()).toEqual(["POST /api/files/rename"]));
+    await leave();
+    expect(dialogOpen()).toBe(false);
+    await release();
+
+    nothingIsSaid();
   });
 });
