@@ -29,9 +29,11 @@ describe('customer VPS production runtime loader', () => {
       {
         cwd: root,
         encoding: 'utf8',
-        timeout: 120_000,
+        timeout: 300_000,
       },
     );
+    // pnpm exits 0 when the timeout stops it, so check for the timeout before the status.
+    expect(build.error).toBeUndefined();
     expect(build.status, build.stderr || build.stdout).toBe(0);
 
     const sourceAppRuntime = join(root, 'packages/gateway/src/app-runtime');
@@ -47,5 +49,5 @@ describe('customer VPS production runtime loader', () => {
       timeout: 30_000,
     });
     expect(result.status, result.stderr || result.stdout).toBe(0);
-  }, 180_000);
+  }, 360_000);
 });

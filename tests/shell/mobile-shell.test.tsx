@@ -523,7 +523,10 @@ describe("mobile shell", () => {
       .mockImplementationOnce(() => new Promise<Response>((resolve) => {
         resolveThemeRefresh = resolve;
       }));
-    vi.stubGlobal("fetch", fetchMock);
+    // A socket reconnect left over from an earlier test also calls fetch; only bootstrap reads count here.
+    vi.stubGlobal("fetch", (input: RequestInfo | URL) => String(input).endsWith("/api/shell/bootstrap")
+      ? fetchMock()
+      : Promise.resolve(new Response(null, { status: 404 })));
     const MobileShell = await loadMobileShell();
     render(<MobileShell />);
 

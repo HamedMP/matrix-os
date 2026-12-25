@@ -321,7 +321,7 @@ it("drops prior computer projects immediately and ignores their late response", 
 });
 
 it("does not show one account's projects when the account changes on the same computer", async () => {
-  const response = vi.fn(async () => Response.json({ projects: [{ id: `proj_${auth.userId}`, slug: auth.userId, name: auth.userId }], nextCursor: null }));
+  const response = vi.fn(async (_url: string) => Response.json({ projects: [{ id: `proj_${auth.userId}`, slug: auth.userId, name: auth.userId }], nextCursor: null }));
   vi.stubGlobal("fetch", response);
   const props = { gatewayUrl: "https://example.test/vm/main", scopeKey: "user_owner/main", chats: [], onSelectChat: vi.fn() };
   const view = render(<Nav {...props} />);
@@ -331,7 +331,8 @@ it("does not show one account's projects when the account changes on the same co
   view.rerender(<Nav {...props} scopeKey="user_next/main" />);
   expect(screen.queryByRole("button", { name: "Expand user_owner chats" })).toBeNull();
   expect(await screen.findByRole("button", { name: "Expand user_next chats" })).toBeTruthy();
-  expect(response).toHaveBeenCalledTimes(2);
+  // A socket reconnect left over from an earlier test also calls fetch; only project reads count here.
+  expect(response.mock.calls.filter(([url]) => url.includes("/api/workspace/projects"))).toHaveLength(2);
 });
 
 it("keeps project requests on the mounted computer while shared-chat history changes", async () => {
