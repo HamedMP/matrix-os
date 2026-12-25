@@ -34,6 +34,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           ON matrix_google_workspace_consent(user_id, created_at DESC)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS matrix_google_workspace_consent_expiry
           ON matrix_google_workspace_consent(expires_at)`.execute(tx);
+        // Subject leases survive a disconnect and relink while a create is still in flight.
+        await sql`CREATE TABLE IF NOT EXISTS matrix_google_contacts_creates (
+          subject_hash TEXT PRIMARY KEY, claim UUID NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
         await sql`CREATE TABLE IF NOT EXISTS matrix_google_workspace_credentials (
           connection_id UUID PRIMARY KEY REFERENCES connected_services(id) ON DELETE CASCADE,
           user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -45,15 +49,21 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         )`.execute(tx);
         const existing = await sql<{ definition: string }>`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
           WHERE conrelid = 'matrix_google_workspace_credentials'::regclass
-            AND conname = 'matrix_google_workspace_credentials_service_check_v2'`.execute(tx);
-        const definition = existing.rows[0]?.definition;
-        if (!definition || GOOGLE_WORKSPACE_SERVICES.some(service => !definition.includes(`'${service}'`))) {
-          // Keep the name recognized by older releases and leave a newer constraint in place on rollback.
+            AND conname = 'matrix_google_workspace_credentials_service_check_v2' AND contype = 'c'
+            AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+              WHERE attrelid = 'matrix_google_workspace_credentials'::regclass AND attname = 'service' AND NOT attisdropped)]`.execute(tx);
+        const definition = existing.rows[0]?.definition ?? "";
+        // Preserve the service literals installed by other versions of this migration.
+        const existingServices = Array.from(definition.matchAll(/'([a-z0-9][a-z0-9_-]{0,62})'/g), match => match[1]!);
+        const additions = GOOGLE_WORKSPACE_SERVICES.filter(service => !existingServices.includes(service));
+        if (additions.length > 0) {
+          const widenedServices = sql.join([...existingServices, ...additions].map(service => sql.lit(service)));
+          // Keep the name known to older releases so rollback leaves the wider constraint in place.
           await sql`ALTER TABLE matrix_google_workspace_credentials
             DROP CONSTRAINT IF EXISTS matrix_google_workspace_credentials_service_check_v2,
             DROP CONSTRAINT IF EXISTS matrix_google_workspace_credentials_service_check,
             ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
-              CHECK (service IN (${workspaceServices}))`.execute(tx);
+              CHECK (service IN (${widenedServices}))`.execute(tx);
         }
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
         // Google revokes a subject's entire project grant. Different owners must never share it.
@@ -85,9 +95,26 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       return rows.rows[0] ?? null;
     },
     async sweepConsent(now: Date) {
-      await sql`DELETE FROM matrix_google_workspace_consent WHERE state_hash IN (
-        SELECT state_hash FROM matrix_google_workspace_consent WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
-      )`.execute(db);
+      await db.transaction().execute(async tx => {
+        await sql`DELETE FROM matrix_google_workspace_consent WHERE state_hash IN (
+          SELECT state_hash FROM matrix_google_workspace_consent WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
+        )`.execute(tx);
+        await sql`DELETE FROM matrix_google_contacts_creates WHERE expires_at <= clock_timestamp()`.execute(tx);
+      });
+    },
+    async tryClaimContactCreate(subjectHash: string) {
+      const claim = randomUUID();
+      // Keep the 10s provider deadline inside the lease without holding a DB connection during IO.
+      const result = await sql`INSERT INTO matrix_google_contacts_creates (subject_hash, claim, expires_at)
+        VALUES (${subjectHash}, ${claim}, clock_timestamp() + interval '30 seconds')
+        ON CONFLICT (subject_hash) DO UPDATE SET claim=EXCLUDED.claim, expires_at=EXCLUDED.expires_at
+          WHERE matrix_google_contacts_creates.expires_at <= clock_timestamp()
+        RETURNING claim`.execute(db);
+      if (!result.rows.length) return null;
+      return async () => {
+        await sql`DELETE FROM matrix_google_contacts_creates
+          WHERE subject_hash=${subjectHash} AND claim=${claim}`.execute(db);
+      };
     },
     async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
       return db.transaction().execute(async tx => {
