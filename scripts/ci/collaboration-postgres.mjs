@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { selectShard } from './postgres-shard.mjs';
 
 const fixtureDefinitions = new Set(['tests/gateway/collaboration-test-support.ts', 'tests/platform/collaboration-test-support.ts']);
 const anchors = ['tests/gateway/owner-database-chat-foundation-postgres.test.ts',
@@ -77,12 +78,15 @@ function readReport(root, report, selected) {
 export function runCollaborationPostgres(root = process.cwd(), env = process.env, execute = spawnSync,
   output = path.join(root, 'output/ci/collaboration-postgres')) {
   if (!env.MATRIX_TEST_POSTGRES_URL?.trim()) throw Error('MATRIX_TEST_POSTGRES_URL is required for disposable PostgreSQL qualification');
-  const files = collaborationPostgresFiles(root);
+  const inventory = collaborationPostgresFiles(root);
+  const scheduled = selectShard(Array.from({ length: Math.ceil(inventory.length / 9) },
+    (_, index) => inventory.slice(index * 9, index * 9 + 9)), env.POSTGRES_SHARD);
+  const files = scheduled.flat();
   mkdirSync(output, { recursive: true });
   let failed = false, assertions = 0;
   const batches = [];
-  for (let offset = 0; offset < files.length; offset += 9) {
-    const selected = files.slice(offset, offset + 9), report = path.join(output, `batch-${1 + offset / 9}.json`);
+  for (const [index, selected] of scheduled.entries()) {
+    const report = path.join(output, `batch-${index + 1}.json`);
     // A stale passing report must never stand in for this execution.
     if (existsSync(report)) throw Error('Collaboration PostgreSQL report already exists');
     const args = ['exec', 'vitest', 'run', ...selected, '--maxWorkers=1', '--no-file-parallelism',
@@ -93,7 +97,7 @@ export function runCollaborationPostgres(root = process.cwd(), env = process.env
     catch (cause) { error = cause instanceof Error ? cause.message : 'Invalid PostgreSQL qualification report'; }
     if (result.status !== 0 || error) {
       failed = true;
-      console.error(`Collaboration PostgreSQL batch ${1 + offset / 9} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
+      console.error(`Collaboration PostgreSQL batch ${index + 1} failed: ${error ?? `exit ${result.status ?? 'unknown'}`}`);
     }
     batches.push({ files: selected, exitCode: result.status ?? null, report: path.basename(report), error });
   }

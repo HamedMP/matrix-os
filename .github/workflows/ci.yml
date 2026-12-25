@@ -513,16 +513,16 @@ jobs:
     name: Unit Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: always() && needs.changes.result == 'success' && needs.changes.outputs.should_run == 'true' && needs.changes.outputs.mobile_only != 'true'
-    runs-on: ${{ needs.changes.outputs.source_runner }}
-    # Full-source runs 41831133861/41831147916/41831159991/41831164971
-    # exhausted 40m on shard 1 while assertions kept passing. Allow collection,
-    # runner variance and cleanup within a bounded 55m window; test deadlines
-    # and required shards stay unchanged. Rebalance if normal runs approach it.
+    # Always hosted: 16 shards need 16 runners at once, and the pool has four slots.
+    runs-on: ubuntu-latest
+    # A shard takes about 12m. Identical shards vary up to 1.7x between hosted
+    # machines, so allow twice that. Rebalance if normal runs approach it.
     timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Balanced by scripts/ci/test-durations.json (see .github/workflows/README.md).
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - name: Skip expensive CI for docs-only changes
         if: needs.changes.outputs.should_run != 'true'
@@ -568,9 +568,8 @@ jobs:
       - run: GITHUB_SHA="$UNIT_SOURCE_SHA" bun run test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=output/ci/unit-${{ matrix.shard }}.json
         env:
           UNIT_SOURCE_SHA: ${{ needs.changes.outputs.source_sha || github.sha }}
-          # One worker per two CPUs on both: 4 on a pool slot's 8 CPUs, 2 on a hosted runner's 4 vCPUs.
-          # Six starved customer-vps-runtime-loader's gateway build past its 120s limit on the pool.
-          MATRIX_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '3' }}
+          # One worker per two CPUs: 2 on a hosted runner's 4 vCPUs.
+          MATRIX_TEST_WORKERS: "2"
         if: needs.changes.outputs.should_run == 'true'
 
       - name: Upload unit profiling
@@ -583,13 +582,18 @@ jobs:
           retention-days: 7
 
   funded-postgres:
-    name: Funded Settlement PostgreSQL
+    name: Funded Settlement PostgreSQL (${{ matrix.part }})
     needs: changes
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
     # after the funded tests. The routine suites run in routine-postgres.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each part gets its own runner and PostgreSQL; suites stay serial inside a part.
+        part: [settlement, gmail, remaining-1, remaining-2]
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
@@ -625,72 +629,87 @@ jobs:
       - name: Build test prerequisites once
         run: bun run test:prepare
       - name: Verify funded settlement on PostgreSQL
+        if: matrix.part == 'settlement'
         run: |
           set -euo pipefail
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/ai-funded-usage-postgres.test.ts tests/platform/ai-funded-model-probes-postgres.test.ts tests/platform/ai-funded-recovery-migration.test.ts tests/platform/ai-funded-terminal-concurrency.test.ts tests/platform/ai-funded-usage-waiver.test.ts tests/platform/ai-funded-usage-waiver-cli.test.ts tests/platform/ai-funded-usage-waiver-locks-postgres.test.ts tests/platform/ai-funded-postpaid-postgres.test.ts tests/platform/speech-postpaid-postgres.test.ts tests/platform/ai-funded-conservative-fence-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Verify reviewed paid starter recovery on PostgreSQL
+        if: matrix.part == 'settlement'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/customer-funded-paid-recovery-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Account deletion PostgreSQL races
-        if: needs.changes.outputs.should_run == 'true'
+        if: needs.changes.outputs.should_run == 'true' && matrix.part == 'settlement'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/account-deletion-*-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Bot creation, Integration grant and canonical phase admission races
+        if: matrix.part == 'settlement'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/bots/integration-grant-source-postgres.test.ts tests/gateway/bots/instantiation.test.ts tests/gateway/bots/matrix-bot-personality.test.ts tests/gateway/bots/funded-inference-timeout.test.ts tests/platform/canonical-phase-catalog-readiness.test.ts tests/platform/canonical-funding-expiry-projection.test.ts tests/gateway/canonical-phase-discovery.test.ts tests/platform/canonical-phase-postgres-cleanup.test.ts tests/gateway/company-brain-owner-data.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Preview Drive revocation and admission races
+        if: matrix.part == 'settlement'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/preview-drive-postgres-concurrency.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Browser approval owner transactions and revocation races
+        if: matrix.part == 'settlement'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/browser-approval-repository.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Gmail processing and qualified inference PostgreSQL races
+        if: matrix.part == 'gmail'
         run: node scripts/ci/gmail-postgres.mjs
 
       - name: Verify metal background pass singleton on PostgreSQL
+        if: matrix.part == 'gmail'
         run: |
           set -euo pipefail
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/metal-singleton.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Metal preview admission PostgreSQL races
+        if: matrix.part == 'gmail'
         run: |
           set -euo pipefail
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/platform/metal-preview-admission-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Qualify remaining real PostgreSQL suites
+        if: startsWith(matrix.part, 'remaining-')
+        env:
+          POSTGRES_SHARD: ${{ matrix.part == 'remaining-1' && '1/2' || '2/2' }}
         run: node scripts/ci/remaining-postgres.mjs
 
       - name: Upload remaining PostgreSQL qualification
-        if: always()
+        if: always() && startsWith(matrix.part, 'remaining-')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: remaining-postgres-qualification
+          name: ${{ matrix.part }}-postgres-qualification
           path: output/ci/remaining-postgres/*.json
           if-no-files-found: error
           retention-days: 7
 
   routine-postgres:
-    name: Routine PostgreSQL
+    name: Routine PostgreSQL (${{ matrix.part }})
     needs: changes
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # Routine CLI, lifecycle and built-process suites, split from funded-postgres
     # so both PostgreSQL lanes run at once (about 10 minutes each on hosted).
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [lifecycle, cli-1, cli-2]
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
@@ -726,46 +745,57 @@ jobs:
       - name: Build test prerequisites once
         run: bun run test:prepare
       - name: Routine migration and deployed-history PostgreSQL contracts
+        if: matrix.part == 'lifecycle'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/bots/deployed-v9-schema-postgres.test.ts tests/gateway/bots/routine-migration-postgres.test.ts tests/gateway/bots/v9-dual-history-postgres.test.ts tests/gateway/bots/v9-dual-history-upgrade.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Routine lifecycle PostgreSQL races
+        if: matrix.part == 'lifecycle'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/bots/deployed-v9-entry-postgres.test.ts tests/gateway/bots/routine-concurrency-postgres.test.ts tests/gateway/bots/routine-fencing-postgres.test.ts tests/gateway/bots/routine-recovery-postgres.test.ts tests/gateway/bots/thread-guard-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
       - name: Routine CLI PostgreSQL qualification
+        if: startsWith(matrix.part, 'cli-')
         env:
           MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL: ${{ env.MATRIX_TEST_POSTGRES_URL }}
+          ROUTINE_CLI_SHARD: ${{ matrix.part == 'cli-1' && '1/2' || '2/2' }}
         # One worker: with three on a 4-vCPU runner, about a third of runs failed
         # on routine timing races (ENG-591). This lane runs beside funded-postgres.
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
-          pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1
+          pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1 --shard="$ROUTINE_CLI_SHARD"
 
       - name: Routine acceptance capture and preflight contracts
+        if: matrix.part == 'lifecycle'
         run: node --test tests/gateway/bots/routine-acceptance-capture.test.mjs tests/gateway/bots/routine-acceptance-preflight.test.mjs
 
       - name: Build exact-source routine process qualification artifact
+        if: matrix.part == 'lifecycle'
         run: |
           node scripts/testing/build-routine-validation.mjs "$RUNNER_TEMP/eng93-routine-validation"
           echo "MATRIX_ROUTINE_PROCESS_BUILD=$RUNNER_TEMP/eng93-routine-validation" >> "$GITHUB_ENV"
 
       - name: Routine built-process PostgreSQL qualification
+        if: matrix.part == 'lifecycle'
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           : "${MATRIX_ROUTINE_PROCESS_BUILD:?Exact-source process artifact required}"
           pnpm exec vitest run tests/gateway/bots/routine-process-postgres.test.ts --maxWorkers=1 --no-file-parallelism
 
   collaboration-postgres:
-    name: Collaboration PostgreSQL
+    name: Collaboration PostgreSQL (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # The expanded preview-pair inventory exceeded the old 10m budget;
     # retain qualification, evidence-upload and cleanup margin.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
@@ -801,13 +831,15 @@ jobs:
       - name: Build test prerequisites once
         run: bun run test:prepare
       - name: Collaboration PostgreSQL qualification
+        env:
+          POSTGRES_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: node scripts/ci/collaboration-postgres.mjs
 
       - name: Upload collaboration PostgreSQL qualification
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: collaboration-postgres-qualification
+          name: collaboration-postgres-qualification-${{ matrix.shard }}
           path: output/ci/collaboration-postgres/*.json
           if-no-files-found: error
           retention-days: 7
