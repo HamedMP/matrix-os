@@ -11,6 +11,7 @@ import {
 import { TerminalStateCorruptError, TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
 import { TerminalExitRecorder } from "../../packages/terminal-runtime/src/exit-recorder.js";
 import { TerminalWorkspaceStore as PreStackStore } from "./fixtures/pre-2706-workspace-store.js";
+import { createTerminalDirectory } from "../../packages/terminal-runtime/src/terminal-directory.js";
 
 // Fault detected (review of #3540 and #3542): spec 2706's launch facts were
 // saved in the strict schemaVersion 2 workspace file, so after a host-bundle
@@ -183,6 +184,26 @@ describe("terminal workspace state across a rollback", () => {
     await rm(sidecar);
     await symlink(statePath(homePath), sidecar);
     await expect(new TerminalWorkspaceStore({ homePath }).listWorkspaces()).rejects.toThrow(TerminalStateCorruptError);
+  });
+
+  // Fault detected (review of #4088): spec 2772's address numbers and spaces
+  // were saved in the strict state file, which the previous runtime rejects.
+  it("keeps address facts out of the state file the previous runtime reads, and keeps them across its writes", async () => {
+    const homePath = await home();
+    const { store, workspace, shell, command } = await writeWithCurrentRuntime(homePath);
+    const directory = createTerminalDirectory({ store, projectFolder: async () => "/home/m/site" });
+    const addresses = Object.fromEntries((await directory.list()).map((entry) => [entry.ref.tabId, entry.localAddress]));
+    expect(addresses).toEqual({ [shell.id]: "site/1", [command.id]: "site/2" });
+    expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/addressNumber|nextAddressNumber|addressSpace|retiredAddressSpaces/);
+
+    const previous = new PreStackStore({ homePath });
+    await previous.renameTab({ workspaceId: workspace.id, tabId: shell.id }, { name: "renamed", baseRevision: (await previous.getTab({ workspaceId: workspace.id, tabId: shell.id }))!.revision });
+    const third = await previous.createTab(workspace.id, { name: "made after rollback", cwd: "" });
+
+    const current = new TerminalWorkspaceStore({ homePath });
+    const after = Object.fromEntries((await createTerminalDirectory({ store: current, projectFolder: async () => "/elsewhere/renamed" }).list())
+      .map((entry) => [entry.ref.tabId, entry.localAddress]));
+    expect(after).toEqual({ [shell.id]: "site/1", [command.id]: "site/2", [third.id]: "site/3" });
   });
 
   it("treats an unreadable launch facts file as older state instead of failing", async () => {
