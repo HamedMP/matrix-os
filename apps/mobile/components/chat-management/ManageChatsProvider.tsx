@@ -1,6 +1,7 @@
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { useRouter, useSegments } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo } from "react-native";
 
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
@@ -10,13 +11,15 @@ import { useChatChanges, usePendingChatChanges, type ChatChangeResult } from "@/
 import { canonicalChatRequestId, isChatUnread } from "@/lib/requests/canonical-chat";
 import { chatReadAction } from "@/lib/shared-chat-state";
 import { CHAT_SCREEN_HREF, isProjectChatScreen } from "@/lib/shell-routes";
-import { showUndoToast } from "@/lib/undo-toast";
 import { useScopedToast } from "@/lib/use-scoped-toast";
 
 import { ManageChatsContext, chatManageMenu, type ManageChoice, type ManageMenuFor, type ManageMenuPlace } from "./manage-menu";
 
 /** What `CanonicalUpdateChatTitleRequestSchema` takes. */
 const CHAT_TITLE_MAX = 160;
+const UNDO_MS = 6_000;
+// Someone who listens to the screen has to find the button first.
+const UNDO_SCREEN_READER_MS = 30_000;
 
 const chatTitle = ({ chat }: CanonicalChatRecord) => chat.title.trim() || "New chat";
 
@@ -90,7 +93,11 @@ export function ManageChatsProvider({ children }: { children: ReactNode }) {
     }
     const reopen = leave(record.chat.id);
     const archived = result.record ?? record;
-    await showUndoToast(showToast, `Archived ${chatTitle(record)}`, () => void restore(archived, reopen));
+    const listening = await AccessibilityInfo.isScreenReaderEnabled();
+    showToast(`Archived ${chatTitle(record)}`, "success", {
+      durationMs: listening ? UNDO_SCREEN_READER_MS : UNDO_MS,
+      action: { label: "Undo", onPress: () => void restore(archived, reopen) },
+    });
   };
 
   /** Pin and read marks. Lists show them; in the open chat nothing else would. */

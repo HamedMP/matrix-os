@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { dismissToast, showToast } from "@/lib/toast";
 
@@ -20,16 +20,12 @@ export function useScopedToast(scope: string) {
     };
   }, [scope]);
 
-  // The same object while the scope stays.
-  return useMemo(() => {
-    /** Whether the scope of the render this came from is still the one on screen. */
-    const isCurrent = () => onScreen.current === scope;
-    return {
-      scope,
-      isCurrent,
-      showToast: (...toShow: Parameters<typeof showToast>) => {
-        if (isCurrent()) toast.current = showToast(...toShow);
-      },
-    };
-  }, [scope]);
+  /** Whether the scope of the render this came from is still the one on screen. */
+  const isCurrent = () => onScreen.current === scope;
+  return {
+    isCurrent,
+    showToast: (...toShow: Parameters<typeof showToast>) => {
+      if (isCurrent()) toast.current = showToast(...toShow);
+    },
+  };
 }
