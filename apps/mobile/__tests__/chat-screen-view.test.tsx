@@ -15,6 +15,11 @@ import { flat } from "./ui-test-utils";
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 
+jest.mock("@expo/ui/swift-ui", () => ({
+  ...require("./context-menu-test-utils").swiftUiContextMenuModule(),
+  Menu: require("./account-menu-test-utils").swiftUiMenuMock().Menu,
+}));
+
 let mockKeyboardVisible = false;
 jest.mock("@/lib/use-keyboard-visible", () => ({ useKeyboardVisible: () => mockKeyboardVisible }));
 
@@ -111,6 +116,17 @@ describe("ChatScreenView", () => {
     fireEvent.press(button);
 
     expect(onNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers what can be done with the open chat beside New chat, and no menu without any", () => {
+    const onSelect = jest.fn();
+    const open = props({ title: "Habit tracker app", showHome: false, messages: [sent], onNewChat: jest.fn() });
+    const view = render(<ChatScreenView {...open} />);
+    expect(screen.queryByTestId("ios-menu")).toBeNull();
+
+    view.rerender(<ChatScreenView {...open} manage={{ actions: [{ id: "item", key: "pin", label: "Pin", systemImage: "pin", onSelect }] }} />);
+    fireEvent.press(screen.getByRole("menuitem", { name: "Pin" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("hands a tapped suggestion to the screen", () => {

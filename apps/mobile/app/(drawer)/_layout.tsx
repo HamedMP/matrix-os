@@ -14,6 +14,7 @@ import {
 } from "expo-router/drawer";
 import type { DrawerNavigationState, ParamListBase } from "expo-router/react-navigation";
 
+import { ManageChatsProvider } from "@/components/chat-management/ManageChatsProvider";
 import { SidePanel } from "@/components/shell/SidePanel";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import { tapHaptic } from "@/lib/haptics";
@@ -26,6 +27,7 @@ import { useSettingsSystemInfo } from "@/lib/queries/use-settings-system-info";
 import { fetchCollaborationInbox } from "@/lib/requests/collaboration";
 import { subscribeCollaborationDiscoveryChanged } from "@/lib/collaboration-events";
 import {
+  ARCHIVED_SCREEN_HREF,
   CHAT_SCREEN_HREF,
   PROJECTS_SCREEN_HREF,
   SHARED_SCREEN_HREF,
@@ -71,7 +73,16 @@ function drawerStatus(state: DrawerNavigationState<ParamListBase>) {
   return getDrawerStatusFromState(state, "closed");
 }
 
+/** The shell, inside the chat actions, so that the side panel and every screen offer the same ones. */
 export default function DrawerLayout() {
+  return (
+    <ManageChatsProvider>
+      <ShellDrawer />
+    </ManageChatsProvider>
+  );
+}
+
+function ShellDrawer() {
   const { getToken } = useAuth();
   const router = useRouter();
   const { isLoaded: organizationsLoaded, userMemberships } = useOrganizationList({
@@ -187,6 +198,10 @@ export default function DrawerLayout() {
               }}
               onOpenShared={() => {
                 router.navigate(SHARED_SCREEN_HREF as never);
+                navigation.closeDrawer();
+              }}
+              onOpenArchived={() => {
+                router.navigate(ARCHIVED_SCREEN_HREF as never);
                 navigation.closeDrawer();
               }}
             />

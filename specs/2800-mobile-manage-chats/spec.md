@@ -36,7 +36,7 @@ The routes accept only chats owned by the signed-in person and answer 404 for an
 | --- | --- |
 | The person's own, also when they share it with others | All |
 | Shared by someone else ("Shared with me") | None. These chats come from the collaboration routes, which have no such actions. |
-| An agent's own chat | None. It belongs to the agent, which has its own Archive in the Agents tab. Deleting the chat would also break its link to the agent. |
+| An agent's own chat | None. It belongs to the agent, which has its own Archive in the Agents tab. Deleting the chat would also break its link to the agent, for good. The lists leave it out, and the computer is asked whose chat it is before any archive or delete. |
 
 ## Requests
 
@@ -57,7 +57,7 @@ The server is the only truth. A change in flight is drawn over the lists rather 
 | Archived chat changed or restored elsewhere before Delete | Nothing is deleted. The list is read again and the dialog says so. |
 | Deleted elsewhere (404) | The chat leaves the lists: "This chat no longer exists." |
 | Delete repeated after a lost answer | Same request id; the server answers with the first deletion. |
-| Another account or computer is chosen meanwhile | The answer is written only to the lists of the account and computer it was sent for. |
+| Another account or computer is chosen meanwhile | The answer is written only to the lists of the account and computer it was sent for. Its note, Undo and dialog go away with them. |
 
 At most one change per chat is in flight. No polling, timers or stores are added beyond the note's own timer.
 

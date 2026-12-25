@@ -20,7 +20,13 @@ function record(chat: Partial<CanonicalChatRecord["chat"]> = {}, readState = {})
 
 /** A computer that holds one chat and refuses what the real gateway refuses. */
 function computer(initial: CanonicalChatRecord) {
-  const state = { record: initial, deleted: false, requests: [] as string[] };
+  const state = {
+    record: initial,
+    deleted: false,
+    requests: [] as string[],
+    /** Whose chat it is: an agent's id, null for the person's own, or the status the computer refuses to say it with. */
+    agent: null as string | number | null,
+  };
   // What the gateway leaves out of an answer when the request does not ask for it.
   let asked: { readState: "0" | "1"; metadata: "0" | "1" };
   const answer = (whole: unknown, status = 200, body = projectChatMetadata(projectChatReadStateResponse(whole, asked.readState), asked.metadata)) => ({
@@ -41,6 +47,7 @@ function computer(initial: CanonicalChatRecord) {
     };
     const path = url.pathname.replace("/vm/alice/api/chats/chat_one", "") || "/";
     state.requests.push(`${method} ${path}`);
+    if (path === "/bot") return typeof state.agent === "number" ? refuse("unavailable", state.agent) : answer({ agentId: state.agent });
     if (state.deleted) return method === "DELETE" ? answer({ chatId: "chat_one", deletedAt: at }) : refuse("chat_not_found", 404);
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, never> : {} as Record<string, never>;
     const { chat, readState } = state.record;
@@ -85,14 +92,14 @@ describe("archive and restore", () => {
     const server = computer(record({ revision: 7 }));
 
     await expect(make({ type: "archive", record: record() })).resolves.toMatchObject({ chat: { lifecycle: "archived" } });
-    expect(server.requests).toEqual(["PATCH /lifecycle", "GET /", "PATCH /lifecycle"]);
+    expect(server.requests).toEqual(["GET /bot", "PATCH /lifecycle", "GET /", "PATCH /lifecycle"]);
   });
 
   it("is done when another device already archived the chat, and sends nothing more", async () => {
     const server = computer(record({ revision: 7, lifecycle: "archived" }));
 
     await expect(make({ type: "archive", record: record() })).resolves.toMatchObject({ chat: { revision: 7, lifecycle: "archived" } });
-    expect(server.requests).toEqual(["PATCH /lifecycle", "GET /"]);
+    expect(server.requests).toEqual(["GET /bot", "PATCH /lifecycle", "GET /"]);
   });
 
   it("restores the same way", async () => {
@@ -113,7 +120,7 @@ describe("archive and restore", () => {
     });
 
     await expect(make({ type: "archive", record: record() })).rejects.toMatchObject({ reason: "conflict" });
-    expect(server.requests).toHaveLength(3);
+    expect(server.requests).toHaveLength(4);
   });
 
   it("says so when the chat was deleted elsewhere", async () => {
@@ -190,6 +197,48 @@ describe("delete", () => {
     await expect(make({ type: "delete", record: record({ revision: 5, lifecycle: "archived" }), requestId: "req_delete_1" }))
       .rejects.toMatchObject({ reason: "conflict", current: { chat: { lifecycle: "active", revision: 6 } } });
     expect(server.deleted).toBe(false);
-    expect(server.requests).toEqual(["DELETE /archived", "GET /"]);
+    expect(server.requests).toEqual(["GET /bot", "DELETE /archived", "GET /"]);
+  });
+});
+
+// The computer keeps one chat for an agent. Once it is deleted, the agent never gets another.
+describe("an agent's own chat", () => {
+  const archived = { lifecycle: "archived" } as const;
+  const change = {
+    archive: { type: "archive", record: record() },
+    delete: { type: "delete", record: record(), requestId: "req_delete_1" },
+    "delete once archived": { type: "delete", record: record(archived), requestId: "req_delete_1" },
+  } satisfies Record<string, ChatChange>;
+  const cases = Object.entries(change);
+
+  it.each(cases)("is refused before anything is sent: %s", async (_name, asked) => {
+    const server = computer(asked.record);
+    server.agent = "bot_custom01";
+
+    await expect(make(asked)).rejects.toMatchObject({ reason: "agent" });
+    expect(server.requests).toEqual(["GET /bot"]);
+  });
+
+  it.each(cases)("is not risked when the computer cannot say whose chat it is: %s", async (_name, asked) => {
+    const server = computer(asked.record);
+    server.agent = 503;
+
+    await expect(make(asked)).rejects.toMatchObject({ reason: "unavailable" });
+    expect(server.requests).toEqual(["GET /bot"]);
+  });
+
+  it("can still be restored", async () => {
+    const server = computer(record(archived));
+    server.agent = "bot_custom01";
+
+    await expect(make({ type: "restore", record: record(archived) })).resolves.toMatchObject({ chat: { lifecycle: "active" } });
+  });
+
+  it("does not exist on a computer from before agents, where every chat can be deleted", async () => {
+    const server = computer(record());
+    server.agent = 404;
+
+    await expect(make(change.delete)).resolves.toBeUndefined();
+    expect(server.deleted).toBe(true);
   });
 });
