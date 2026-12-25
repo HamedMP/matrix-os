@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { fileName } from "@/lib/computer-files";
 import {
@@ -11,9 +12,11 @@ import { useActiveGateway, type GatewaySession } from "@/lib/queries/use-active-
 import { fetchFileList, fileReadFailure, mobileQueryKeys, type FileEntry, type FileListResponse } from "@/lib/requests";
 import type { RequestAnswer } from "@/lib/requests/answers";
 import {
+  fetchFileIdentity,
   moveFileToTrash,
   renameFile,
   restoreFromTrash,
+  type FileIdentity,
   type TrashReceipt,
 } from "@/lib/requests/file-changes";
 
@@ -21,20 +24,26 @@ import {
 export interface HomeFile {
   path: string;
   type: FileEntry["type"];
+  /** When it was made, where that is known. */
+  created?: string;
 }
 
 /**
- * Why a change was not made: the file is gone, something else has its name or
- * place, the computer does not allow it, or it could not be reached.
+ * Why a change was not made: the file is gone, another one is at its path,
+ * something else has the new name or its old place, the computer does not
+ * allow it, or it could not be reached.
  */
-export type FileChangeFailure = "missing" | "taken" | "refused" | "failed";
+export type FileChangeFailure = "missing" | "replaced" | "taken" | "refused" | "failed";
 export type FileChangeResult<T> = { ok: true; value: T } | { ok: false; reason: FileChangeFailure };
 
-type Answer<T> = RequestAnswer<T> | { ok: false; status: null };
+type Answer<T> = RequestAnswer<T> | { ok: false; status: number | null; replaced?: true };
 
 const failed = (reason: FileChangeFailure) => ({ ok: false, reason }) as const;
 /** The gateway leaves these out of every list. */
 const isHidden = (name: string) => name.startsWith(".");
+const isSameFile = (file: HomeFile, now: FileIdentity) => (
+  file.type === now.type && (file.created === undefined || file.created === now.created)
+);
 
 /**
  * Renames files and folders, moves them to the Trash and brings them back. The
@@ -48,7 +57,7 @@ export function useFileChanges() {
   const scope = { userId, computerKey };
   const listKey = (folder: string) => mobileQueryKeys.files(userId, computerKey, folder);
 
-  async function ask<T>(request: (gateway: GatewaySession) => Promise<RequestAnswer<T>>): Promise<Answer<T>> {
+  const ask = useCallback(async <T,>(request: (gateway: GatewaySession) => Promise<RequestAnswer<T>>): Promise<Answer<T>> => {
     try {
       const gateway = await session();
       if (gateway) return await request(gateway);
@@ -56,6 +65,31 @@ export function useFileChanges() {
       console.warn("[files] change unanswered", error instanceof Error ? error.name : "unknown");
     }
     return { ok: false, status: null };
+  }, [session]);
+
+  const readIdentity = useCallback(({ path }: HomeFile) => (
+    ask(({ getToken, token, gatewayUrl }) => fetchFileIdentity(getToken ?? token, gatewayUrl, path))
+  ), [ask]);
+
+  /**
+   * The file with what tells it from another one at its path later on, for a
+   * change that is asked about first. As it was given when that cannot be read.
+   */
+  const identify = useCallback(async (file: HomeFile): Promise<HomeFile> => {
+    const now = await readIdentity(file);
+    return now.ok ? { ...file, created: now.value.created } : file;
+  }, [readIdentity]);
+
+  /**
+   * Asks for a change to this very file. The gateway knows files by their path
+   * alone, so what is there is looked at right before.
+   */
+  async function askToChange<T>(file: HomeFile, request: (gateway: GatewaySession) => Promise<RequestAnswer<T>>): Promise<Answer<T>> {
+    const now = await readIdentity(file);
+    if (!now.ok) return now;
+    if (isSameFile(file, now.value)) return ask(request);
+    refreshFiles(client, scope, { previews: true });
+    return { ok: false, status: null, replaced: true };
   }
 
   /** What is in the folder now, or null when that cannot be read. */
@@ -88,12 +122,13 @@ export function useFileChanges() {
   const refused = (status: number | null) => failed(status === null || status === 404 ? "failed" : "refused");
 
   async function rename(file: HomeFile, to: string): Promise<FileChangeResult<null>> {
-    const answer = await ask(({ getToken, token, gatewayUrl }) => renameFile(getToken ?? token, gatewayUrl, file.path, to));
+    const answer = await askToChange(file, ({ getToken, token, gatewayUrl }) => renameFile(getToken ?? token, gatewayUrl, file.path, to));
     if (answer.ok) {
       await writeMovedFile(client, scope, file.path, to);
       refreshFiles(client, scope, { previews: false });
       return { ok: true, value: null };
     }
+    if ("replaced" in answer) return failed("replaced");
     const { status } = answer;
     const names = await readNames(parentFolder(file.path));
     const toIsThere = names?.has(fileName(to)) ?? null;
@@ -108,8 +143,10 @@ export function useFileChanges() {
   }
 
   /** The value is what brings it back, or null on a computer that cannot say. */
-  async function moveToTrash({ path }: HomeFile): Promise<FileChangeResult<TrashReceipt | null>> {
-    const answer = await ask(({ getToken, token, gatewayUrl }) => moveFileToTrash(getToken ?? token, gatewayUrl, path));
+  async function moveToTrash(file: HomeFile): Promise<FileChangeResult<TrashReceipt | null>> {
+    const { path } = file;
+    const answer = await askToChange(file, ({ getToken, token, gatewayUrl }) => moveFileToTrash(getToken ?? token, gatewayUrl, path));
+    if ("replaced" in answer) return failed("replaced");
     const { status } = answer.ok ? { status: 200 } : answer;
     const gone = answer.ok || isGone(path, status, await readNames(parentFolder(path)));
     if (gone) {
@@ -134,5 +171,5 @@ export function useFileChanges() {
     return { ok: true, value: null };
   }
 
-  return { isTaken, rename, moveToTrash, restore };
+  return { identify, isTaken, rename, moveToTrash, restore };
 }

@@ -308,6 +308,110 @@ describe("moving to Trash", () => {
   });
 });
 
+describe("when another file takes the place of the one a dialog is about", () => {
+  const RENAME = "This file changed on your computer, so it was not renamed. Check it and try again.";
+  const TRASH = "This file changed on your computer, so it was not moved to Trash. Check it and try again.";
+  const looks = () => computer.answered.filter((request) => request === "GET /api/files/stat?path=plan.md").length;
+  /** Opens the dialog, and waits until the app knows which file it is about. */
+  const ask = async (action: "Rename" | "Move to Trash") => {
+    choose(PLAN, action);
+    await waitFor(() => expect(looks()).toBe(1));
+    if (action === "Rename") fireEvent.changeText(nameField(), "launch.md");
+  };
+  /** Moves the plan elsewhere on the computer and puts something else at its path. */
+  const replace = (kind: "file" | "folder") => {
+    computer.move("plan.md", "drafts/plan.md");
+    computer.write(kind === "file" ? "plan.md" : "plan.md/other.txt", "something else");
+  };
+  const nothingChanged = async (kind: "file" | "folder") => {
+    expect(computer.read(kind === "file" ? "plan.md" : "plan.md/other.txt")).toBe("something else");
+    expect(computer.read("drafts/plan.md")).toBe("the plan");
+    expect(changes()).toEqual([]);
+    expect(dialogOpen()).toBe(false);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await waitFor(() => expect(shown()).toContain(`plan.md ${kind}`));
+  };
+
+  it.each(["file", "folder"] as const)("does not move the other %s to Trash, and says so", async (kind) => {
+    await openFiles();
+    await ask("Move to Trash");
+    replace(kind);
+    press("Move to Trash");
+
+    await screen.findByText(TRASH);
+    await nothingChanged(kind);
+  });
+
+  it.each(["file", "folder"] as const)("does not rename the other %s, and says so", async (kind) => {
+    await openFiles();
+    await ask("Rename");
+    replace(kind);
+    press("Save");
+
+    await screen.findByText(RENAME);
+    await nothingChanged(kind);
+  });
+
+  it("does not move another folder to Trash for the one it asked about", async () => {
+    await openFiles();
+    choose(DRAFTS, "Move to Trash");
+    await waitFor(() => expect(computer.answered).toContain("GET /api/files/stat?path=drafts"));
+    computer.move("drafts", "old drafts");
+    computer.write("drafts/thesis.md", "years of work");
+    press("Move to Trash");
+
+    await screen.findByText("This folder changed on your computer, so it was not moved to Trash. Check it and try again.");
+    expect(computer.read("drafts/thesis.md")).toBe("years of work");
+    expect(changes()).toEqual([]);
+  });
+
+  it("does not take a folder for the file that the list still shows", async () => {
+    await openFiles();
+    replace("folder");
+    await ask("Move to Trash");
+    press("Move to Trash");
+
+    await screen.findByText(TRASH);
+    await nothingChanged("folder");
+  });
+
+  it("goes by the list when the file could not be read as the dialog opened", async () => {
+    await openFiles();
+    computer.refuse = 0;
+    renameTo(PLAN, "launch.md");
+    await screen.findByText("Could not rename this file. Check your connection and try again.");
+    replace("file");
+    computer.refuse = null;
+    press("Save");
+
+    await screen.findByText(RENAME);
+    await nothingChanged("file");
+  });
+
+  it("still moves the file when only its content was edited", async () => {
+    await openFiles();
+    await ask("Move to Trash");
+    computer.write("plan.md", "the plan, with more in it");
+    press("Move to Trash");
+
+    await screen.findByText("Moved to Trash");
+    expect(computer.exists("plan.md")).toBe(false);
+  });
+
+  it("works on the file that is there now once the person asks again", async () => {
+    await openFiles();
+    await ask("Move to Trash");
+    replace("file");
+    press("Move to Trash");
+    await screen.findByText(TRASH);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    trash(PLAN);
+
+    await screen.findByText("Moved to Trash");
+    await expect(computer.trash()).resolves.toEqual(["plan.md"]);
+  });
+});
+
 describe("in search results", () => {
   const IDEA = "Open idea.md file in drafts";
 

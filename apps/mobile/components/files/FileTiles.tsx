@@ -29,7 +29,7 @@ export function FileTileRow({ folder, row }: { folder: string; row: FileTileRowD
   return row.index < SETTLING_ROWS ? <SettleIn>{tiles}</SettleIn> : tiles;
 }
 
-function FileTile({ folder, entry: { name, type } }: { folder: string; entry: FileEntry }) {
+function FileTile({ folder, entry: { name, type, created } }: { folder: string; entry: FileEntry }) {
   const router = useRouter();
   const menuFor = useFileMenu();
   const path = folder ? `${folder}/${name}` : name;
@@ -40,7 +40,7 @@ function FileTile({ folder, entry: { name, type } }: { folder: string; entry: Fi
 
   return (
     <GridTileSlot>
-      <ItemContextMenu title={name} actions={menuFor({ path, type })} cornerRadius={GRID_TILE_RADIUS}>
+      <ItemContextMenu title={name} actions={menuFor({ path, type, created })} cornerRadius={GRID_TILE_RADIUS}>
         <GridTile
           fill
           label={name}
