@@ -11,7 +11,8 @@ const PrivatePreviewChannelIdSchema = SlackChannelIdSchema.refine(channelId => !
 const SharedPreviewSchema = z.object({
   origin: z.url({ protocol: /^https$/ }).refine(value => new URL(value).origin === value),
   channelIds: z.array(PrivatePreviewChannelIdSchema).min(1).max(2),
-});
+  replyChannelId: PrivatePreviewChannelIdSchema.optional(),
+}).refine(value => !value.replyChannelId || value.channelIds.includes(value.replyChannelId));
 const SharedPreviewChannelSchema = SlackWorkspaceChannelSchema.strip().extend({
   is_member: z.literal(true), is_private: z.literal(true), is_archived: z.literal(false),
   is_channel: z.boolean().optional(), is_group: z.boolean().optional(),
@@ -50,7 +51,7 @@ export class SlackApiRateLimitError extends SlackApiError {
 
 export function createSlackApi(options: {
   clientId: string; clientSecret: string; fetchImpl?: typeof fetch; readOnlyPrivateChannel?: string;
-  sharedPreview?: { origin: string; channelIds: readonly string[] };
+  sharedPreview?: { origin: string; channelIds: readonly string[]; replyChannelId?: string };
   readOnlyDev?: { channelId: string }; metadataChannels?: readonly string[];
 }): SlackApi {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -149,8 +150,10 @@ export function createSlackApi(options: {
       const channel = SlackChannelIdSchema.parse(input.channelId);
       if (sharedPreview) {
         const prefix = `Connect your Matrix account privately: ${sharedPreview.origin}/slack/link?token=`;
-        if (!channel.startsWith("D") || input.threadTs !== undefined || !text.startsWith(prefix)
-          || !SlackTokenSchema.safeParse(text.slice(prefix.length)).success) throw new SlackApiError();
+        const challenge = channel.startsWith("D") && input.threadTs === undefined && text.startsWith(prefix)
+          && SlackTokenSchema.safeParse(text.slice(prefix.length)).success;
+        const reply = channel === sharedPreview.replyChannelId && SlackTimestampSchema.safeParse(input.threadTs).success;
+        if (!challenge && !reply) throw new SlackApiError();
       }
       const result = z.object({ ts: SlackTimestampSchema }).passthrough().parse(await call("chat.postMessage", {
         channel, text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,

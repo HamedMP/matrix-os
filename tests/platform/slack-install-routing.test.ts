@@ -152,6 +152,25 @@ const inventory = reviewed.map(({ home, actorId, handle, machineId }) => ({
   activationState: "authorized", status: "running", deletedAt: null, provisioningClass: "private-preview", accessClerkUserIds: [],
 }));
 
+const projectTarget = {
+  handle: "pr-4891",
+  channelId: "C123", scopeId: "14f8835d-6408-4bff-82ec-50f99fe93104", machineId: "debc1234-bbbc-4199-9199-c0de12341111",
+  publicIPv4: "93.184.216.36", tlsSpkiSha256: "7".repeat(64),
+};
+const projectEnv = (mentionTarget: unknown) => ({
+  ...env, SLACK_PREVIEW_SHARED_WORKSPACE: JSON.stringify({ ...profile, members: reviewed, mentionTarget }),
+});
+
+it("pins one approved private channel to a separate collaboration computer, never an employee computer", () => {
+  const load = (target: unknown) => loadSharedSlackPreview(projectEnv(target), env.SLACK_PREVIEW_RUNTIME_HANDLE);
+  expect(load(projectTarget)?.mentionTarget).toMatchObject({ ...projectTarget, ownerId: a.actorId });
+  for (const change of [{ machineId: b.machineId }, { channelId: "C999" }, { publicIPv4: reviewed[0].home.publicIPv4 },
+    { tlsSpkiSha256: reviewed[1].home.tlsSpkiSha256 }, { publicIPv4: "127.0.0.1" }, { scopeId: "*" },
+    { ownerId: b.actorId }, { handle: a.handle }, { handle: "main" }, { handle: "pr-3.other" }, { handle: undefined }]) {
+    expect(() => load({ ...projectTarget, ...change })).toThrow();
+  }
+});
+
 it("keeps one employee's home private even after replacement, expiry, suspension or access changes", () => {
   const home = inventory[0];
   expect(matchesSharedSlackHome(home, reviewed[0])).toBe(true);
@@ -207,6 +226,80 @@ describe("shared Slack Preview machine registration", () => {
     await link(a);
   });
   afterEach(async () => { try { await app?.close(); } finally { await destroyTestPlatformDb(db); } });
+
+  it("uses only the registered Project home for signed mentions and reply authority, without opening employee reads", async () => {
+    await app.close();
+    const { scopeId, channelId, machineId, publicIPv4, handle } = projectTarget;
+    const replyOrigin = origin.replace(env.SLACK_PREVIEW_RUNTIME_HANDLE, handle);
+    const token = buildPlatformVerificationToken(handle, platformSecret);
+    const { connection } = resolveSlackPlatform({ MATRIX_MACHINE_ID: machineId, MATRIX_HANDLE: handle, MATRIX_RUNTIME_SLOT: handle,
+      MATRIX_PREVIEW_RUNTIME: "true", MATRIX_PREVIEW_PLATFORM_AUTH_TOKEN: token,
+      MATRIX_SLACK_PLATFORM_TOKEN: token, MATRIX_SLACK_PLATFORM_URL: replyOrigin });
+    expect(connection).toMatchObject({ handle, platformUrl: replyOrigin });
+    const ownerId = a.actorId, organizationId = profile.organizationId;
+    await insertUserMachine(db, { machineId, clerkUserId: ownerId, handle, runtimeSlot: handle, provisioningClass: "preview",
+      status: "running", hetznerServerId: 321123, publicIPv4, imageVersion: "preview", serverType: "cpx22",
+      provisionedAt: new Date().toISOString(), accessClerkUserIds: [] });
+    const encrypted = encryptSlackToken("xoxb-local-fixture", env.SLACK_TOKEN_ENCRYPTION_KEY, "A123:T123");
+    await sql`UPDATE slack_installations SET encrypted_bot_token=${encrypted}`.execute(db.kysely);
+    const receive = vi.fn().mockResolvedValue(true);
+    const home = createSlackBridgeRoutes({ ownerId, token, receive, authorizePublication: async () => true,
+      authority: { authorize: async ({ action }) => ({
+        ownerId, organizationId, actorId: ownerId, role: "owner", resourceKind: "project", scopeId, capability: action,
+      }) as never } });
+    let registered = machineId;
+    let directoryReady = true;
+    const published: URLSearchParams[] = [];
+    transport.mockImplementation(async (url, init) => {
+      const address = new URL(String(url));
+      if (address.origin === "https://" + publicIPv4) return home.request(new Request(address, init));
+      expect(address.origin).toBe("https://slack.com");
+      if (address.pathname === "/api/conversations.info") return Response.json({ ok: true, channel: { id: channelId,
+        name: "test", is_member: true, is_private: true, is_channel: true, is_ext_shared: false, is_archived: false } });
+      if (address.pathname === "/api/conversations.members") return Response.json({ ok: true, members: [a.slackUserId] });
+      expect(address.pathname).toBe("/api/chat.postMessage");
+      published.push(init?.body as URLSearchParams);
+      return Response.json({ ok: true, ts: "123.020" });
+    });
+    app = await bootstrapPlatformSlack({ db, env: projectEnv(projectTarget), platformSecret, platformJwtSecret: "jwt-fixture",
+      startCleanup: false, fetchImpl: transport,
+      clerkAuth: { extractToken: () => "fixture", verify: async () => ({ authenticated: true, userId: ownerId }) } as never,
+      collaboration: { organizations: { projection: { reconcile: async () => ({ verified: true }), isCurrentMember: async () => true },
+        repository: { getMembership: async () => ({ state: "active", role: "org:admin" }) } },
+        repository: { getDirectoryRoute: async () => {
+          if (!directoryReady) throw new Error("test outage");
+          return { kind: "project", ownerId, organizationId, runtimeId: "vps:" + registered };
+        } } } as never });
+    expect((await app.routes.request(origin + "/api/slack/workspaces/T123/channels/C123", { method: "PUT",
+      body: JSON.stringify({ scopeId, approvedOutput: true }), headers: { origin, "content-type": "application/json" } })).status).toBe(200);
+    expect((await source(handle, token)).status).toBe(401);
+    const ts = Math.floor(Date.now() / 1000);
+    const event = { type: "message", user: a.slackUserId, channel: channelId, channel_type: "group",
+      text: "<@UBOT> please check", ts: ts + ".0001" };
+    const body = JSON.stringify({ type: "event_callback", api_app_id: "A123", team_id: "T123", event_id: "EvProject", event });
+    const signature = createHmac("sha256", env.SLACK_SIGNING_SECRET).update("v0:" + ts + ":" + body).digest("hex");
+    expect((await app.routes.request(origin + "/webhooks/slack/events", { method: "POST", body,
+      headers: { "x-slack-request-timestamp": String(ts), "x-slack-signature": "v0=" + signature } })).status).toBe(200);
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining({ channelScopeId: scopeId, companyPublicationApproved: true }));
+    const reply = (bearer: string, base = replyOrigin) => app.routes.request(base + "/internal/slack/replies", { method: "POST",
+      body: JSON.stringify({ teamId: "T123", eventId: "EvProject", text: "ok" }),
+      headers: { "x-matrix-handle": handle, authorization: "Bearer " + bearer, "content-type": "application/json" } });
+    expect((await reply(token, origin)).status).toBe(403);
+    expect((await app.routes.request(replyOrigin + "/webhooks/slack/events", { method: "POST" })).status).toBe(403);
+    expect((await reply("0".repeat(64))).status).toBe(401);
+    directoryReady = false;
+    const unavailable = await reply(token);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ code: "reply_not_sent" });
+    directoryReady = true;
+    registered = b.machineId;
+    expect((await reply(token)).status).toBe(401);
+    expect(published).toHaveLength(0);
+    registered = machineId;
+    const client = createSlackOwnerClient({ ...connection!, fetchImpl: async (url, init) => app.routes.request(String(url), init) });
+    expect(await client.sendReply({ envelope: receive.mock.calls[0][0], text: "ok" })).toEqual({ status: "sent", messageTs: "123.020" });
+    expect(published.map(form => [form.get("channel"), form.get("thread_ts")])).toEqual([[channelId, event.ts]]);
+  });
 
   it("rejects the ordinary handle bearer even on a matching Private Preview", async () => {
     await registerSlackPrivatePreviews(db.kysely, approved, snapshot([inventory[0]]), true);
