@@ -15,7 +15,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod/v4";
 import { disconnectAttachmentClient } from "./attachment-client-loss.js";
 import { openBufferedAttachment } from "./attachment-bootstrap.js";
-import { TerminalRuntimeError } from "./errors.js";
+import { TerminalRateLimitedError, TerminalRuntimeError } from "./errors.js";
 import {
   DEFAULT_RESTORE_BUDGET_MS,
   isSessionScopedRestoreFailure,
@@ -34,6 +34,7 @@ import { createViewerOutput } from "./viewer-output.js";
 import { sweepHeldPaneExits, type HeldPaneExitSweepResult } from "./held-pane-exit-sweep.js";
 import type { TerminalExitRecorder } from "./exit-recorder.js";
 import type { HeldPaneExit } from "./terminal-command-state.js";
+import { TabCreateRateLimiter, type TabCreateRate } from "./tab-create-rate.js";
 import {
   captureTabScreen,
   TerminalScreenCaptureRequestSchema,
@@ -96,7 +97,13 @@ export interface ZellijRuntimeAdapter {
     options?: ZellijOperationOptions,
   ): Promise<Record<string, { tabId: number; paneId: string }>>;
   renameTab?(sessionName: string, tabId: number, name: string): Promise<void>;
-  closeTab?(sessionName: string, tabId: number): Promise<void>;
+  /** `internalName`: the tab the caller means; herdr never ends a terminal that no longer carries it. */
+  closeTab?(sessionName: string, tabId: number, internalName?: string): Promise<void>;
+  /**
+   * The exit of a tab whose program finished while it was not observed, where
+   * the engine keeps finished terminals (herdr). Undefined: no such record.
+   */
+  endedTabExit?(sessionName: string, internalName: string): Promise<{ exitCode: number | null } | undefined>;
   deleteSession?(sessionName: string): Promise<void>;
   scrollState?(sessionName: string, paneId: string, line?: number): Promise<TerminalScrollState>;
   resizeSession?(sessionName: string, size: { cols: number; rows: number }): Promise<void>;
@@ -106,6 +113,7 @@ export interface ZellijRuntimeAdapter {
     tabId: number,
     paneId: string,
     action: TerminalPaneAction,
+    internalName?: string,
   ): Promise<void>;
 }
 
@@ -116,7 +124,8 @@ export interface ZellijAttachment {
 }
 export type ZellijObserverEvent =
   | { type: "pane-update"; paneId: string; ansi: string; viewport: string[]; scrollback: string[] }
-  | { type: "pane-closed"; paneId: string };
+  /** `exitCode`: the program's own exit code where the engine reports it with the event (herdr). */
+  | { type: "pane-closed"; paneId: string; exitCode?: number | null };
 export interface ZellijObserverCloseOptions {
   /** Cancel screen dumps while still delivering pane-close events already received. */
   discardPendingSnapshots?: boolean;
@@ -134,6 +143,8 @@ export interface TerminalRuntimeOptions {
   nativeHosts?: NativeTerminalHosts;
   maxTabsPerWorkspace?: number;
   maxTabsTotal?: number;
+  /** New herdr tabs per window, runtime-wide (spec 2772 E4); default 120 per minute. */
+  herdrTabCreateRate?: TabCreateRate;
   maxAttachments?: number;
   maxObservers?: number;
   maxViewersPerTab?: number;
@@ -200,6 +211,7 @@ export class TerminalRuntime {
   private readonly zellij: ZellijRuntimeAdapter;
   private readonly maxTabsPerWorkspace: number;
   private readonly maxTabsTotal: number;
+  private readonly herdrTabCreates: TabCreateRateLimiter;
   private readonly attachments = new Map<string, AttachmentState>();
   private readonly observers = new Map<string, ObserverState>();
   private readonly observerReservations = new Map<string, number>();
@@ -208,6 +220,8 @@ export class TerminalRuntime {
   private readonly recordedReconcileMs: number;
   private lastRecordedReconcile = Number.NEGATIVE_INFINITY;
   private readonly nativeDispatchLeases = new NativeDispatchLeases();
+  /** Saved tabs whose terminal was gone with no exit record since this process started (see `lostTerminals`). */
+  private lostTerminalCount = 0;
   private readonly inputQueues = new Map<string, InputQueueState>();
   private readonly terminatingTabKeys = new Set<string>();
   private readonly closingPaneTabKeys = new Map<string, number>();
@@ -240,6 +254,7 @@ export class TerminalRuntime {
     this.maxTabsPerWorkspace = z.number().int().min(1).max(10_000).parse(options.maxTabsPerWorkspace ?? 64);
     this.maxTabsTotal = z.number().int().min(this.maxTabsPerWorkspace).max(10_000)
       .parse(options.maxTabsTotal ?? 256);
+    this.herdrTabCreates = new TabCreateRateLimiter(options.herdrTabCreateRate);
     this.maxAttachments = options.maxAttachments ?? 128;
     this.maxObservers = z.number().int().min(1).max(1_024).parse(options.maxObservers ?? 128);
     this.maxViewersPerTab = options.maxViewersPerTab ?? 8;
@@ -272,6 +287,15 @@ export class TerminalRuntime {
    * belong to that workspace's session are skipped; store and other failures
    * stay fatal so the service never looks healthy while it cannot persist.
    */
+  /**
+   * How many saved tabs this process found with no terminal and no exit record
+   * (spec 2772 A1): after a herdr-core restart, a holder the new core did not
+   * adopt. Zero on engines that keep no finished terminals.
+   */
+  lostTerminals(): number {
+    return this.lostTerminalCount;
+  }
+
   async restoreAll(): Promise<void> {
     for (const workspace of await this.listWorkspaces()) {
       if (workspace.status === "stopped") continue;
@@ -329,21 +353,30 @@ export class TerminalRuntime {
       const workspaces = await this.listWorkspaces();
       const workspace = workspaces.find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      if (!existing && workspace.tabs.filter(tabOccupiesAdmission).length >= this.maxTabsPerWorkspace) {
+      // herdr-core tabs are rate-limited, never count-capped (spec 2772 E4); the legacy
+      // counts bound Zellij tabs only.
+      const runtimeWorkspaces = await this.store.listRuntimeWorkspaces();
+      const zellijWorkspaceIds = new Set(runtimeWorkspaces.filter((candidate) => candidate.engine !== "herdr").map((candidate) => candidate.id));
+      const countsTowardCaps = zellijWorkspaceIds.has(workspaceId);
+      if (!existing && countsTowardCaps && workspace.tabs.filter(tabOccupiesAdmission).length >= this.maxTabsPerWorkspace) {
         throw new TerminalRuntimeError("capacity");
       }
-      if (!existing && workspaces.reduce(
+      if (!existing && countsTowardCaps && workspaces.filter((candidate) => zellijWorkspaceIds.has(candidate.id)).reduce(
         (count, candidate) => count + candidate.tabs.filter(tabOccupiesAdmission).length,
         0,
       ) >= this.maxTabsTotal) {
         throw new TerminalRuntimeError("capacity");
       }
+      // Checked before anything is staged or started, so a refusal leaves nothing behind.
+      const retryAfterMs = !existing && !countsTowardCaps ? this.herdrTabCreates.acquire(this.store.currentTime().getTime()) : 0;
+      if (retryAfterMs > 0) throw new TerminalRateLimitedError(retryAfterMs);
       const releaseObserverReservation = this.reserveObserverSlot(workspaceId);
       let stagedTab: TerminalTab | undefined = existing;
       let runtimeIds: { tabId: number; paneId: string; launchedAt?: Date; exitRecorded?: boolean } | undefined;
       let createdRuntimeTab = false;
       let sessionName: string | undefined;
       let startupCommand: string[] = [];
+      let internalName: string | undefined;
       try {
         const runtimeWorkspace = await this.requireRuntimeWorkspace(workspaceId);
         sessionName = runtimeWorkspace.zellijSessionName;
@@ -358,6 +391,7 @@ export class TerminalRuntime {
         if (phase?.kind === "prepare") return stagedTab;
         const stagedWorkspace = await this.requireRuntimeWorkspace(workspaceId);
         const internalTab = stagedWorkspace.tabs[stagedTab.id];
+        internalName = internalTab?.zellijTabName;
         if (!internalTab) throw new Error("Terminal tab staging failed");
         if (internalTab.nativeHost) {
           if (!this.nativeHosts || input.command) throw new TerminalRuntimeError("unavailable");
@@ -394,7 +428,7 @@ export class TerminalRuntime {
             await this.rollbackTabCreation(sessionName, {
               workspaceId,
               tabId: stagedTab.id,
-            }, runtimeIds?.tabId, existing ? startupCommand : undefined);
+            }, runtimeIds?.tabId, existing ? startupCommand : undefined, internalName);
           } catch (rollbackError) {
             console.error(
               "[terminal-runtime] failed to roll back terminal tab creation",
@@ -525,7 +559,17 @@ export class TerminalRuntime {
         }
         if (!ids) {
           if (tab.status !== "starting") {
-            await this.store.markTabExited({ workspaceId, tabId: tab.id });
+            // The program ended while nobody observed it. An engine that keeps finished
+            // terminals still has its exit code; none at all means the terminal was lost.
+            const ended = this.zellij.endedTabExit
+              ? await sessionScoped(() => this.zellij.endedTabExit!(workspace.zellijSessionName, tab.zellijTabName))
+              : null;
+            checkDeadline();
+            if (ended === undefined) {
+              this.lostTerminalCount += 1;
+              console.error("[terminal-runtime] saved terminal is gone with no exit record");
+            }
+            await this.store.markTabExited({ workspaceId, tabId: tab.id }, ended?.exitCode ?? null);
             continue;
           }
           const launch = await this.commandLaunch({ workspaceId, tabId: tab.id }, tab.zellijTabName, tab.startupCommand, false);
@@ -653,7 +697,7 @@ export class TerminalRuntime {
         }
         await this.closeAttachment(key, true);
         if (zellijTabId !== null) {
-          await this.zellij.closeTab!(workspace.zellijSessionName, zellijTabId);
+          await this.zellij.closeTab!(workspace.zellijSessionName, zellijTabId, tab.zellijTabName);
         }
         if (removeCanonicalRecord) await this.store.removeTab(ref);
         else await this.store.markTabExited(ref);
@@ -727,7 +771,7 @@ export class TerminalRuntime {
           finally { await this.drainTabInput(key); }
           await stopCanonicalNativeHost(this.store, this.nativeHosts, ref);
         }
-        await this.zellij.paneAction(workspace.zellijSessionName, tab.zellijTabId, tab.zellijPaneId, action);
+        await this.zellij.paneAction(workspace.zellijSessionName, tab.zellijTabId, tab.zellijPaneId, action, tab.zellijTabName);
       });
     } finally { release?.(); }
   }
@@ -1057,19 +1101,20 @@ export class TerminalRuntime {
     ref: TerminalRef,
     zellijTabId?: number,
     recoveryCommand?: string[],
+    internalName?: string,
   ): Promise<void> {
     if (recoveryCommand) {
       await this.store.restoreTabStartupIntent(ref, recoveryCommand);
       if (zellijTabId !== undefined) {
         if (!this.zellij.closeTab) throw new Error("Terminal tab rollback unavailable");
-        await this.zellij.closeTab(sessionName, zellijTabId);
+        await this.zellij.closeTab(sessionName, zellijTabId, internalName);
       }
       return;
     }
     try {
       if (zellijTabId !== undefined) {
         if (!this.zellij.closeTab) throw new Error("Terminal tab rollback unavailable");
-        await this.zellij.closeTab(sessionName, zellijTabId);
+        await this.zellij.closeTab(sessionName, zellijTabId, internalName);
       }
     } finally {
       await this.store.removeTab(ref);
@@ -1128,7 +1173,7 @@ export class TerminalRuntime {
           this.checkpointChain = this.checkpointChain.then(async () => {
             try {
               await this.drainTabInput(key);
-              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref));
+              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref, event.exitCode ?? null));
             } finally {
               releasePaneClosure();
             }
@@ -1229,7 +1274,7 @@ export class TerminalRuntime {
     }
   }
 
-  private async reconcileObservedPaneClose(ref: TerminalRef): Promise<void> {
+  private async reconcileObservedPaneClose(ref: TerminalRef, exitCode: number | null): Promise<void> {
     await this.runWorkspaceMutation(async () => {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
@@ -1242,8 +1287,8 @@ export class TerminalRuntime {
         await this.store.activateTab(ref, replacement);
       } else {
         const key = refKey(ref);
-        if (this.attachments.has(key)) await this.handleAttachmentExit(key, null);
-        else await this.store.markTabExited(ref);
+        if (this.attachments.has(key)) await this.handleAttachmentExit(key, exitCode);
+        else await this.store.markTabExited(ref, exitCode);
       }
       await this.restartObserver(ref.workspaceId);
     });
