@@ -13,6 +13,7 @@ import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 
 import { ChatHome } from "./ChatHome";
 import { ChatMessagesSkeleton, ChatUnavailable } from "./ChatLoadState";
+import { OpenChatFileProvider, type OpenChatFile } from "./chat-files";
 import type { ChatLoadState } from "./chat-screen-state";
 import { Composer, type ComposerProps } from "./Composer";
 import { chatHomeExit } from "./message-motion";
@@ -45,6 +46,8 @@ export interface ChatScreenViewProps
   chatState?: ChatLoadState;
   /** Reads the chat again after it could not be read; the loading state shows meanwhile. */
   onReloadChat?: () => void;
+  /** Opens a file a message links to. Such links are text when left out. */
+  openFile?: OpenChatFile | null;
   /** What a message that was not sent offers. Nothing is offered when left out. */
   unsentActions?: UnsentMessageActions | null;
   /** Optionally composes the ready message list with screen-owned timeline content. */
@@ -71,6 +74,7 @@ export function ChatScreenView({
   renderComputerPhoto,
   chatState = "ready",
   onReloadChat,
+  openFile = null,
   unsentActions = null,
   composer,
   renderThread,
@@ -124,7 +128,9 @@ export function ChatScreenView({
         <ChatUnavailable onRetry={onReloadChat} />
       ) : (
         <UnsentMessageActionsProvider value={unsentActions}>
-          {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          <OpenChatFileProvider value={openFile}>
+            {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          </OpenChatFileProvider>
         </UnsentMessageActionsProvider>
       )}
       <Composer {...composer} keyboardOpen={keyboardOpen} />

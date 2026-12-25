@@ -20,7 +20,26 @@ export interface ChatMarkdownTheme {
   headingFontFamily: string;
 }
 
-const INLINE_RE = /(\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\))/g;
+/** The files a piece of markdown may open. Links to files stay text without it. */
+export interface MarkdownFiles {
+  /** Whether a link's target names such a file. */
+  isLink: (target: string) => boolean;
+  /** Whether a piece of code names one. */
+  isCode: (code: string) => boolean;
+  open: (target: string) => void;
+}
+
+// A link's target may hold a pair of brackets, as in `app/(tabs)/index.tsx`.
+// The lengths keep one endless line of a file from being searched over and over.
+const INLINE_RE = /(\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|`([^`]+)`|(!?)\[([^\]]{1,1024})\]\(((?:[^()]|\([^()]*\)){1,4096})\))/g;
+/** What another span may hold that is drawn as more than its text. */
+const NESTED_RE = /`|\]\(/;
+
+/** A link's address, without the angle brackets or the title it may be written with. */
+function linkTarget(written: string): string {
+  const value = written.trim();
+  return /^<([^<>]*)>/.exec(value)?.[1] ?? value.replace(/\s+(?:"[^"]*"|'[^']*')$/, "");
+}
 
 export function isSafeChatLink(value: string): boolean {
   try {
@@ -74,6 +93,7 @@ function inlineNodes(
   offset: number,
   fades: TextFade[],
   collectImage?: CollectChatImage,
+  files?: MarkdownFiles,
 ): ReactNode[] {
   const { text: visible, fades: visibleFades } = collectImage
     ? collectChatMarkdownImages(text, offset, fades, collectImage)
@@ -81,6 +101,10 @@ function inlineNodes(
   const elements: ReactNode[] = [];
   /** The visible text starting at `index`, with its still-fading parts wrapped. */
   const piece = (value: string, index: number) => fadeInSpans(value, offset + index, visibleFades);
+  /** The same for text that is styled as a whole and may hold code or links of its own. */
+  const nested = (value: string, index: number, style: TextStyle) => (NESTED_RE.test(value)
+    ? inlineNodes(value, `${keyPrefix}-in${index}`, { ...theme, textStyle: { ...theme.textStyle, ...style } }, offset + index, visibleFades, undefined, files)
+    : piece(value, index));
   let lastIndex = 0;
   for (const match of visible.matchAll(INLINE_RE)) {
     if (match.index > lastIndex) {
@@ -93,32 +117,35 @@ function inlineNodes(
     if (match[2] !== undefined) {
       elements.push(
         <Text key={`${keyPrefix}-tok${match.index}`} style={[theme.textStyle, { fontFamily: theme.boldFontFamily }]}>
-          {piece(match[2], match.index + 2)}
+          {nested(match[2], match.index + 2, { fontFamily: theme.boldFontFamily })}
         </Text>,
       );
     } else if (match[3] !== undefined) {
+      const struck: TextStyle = { textDecorationLine: "line-through", color: theme.mutedColor };
       elements.push(
-        <Text
-          key={`${keyPrefix}-tok${match.index}`}
-          style={[theme.textStyle, { textDecorationLine: "line-through", color: theme.mutedColor }]}
-        >
-          {piece(match[3], match.index + 2)}
+        <Text key={`${keyPrefix}-tok${match.index}`} style={[theme.textStyle, struck]}>
+          {nested(match[3], match.index + 2, struck)}
         </Text>,
       );
     } else if (match[4] !== undefined) {
       elements.push(
         <Text key={`${keyPrefix}-tok${match.index}`} style={[theme.textStyle, { fontStyle: "italic" }]}>
-          {piece(match[4], match.index + 1)}
+          {nested(match[4], match.index + 1, { fontStyle: "italic" })}
         </Text>,
       );
     } else if (match[5] !== undefined) {
       const code = match[5];
+      const file = files?.isCode(code) ? files : undefined;
       elements.push(
         <Text
           key={`${keyPrefix}-tok${match.index}`}
-          // A tap copies the span, as a tap opens a link. A long press stays
-          // the reply's own menu, which iOS opens over any press inside it.
-          onPress={() => void copyToClipboard(code, { copied: "Code copied", failed: CODE_COPY_FAILED })}
+          // A tap opens the file the code names, and copies any other code. A
+          // long press stays the reply's own menu, which iOS opens over any
+          // press inside it.
+          onPress={file
+            ? () => file.open(code)
+            : () => void copyToClipboard(code, { copied: "Code copied", failed: CODE_COPY_FAILED })}
+          accessibilityRole={file ? "link" : undefined}
           style={[
             theme.textStyle,
             {
@@ -126,21 +153,28 @@ function inlineNodes(
               fontSize: 13,
               backgroundColor: theme.codeBackground,
             },
+            file ? { color: theme.linkColor } : null,
           ]}
         >
           {piece(match[5], match.index + 1)}
         </Text>,
       );
-    } else if (match[6] !== undefined && match[7] !== undefined) {
-      const url = match[7];
-      const safe = isSafeChatLink(url);
+    } else if (match[7] !== undefined && match[8] !== undefined) {
+      const target = linkTarget(match[8]);
+      const openLink = files?.isLink(target)
+        ? () => files.open(target)
+        : isSafeChatLink(target) ? () => void Linking.openURL(target) : undefined;
+      // A name in code or bold is drawn as the link it is, without its marks.
+      const marked = /^(`|\*\*)(.+)\1$/.exec(match[7]);
+      const label = marked?.[2] ?? match[7];
+      const labelIndex = match.index + (match[6]?.length ?? 0) + 1 + (marked?.[1]?.length ?? 0);
       elements.push(
         <Text
           key={`${keyPrefix}-tok${match.index}`}
-          style={safe ? [theme.textStyle, { color: theme.linkColor, textDecorationLine: "underline" }] : theme.textStyle}
-          {...(safe ? { onPress: () => void Linking.openURL(url) } : {})}
+          style={openLink ? [theme.textStyle, { color: theme.linkColor, textDecorationLine: "underline" }] : theme.textStyle}
+          {...(openLink ? { onPress: openLink, accessibilityRole: "link" as const } : {})}
         >
-          {piece(match[6], match.index + 1)}
+          {piece(label, labelIndex)}
         </Text>,
       );
     }
@@ -165,6 +199,7 @@ const RULE_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const FENCE_RE = /^(```|~~~)(\S*)/;
 
 const HEADING_SIZE: Record<number, number> = { 1: 22, 2: 19, 3: 17, 4: 15, 5: 14, 6: 13 };
+const HEADING_LINE_HEIGHT = 1.3;
 const TABLE_COLUMN_MIN_WIDTH = 120;
 
 function tableCellNodes(
@@ -172,6 +207,7 @@ function tableCellNodes(
   theme: ChatMarkdownTheme,
   fades: TextFade[],
   collectImage?: CollectChatImage,
+  files?: MarkdownFiles,
 ): ReactNode[] {
   // Remove the table escape before parsing inline formatting and copying code.
   // Translate fade positions by any characters removed before each boundary.
@@ -186,7 +222,7 @@ function tableCellNodes(
     while (removed < escapes.length && escapes[removed]! < fade.from) removed += 1;
     return { ...fade, from: fade.from - removed };
   });
-  return inlineNodes(text, "cell", theme, cell.offset, cellFades, collectImage);
+  return inlineNodes(text, "cell", theme, cell.offset, cellFades, collectImage, files);
 }
 
 function ChatMarkdownTableBlock({ table, theme, rows }: {
@@ -275,7 +311,8 @@ function codeBlock(
  * unclosed trailing fence mid-stream -- everything after it renders as code
  * until a close arrives), headings, blockquotes, ordered/unordered lists,
  * horizontal rules, tables, and paragraphs of inline spans. The caller can
- * collect images referenced in the text to present with the reply.
+ * collect images referenced in the text to present with the reply, and say
+ * which files its links open.
  *
  * `fades` marks the chunks of a streaming reply that are still fading in (see
  * `useStreamedTextReveal`); a settled message passes none.
@@ -286,6 +323,7 @@ export function renderChatMarkdown(
   fades: TextFade[] = [],
   renderDiagram?: (source: string, key: string) => ReactNode,
   collectImage?: CollectChatImage,
+  files?: MarkdownFiles,
 ): ReactNode[] {
   const lines = text.split(/\r\n?|\n/);
   const tables = readChatMarkdownTables(text, lines);
@@ -307,8 +345,8 @@ export function renderChatMarkdown(
     // Block syntax sits at the start of a line, so the content it captures is
     // always the line's tail.
     const lineEnd = lineOffsets[index]! + line.length;
-    const tailNodes = (content: string, key: string) =>
-      inlineNodes(content, key, theme, lineEnd - content.length, fades, collectImage);
+    const tailNodes = (content: string, key: string, textStyle = theme.textStyle) =>
+      inlineNodes(content, key, { ...theme, textStyle }, lineEnd - content.length, fades, collectImage, files);
     const fence = line.match(FENCE_RE);
     if (fence) {
       const marker = fence[1];
@@ -343,20 +381,20 @@ export function renderChatMarkdown(
 
     const heading = line.match(HEADING_RE);
     if (heading) {
-      const level = heading[1]!.length;
-      const nodes = tailNodes(heading[2] ?? "", `h${blockKey}`);
+      const fontSize = HEADING_SIZE[heading[1]!.length] ?? 14;
+      // Every piece of the heading carries this, as pieces of text carry their own style.
+      const headingStyle = {
+        ...theme.textStyle,
+        fontFamily: theme.headingFontFamily,
+        fontSize,
+        lineHeight: Math.round(fontSize * HEADING_LINE_HEIGHT),
+      };
+      const nodes = tailNodes(heading[2] ?? "", `h${blockKey}`, headingStyle);
       if (nodes.length > 0) blocks.push(
         <Text
           key={`h-${blockKey++}`}
-          style={[
-            theme.textStyle,
-            {
-              fontFamily: theme.headingFontFamily,
-              fontSize: HEADING_SIZE[level] ?? 14,
-              marginTop: index > 0 ? 6 : 0,
-              marginBottom: 2,
-            },
-          ]}
+          accessibilityRole="header"
+          style={[headingStyle, { marginTop: index > 0 ? 6 : 0, marginBottom: 2 }]}
         >
           {nodes}
         </Text>,
@@ -415,7 +453,7 @@ export function renderChatMarkdown(
     if (table) {
       const headerTheme = { ...theme, textStyle: { ...theme.textStyle, fontFamily: theme.boldFontFamily } };
       const rows = table.rows.map((row, rowIndex) => row.slice(0, table.alignment.length).map((cell) =>
-        tableCellNodes(cell, rowIndex === 0 ? headerTheme : theme, fades, collectImage),
+        tableCellNodes(cell, rowIndex === 0 ? headerTheme : theme, fades, collectImage, files),
       ));
       blocks.push(<ChatMarkdownTableBlock key={`table-${blockKey++}`} table={table} theme={theme} rows={rows} />);
       index = table.endLine;

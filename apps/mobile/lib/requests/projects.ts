@@ -21,6 +21,8 @@ const ProjectSummarySchema = z.object({
   kind: z.enum(["scratch", "github", "folder"]),
   updatedAt: z.string().optional(),
   archivedAt: z.string().optional(),
+  /** The project's folder on the computer. */
+  localPath: z.string().max(4_096).optional(),
   github: z.object({
     owner: z.string(),
     repo: z.string(),

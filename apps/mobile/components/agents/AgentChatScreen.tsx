@@ -3,6 +3,7 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
+import { OpenChatFileProvider, type OpenChatFile } from "@/components/chat/chat-files";
 import { Composer, type ComposerProps } from "@/components/chat/Composer";
 import { MessageList, type MessageListProps } from "@/components/chat/MessageList";
 import { UnsentMessageActionsProvider, type UnsentMessageActions } from "@/components/chat/unsent-message-actions";
@@ -33,6 +34,8 @@ export interface AgentChatScreenProps
   notice?: string | null;
   /** Newest first. */
   messages: TranscriptMessage[];
+  /** Opens a file a message links to. Such links are text when left out. */
+  openFile?: OpenChatFile | null;
   /** What a message that was not sent offers. Nothing is offered when left out. */
   unsentActions?: UnsentMessageActions | null;
   composer: Omit<ComposerProps, "keyboardOpen" | "placeholder" | "modelControl">;
@@ -52,6 +55,7 @@ export function AgentChatScreen({
   renderResults,
   renderComputerPhoto,
   footer,
+  openFile = null,
   unsentActions = null,
   composer,
 }: AgentChatScreenProps) {
@@ -101,14 +105,16 @@ export function AgentChatScreen({
       ) : (
         <>
           <UnsentMessageActionsProvider value={unsentActions}>
-            <MessageList
-              messages={messages}
-              chatId={chatId}
-              renderRequest={renderRequest}
-              renderResults={renderResults}
-              renderComputerPhoto={renderComputerPhoto}
-              footer={footer}
-            />
+            <OpenChatFileProvider value={openFile}>
+              <MessageList
+                messages={messages}
+                chatId={chatId}
+                renderRequest={renderRequest}
+                renderResults={renderResults}
+                renderComputerPhoto={renderComputerPhoto}
+                footer={footer}
+              />
+            </OpenChatFileProvider>
           </UnsentMessageActionsProvider>
           <Composer {...composer} placeholder={`Ask ${agent.name}…`} keyboardOpen={keyboardOpen} />
         </>

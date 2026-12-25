@@ -94,7 +94,7 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
     disabled: readOnly || chatId === null || !detail || activeChatRun(detail) !== undefined,
   });
 
-  const { messages:threadMessages, running, onStop, renderRequest, renderResults, renderComputerPhoto } = useChatThread({
+  const { messages:threadMessages, running, onStop, renderRequest, renderResults, renderComputerPhoto, openFile } = useChatThread({
     chatId,
     detail,
     gatewayUrl,
@@ -136,6 +136,7 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
     renderRequest,
     renderResults,
     renderComputerPhoto,
+    openFile,
     /** The found chat's messages are loading, could not be read, or are there. */
     chatState: chatLoadState({ chatId, loaded: Boolean(detail), failed: chatReadFailed, shownMessages: messages.length }),
     /** Reads the found chat again after it could not be read. */

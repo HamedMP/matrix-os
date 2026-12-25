@@ -10,10 +10,10 @@ import { flat } from "./ui-test-utils";
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 
-let mockPreview: { preview?: unknown; isPending: boolean } = { isPending: false };
-const mockUseComputerFilePreview = jest.fn((_path: string) => mockPreview);
-jest.mock("@/lib/queries/use-computer-file-preview", () => ({
-  useComputerFilePreview: (path: string) => mockUseComputerFilePreview(path),
+let mockPhoto: { photo?: unknown; isPending: boolean } = { isPending: false };
+const mockUseComputerPhoto = jest.fn((_path: string) => mockPhoto);
+jest.mock("@/lib/queries/use-computer-photo", () => ({
+  useComputerPhoto: (path: string) => mockUseComputerPhoto(path),
 }));
 
 const place = "temporary/desktop-chat/att_a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4-flowers.jpg";
@@ -25,14 +25,13 @@ const notes: TranscriptAttachment = { id: "n", label: "notes.txt", kind: "file",
 const fromComputer = (photo: ComputerPhotoRequest) => <ComputerPhoto {...photo} />;
 
 const computerCopy = {
-  kind: "image",
   uri: "https://app.matrix-os.com/vm/alice/files/temporary/desktop-chat/att_a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4-flowers.jpg",
   authorization: "Bearer clerk-token",
 };
 
 describe("a sent message's attachments", () => {
   beforeEach(() => {
-    mockPreview = { isPending: false, preview: computerCopy };
+    mockPhoto = { isPending: false, photo: computerCopy };
   });
 
   afterEach(() => {
@@ -72,13 +71,13 @@ describe("a sent message's attachments", () => {
     render(<UserMessage text="" attachments={[onPhone]} />);
 
     expect(screen.getByLabelText("flowers.jpg").props.source).toEqual({ uri: "file:///cache/flowers.jpg" });
-    expect(mockUseComputerFilePreview).not.toHaveBeenCalled();
+    expect(mockUseComputerPhoto).not.toHaveBeenCalled();
   });
 
   it("shows any other photo from the computer, signed in as the person", () => {
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
 
-    expect(mockUseComputerFilePreview).toHaveBeenCalledWith(place);
+    expect(mockUseComputerPhoto).toHaveBeenCalledWith(place);
     expect(screen.getByLabelText("flowers.jpg").props.source).toEqual({
       uri: computerCopy.uri,
       headers: { Authorization: "Bearer clerk-token" },
@@ -94,7 +93,7 @@ describe("a sent message's attachments", () => {
   });
 
   it("holds the photo's place while the computer's copy is being asked for", () => {
-    mockPreview = { isPending: true };
+    mockPhoto = { isPending: true };
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
 
     expect(flat(screen.getByTestId("message-photo-loading"))).toMatchObject({ width: 200, height: 200 });
@@ -115,12 +114,12 @@ describe("a sent message's attachments", () => {
   });
 
   it("names a photo it cannot show instead", () => {
-    mockPreview = { isPending: false, preview: undefined };
+    mockPhoto = { isPending: false, photo: undefined };
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
     expect(within(screen.getByTestId("message-file")).getByText("flowers.jpg")).toBeTruthy();
 
     cleanup();
-    mockPreview = { isPending: false, preview: computerCopy };
+    mockPhoto = { isPending: false, photo: computerCopy };
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
     fireEvent(screen.getByLabelText("flowers.jpg"), "error");
     expect(within(screen.getByTestId("message-file")).getByText("flowers.jpg")).toBeTruthy();
@@ -132,7 +131,7 @@ describe("a sent message's attachments", () => {
     fireEvent(screen.getByLabelText("flowers.jpg"), "error");
     expect(screen.getByTestId("message-file")).toBeTruthy();
 
-    mockPreview = { isPending: false, preview: { ...computerCopy, authorization: "Bearer refreshed-token" } };
+    mockPhoto = { isPending: false, photo: { ...computerCopy, authorization: "Bearer refreshed-token" } };
     view.rerender(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
 
     expect(screen.queryByTestId("message-file")).toBeNull();
@@ -149,21 +148,21 @@ describe("a sent message's attachments", () => {
     );
 
     expect(within(screen.getByTestId("message-file")).getByText("IMG_1.heic")).toBeTruthy();
-    expect(mockUseComputerFilePreview).not.toHaveBeenCalled();
+    expect(mockUseComputerPhoto).not.toHaveBeenCalled();
   });
 
   it("names a photo that the message gives no place for", () => {
     render(<UserMessage text="" attachments={[{ id: "x", label: "pasted.png", kind: "image" }]} renderComputerPhoto={fromComputer} />);
 
     expect(within(screen.getByTestId("message-file")).getByText("pasted.png")).toBeTruthy();
-    expect(mockUseComputerFilePreview).not.toHaveBeenCalled();
+    expect(mockUseComputerPhoto).not.toHaveBeenCalled();
   });
 
   it("names a photo on the computer where nothing is given to read the computer with", () => {
     render(<UserMessage text="" attachments={[onComputer]} />);
 
     expect(within(screen.getByTestId("message-file")).getByText("flowers.jpg")).toBeTruthy();
-    expect(mockUseComputerFilePreview).not.toHaveBeenCalled();
+    expect(mockUseComputerPhoto).not.toHaveBeenCalled();
   });
 
   it("hands a photo on the computer to what the screen gave it, with the size it is drawn at", () => {
@@ -182,7 +181,7 @@ describe("a sent message's attachments", () => {
     const chip = screen.getByTestId("message-file");
     expect(chip.props.accessibilityLabel).toBe("notes.txt");
     expect(within(chip).getByText("notes.txt")).toBeTruthy();
-    expect(mockUseComputerFilePreview).not.toHaveBeenCalled();
+    expect(mockUseComputerPhoto).not.toHaveBeenCalled();
   });
 
   it("shows a photo alone larger than photos side by side", () => {

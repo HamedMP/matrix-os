@@ -1,117 +1,153 @@
-import {
-  ActivityIndicator,
-  RefreshControl,
-  ScrollView,
-  Text as NativeText,
-  View,
-} from "react-native";
+import { Stack, useRouter } from "expo-router";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, RefreshControl, ScrollView, Text as NativeText, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Image } from "expo-image";
 import FileEmpty01Icon from "@hugeicons/core-free-icons/FileEmpty01Icon";
 
+import { EmptyState, Spacer, Text } from "@/components/ui";
+import type { MenuItem } from "@/components/ui/menu-items";
+import { MoreMenu } from "@/components/ui/MoreMenu";
 import { AnalyticsMask } from "@/lib/analytics";
+import type { ComputerFile } from "@/lib/computer-files";
+import { withRefreshTap } from "@/lib/haptics";
 import { useComputerFilePreview } from "@/lib/queries/use-computer-file-preview";
 import { motion } from "@/lib/theme-v2";
-import { EmptyState, Spacer, Text } from "@/components/ui";
-import { withRefreshTap } from "@/lib/haptics";
+import { showToast } from "@/lib/toast";
 import { usePullToRefresh } from "@/lib/use-pull-to-refresh";
 
-export function ComputerFilePreview({ name, path }: { name: string; path: string }) {
-  const { preview, isPending, isError, refresh } = useComputerFilePreview(path);
-  const pullToRefresh = usePullToRefresh(refresh);
+import { readFailureNotice, unavailableNotice } from "./file-notices";
+import { FileNotice } from "./FileNotice";
+import { MarkdownFile } from "./MarkdownFile";
+
+export function ComputerFilePreview({ name, file }: { name: string; file: ComputerFile }) {
+  const router = useRouter();
   const { theme } = useUnistyles();
-  const isImage = preview?.kind === "image";
-  const isTextWithContent = preview?.kind === "text" && preview.content.length > 0;
+  const { place, preview, isPending, failure, refresh } = useComputerFilePreview(file);
+  const shown = Boolean(preview);
+  const [imageFailed, setImageFailed] = useState(false);
+  const pullToRefresh = usePullToRefresh(async () => {
+    try {
+      await refresh();
+      setImageFailed(false);
+    } catch (error: unknown) {
+      // Without a preview the screen itself says so.
+      if (shown) showToast("Could not refresh this file.", "error");
+      throw error;
+    }
+  });
+  const [raw, setRaw] = useState(false);
+
+  // A link can name a folder. It has a screen of its own, which takes this one's place.
+  const folder = preview?.kind === "folder" && place ? place.path : null;
+  useEffect(() => {
+    if (folder !== null) router.replace({ pathname: "/file-browser/[...path]", params: { path: folder.split("/") } } as never);
+  }, [folder, router]);
+
+  const isMarkdown = preview?.kind === "markdown" && preview.content.trim().length > 0;
+  const menuItems = useMemo((): MenuItem[] => isMarkdown ? [{
+    key: "raw",
+    label: raw ? "Show formatted text" : "Show raw text",
+    systemImage: raw ? "doc.richtext" : "chevron.left.forwardslash.chevron.right",
+    onSelect: () => setRaw(!raw),
+  }] : [], [isMarkdown, raw]);
+  const menu = menuItems.length > 0 ? () => <MoreMenu label="File options" items={menuItems} /> : undefined;
+
+  const refreshControl = (
+    <RefreshControl
+      testID="file-preview-refresh-control"
+      refreshing={pullToRefresh.refreshing}
+      onRefresh={withRefreshTap(pullToRefresh.onRefresh)}
+      tintColor={theme.v2.appColors.ink}
+      colors={[theme.v2.appColors.ink]}
+      progressBackgroundColor={theme.v2.appColors.canvas}
+    />
+  );
+
+  const text = preview?.kind === "text" || preview?.kind === "markdown" ? preview.content : null;
+  const isImage = preview?.kind === "image" && !imageFailed;
+  // A picture is read by the view that shows it, which only says that it failed.
+  const problem = failure ?? (preview?.kind === "image" && imageFailed ? "refused" : null);
+  let content: ReactNode = null;
+  if (isPending || folder !== null) {
+    content = (
+      <View style={styles.centered}>
+        <ActivityIndicator color={theme.v2.appColors.ink} />
+        <Spacer size="md" />
+        <Text size="muted" tone="subtle">Loading preview…</Text>
+      </View>
+    );
+  } else if (problem) {
+    content = <FileNotice {...readFailureNotice("file", problem)} retrying={pullToRefresh.refreshing} onRetry={pullToRefresh.onRefresh} />;
+  } else if (preview?.kind === "unavailable") {
+    content = <FileNotice {...unavailableNotice(preview)} />;
+  } else if (isImage) {
+    content = (
+      <>
+        <Spacer size="lg" />
+        <Image
+          transition={motion.duration.fast}
+          accessibilityLabel={name}
+          source={{
+            uri: preview.uri,
+            headers: { Authorization: preview.authorization },
+            // The address stays the same when the picture is replaced.
+            cacheKey: `${preview.uri}#${preview.version}`,
+          }}
+          contentFit="contain"
+          onError={() => setImageFailed(true)}
+          style={styles.image}
+        />
+        <Spacer size="3xl" />
+      </>
+    );
+  } else if (text === "") {
+    content = (
+      <EmptyState
+        icon={FileEmpty01Icon}
+        message="this file is currently empty"
+        testID="empty-file-state"
+        iconTestID="empty-file-icon"
+      />
+    );
+  } else if (text !== null) {
+    content = (
+      <>
+        <Spacer size="lg" />
+        <ScrollView horizontal showsHorizontalScrollIndicator>
+          <NativeText testID="file-preview-text" selectable style={styles.code}>{text}</NativeText>
+        </ScrollView>
+        <Spacer size="3xl" />
+      </>
+    );
+  }
 
   return (
     <AnalyticsMask testID="file-preview-screen" style={styles.screen}>
-      <ScrollView
-        style={styles.viewport}
-        contentContainerStyle={[
-          styles.content,
-          isImage ? styles.imageContent : null,
-          isTextWithContent ? styles.textContent : null,
-        ]}
-        alwaysBounceVertical
-        maximumZoomScale={isImage ? 4 : 1}
-        minimumZoomScale={1}
-        refreshControl={(
-          <RefreshControl
-            testID="file-preview-refresh-control"
-            refreshing={pullToRefresh.refreshing}
-            onRefresh={withRefreshTap(pullToRefresh.onRefresh)}
-            tintColor={theme.v2.appColors.ink}
-            colors={[theme.v2.appColors.ink]}
-            progressBackgroundColor={theme.v2.appColors.canvas}
-          />
-        )}
-      >
-        {isPending ? (
-          <View style={styles.centered}>
-            <ActivityIndicator color={theme.v2.appColors.ink} />
-            <Spacer size="md" />
-            <Text size="muted" tone="subtle">Loading preview…</Text>
-          </View>
-        ) : null}
-
-        {isError ? (
-          <View style={styles.centered}>
-            <Text size="body" align="center">Preview unavailable.</Text>
-            <Spacer size="sm" />
-            <Text size="muted" tone="subtle" align="center">Try opening the file again.</Text>
-          </View>
-        ) : null}
-
-        {preview?.kind === "unpreviewable" ? (
-          <View style={styles.centered}>
-            <Text size="body" align="center">
-              {preview.reason === "too-large"
-                ? "This file is too large to preview."
-                : preview.reason === "binary"
-                  ? "This binary file cannot be previewed."
-                  : "This file cannot be previewed safely."}
-            </Text>
-          </View>
-        ) : null}
-
-        {preview?.kind === "image" ? (
-          <>
-            <Spacer size="lg" />
-            <Image
-              transition={motion.duration.fast}
-              accessibilityLabel={name}
-              source={{
-                uri: preview.uri,
-                headers: { Authorization: preview.authorization },
-              }}
-              contentFit="contain"
-              style={styles.image}
-            />
-            <Spacer size="3xl" />
-          </>
-        ) : null}
-
-        {preview?.kind === "text" && preview.content.length === 0 ? (
-          <EmptyState
-            icon={FileEmpty01Icon}
-            message="this file is currently empty"
-            testID="empty-file-state"
-            iconTestID="empty-file-icon"
-          />
-        ) : null}
-
-        {preview?.kind === "text" && preview.content.length > 0 ? (
-          <>
-            <Spacer size="lg" />
-            <ScrollView horizontal showsHorizontalScrollIndicator>
-              <NativeText testID="file-preview-text" selectable style={styles.code}>
-                {preview.content}
-              </NativeText>
-            </ScrollView>
-            <Spacer size="3xl" />
-          </>
-        ) : null}
-      </ScrollView>
+      <Stack.Screen
+        options={{
+          headerRight: menu,
+          unstable_headerRightItems: menu ? () => [{ type: "custom", element: menu(), hidesSharedBackground: true }] : undefined,
+        }}
+      />
+      {isMarkdown && !raw ? (
+        <MarkdownFile file={file} content={preview.content} refreshControl={refreshControl} />
+      ) : (
+        <ScrollView
+          style={styles.viewport}
+          contentContainerStyle={[
+            styles.content,
+            isImage ? styles.imageContent : null,
+            text ? styles.textContent : null,
+          ]}
+          alwaysBounceVertical
+          maximumZoomScale={isImage ? 4 : 1}
+          minimumZoomScale={1}
+          refreshControl={refreshControl}
+        >
+          {content}
+        </ScrollView>
+      )}
     </AnalyticsMask>
   );
 }
