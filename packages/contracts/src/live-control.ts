@@ -31,6 +31,10 @@ export const LIVE_CONTROL_LIMITS = {
   shellActionTimeoutMs: 3000,
   /** How long a client-run screen has to answer a read or a command. */
   clientScreenTimeoutMs: 8000,
+  /** Tabs listed in one reading, matching the Browser's own tab cap. */
+  tabsMax: 12,
+  /** App names a client may offer at the start of a session. */
+  appsMax: 80,
   idleTimeoutMs: 90_000,
   sessionMaxMs: 30 * 60_000,
 } as const;
@@ -46,6 +50,8 @@ const ElementIndex = z.number().int().min(0).max(LIVE_CONTROL_LIMITS.elementsMax
 const Label = z.string().min(1).max(LIVE_CONTROL_LIMITS.labelMax);
 const Reply = z.string().min(1).max(LIVE_CONTROL_LIMITS.replyMax);
 const Id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+/** A tab's number in the list the model was shown. Numbers are never reused within a session. */
+const TabNumber = z.number().int().min(1).max(999);
 const Key = z.string().regex(/^[a-z0-9]$/).or(z.enum(LIVE_CONTROL_NAMED_KEYS)).or(z.enum(LIVE_CONTROL_MODIFIER_KEYS));
 
 /** One planner line, parsed. Commands are the only thing a plan can do. */
@@ -57,6 +63,12 @@ export const LiveControlCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("scroll"), direction: z.enum(["up", "down"]), steps: z.number().int().min(1).max(LIVE_CONTROL_LIMITS.scrollStepsMax) }).strict(),
   z.object({ kind: z.literal("open"), target: Label }).strict(),
   z.object({ kind: z.literal("focus"), target: Label }).strict(),
+  // Tabs of the Matrix Browser. Only tabs the Browser opened for automation are listed or closed.
+  z.object({ kind: z.literal("tab_new"), target: Label.optional() }).strict(),
+  z.object({ kind: z.literal("tab_switch"), tab: TabNumber }).strict(),
+  z.object({ kind: z.literal("tab_close"), tab: z.union([TabNumber, z.enum(["current", "all"])]) }).strict(),
+  // Which of the two things a session can look at: the Browser's page or the Matrix desktop.
+  z.object({ kind: z.literal("show"), surface: z.enum(["page", "desktop"]) }).strict(),
   z.object({ kind: z.literal("wait"), ms: z.number().int().min(1).max(LIVE_CONTROL_LIMITS.waitMsMax) }).strict(),
   z.object({ kind: z.literal("look") }).strict(),
   z.object({ kind: z.literal("say"), text: Reply }).strict(),
@@ -82,6 +94,15 @@ export const LiveControlObservationSchema = z.object({
   id: Id,
   elements: z.array(LiveControlElementSchema).max(LIVE_CONTROL_LIMITS.elementsMax),
 }).strict();
+/** What a client that runs a screen itself sends back for one reading. */
+export const LiveControlClientReadingSchema = LiveControlObservationSchema.extend({
+  title: Label.optional(),
+  /** Visible text. Untrusted, like everything else on a screen. */
+  text: z.string().max(LIVE_CONTROL_LIMITS.screenTextMax).optional(),
+  /** Names of the buttons closest to the cursor: what Enter is most likely to trigger there. */
+  near: z.array(Label).max(12).optional(),
+}).strict();
+export type LiveControlClientReading = z.infer<typeof LiveControlClientReadingSchema>;
 export type LiveControlObservation = z.infer<typeof LiveControlObservationSchema>;
 
 export const LIVE_CONTROL_REVIEW_ACTIONS = ["send", "publish", "delete", "pay", "sign_out"] as const;
@@ -95,7 +116,7 @@ export const LIVE_CONTROL_SCREEN_FAILURES = ["screen_changed", "unsupported", "u
 export const LIVE_CONTROL_PHASES = ["connecting", "idle", "acting", "reviewing", "paused", "ended"] as const;
 export type LiveControlPhase = (typeof LIVE_CONTROL_PHASES)[number];
 /** The only error text a client ever receives. Details stay in gateway logs. */
-export const LIVE_CONTROL_ERROR_CODES = ["unavailable", "busy", "screen_changed", "refused", "review_timeout", "rate_limited", "invalid_frame", "internal"] as const;
+export const LIVE_CONTROL_ERROR_CODES = ["unavailable", "busy", "screen_changed", "refused", "review_timeout", "rate_limited", "invalid_frame", "internal", "owner_page"] as const;
 export type LiveControlErrorCode = (typeof LIVE_CONTROL_ERROR_CODES)[number];
 export const LIVE_CONTROL_END_REASONS = ["stopped", "superseded", "idle", "expired", "disconnected", "shutdown", "unavailable"] as const;
 export type LiveControlEndReason = (typeof LIVE_CONTROL_END_REASONS)[number];
@@ -104,7 +125,13 @@ export type LiveControlEndReason = (typeof LIVE_CONTROL_END_REASONS)[number];
 const AudioChunk = z.string().min(4).max(LIVE_CONTROL_LIMITS.audioChunkBase64Max).regex(/^[A-Za-z0-9+/]+={0,2}$/);
 
 export const LiveControlClientFrameSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("start"), screen: z.enum(LIVE_CONTROL_SCREENS), voiceReplies: z.boolean().optional() }).strict(),
+  z.object({
+    type: z.literal("start"), screen: z.enum(LIVE_CONTROL_SCREENS), voiceReplies: z.boolean().optional(),
+    /** This client can also read and operate its own Matrix desktop, beside the Matrix Browser. */
+    desktop: z.boolean().optional(),
+    /** Names of the apps this client can open by name. */
+    apps: z.array(Label).max(LIVE_CONTROL_LIMITS.appsMax).optional(),
+  }).strict(),
   z.object({ type: z.literal("audio"), data: AudioChunk }).strict(),
   z.object({ type: z.literal("text"), text: z.string().min(1).max(LIVE_CONTROL_LIMITS.requestTextMax) }).strict(),
   z.object({ type: z.literal("stop") }).strict(),
@@ -112,7 +139,7 @@ export const LiveControlClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("review.answer"), reviewId: Id, allow: z.boolean() }).strict(),
   z.object({ type: z.literal("shell.result"), actionId: Id, ok: z.boolean() }).strict(),
   // A client that runs the screen itself (the Mac) answers the brain's reads and commands with these.
-  z.object({ type: z.literal("screen.reading"), requestId: Id, reading: LiveControlObservationSchema.extend({ title: Label.optional() }).strict() }).strict(),
+  z.object({ type: z.literal("screen.reading"), requestId: Id, reading: LiveControlClientReadingSchema }).strict(),
   z.object({ type: z.literal("screen.result"), requestId: Id, ok: z.literal(true) }).strict(),
   z.object({ type: z.literal("screen.failed"), requestId: Id, code: z.enum(LIVE_CONTROL_SCREEN_FAILURES) }).strict(),
   z.object({ type: z.literal("ping") }).strict(),

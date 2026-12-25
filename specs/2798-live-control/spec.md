@@ -165,8 +165,9 @@ The model's command lines go through code that already exists and is tested:
 
 - **Grammar** (`command-lines.ts`): `click #N`, `type [#N] "text"`,
   `select #N "option"`, `press KEY[+KEY]`, `scroll up|down [N]`, `open`,
-  `focus`, `wait`, `look`, `say`, `done`, and the overlay lines. Anything else
-  is dropped; three bad lines end the call.
+  `focus`, `wait`, `look`, `say`, `done`, the tab lines (`new tab ["address"]`,
+  `tab N`, `close tab [N]`, `close all tabs`), `show page|desktop`, and the
+  overlay lines. Anything else is dropped; three bad lines end the call.
 - **Re-finding** (`element-match.ts`): before each command the screen is read
   again and the element with the same role and name, in the same place among
   its twins, is used. No match ends the call with `screen_changed` and the
@@ -182,8 +183,9 @@ The model's command lines go through code that already exists and is tested:
 
 | Screen | Observe | Act |
 | --- | --- | --- |
-| Matrix Browser | Element list, with ticked and disabled state, from the shared-browser broker's `snapshot`; a small picture from the broker's `capture` on the same run | Broker `click`, `type`, `select`, `navigate`, `tab_new`, `tab_switch`, plus `press`, `scroll`, `insert_text` (written, Live Control runs only) |
-| Matrix apps and windows | The shell's window and app list | `open` and `focus`, sent to the client and confirmed by it within 3 s |
+| Matrix Browser | Element list, with ticked and disabled state, from the shared-browser broker's `snapshot`; a small picture from the broker's `capture` on the same run; the Browser's automation tabs from `tabs` | Broker `click`, `type`, `select`, `navigate`, `tab_new`, `tab_switch`, plus `press`, `scroll`, `insert_text`, `tab_close` (written, Live Control runs only) |
+| Matrix desktop (written, Web Canvas and Web Desktop) | The client reads its own page: visible controls by role, name and tick state, and the text of the window in use. Never a field's contents. | The client clicks, types, chooses and presses keys through the page's own controls |
+| Matrix apps by name | App names the client offers when the session starts, plus the apps installed on the computer | `open` and `focus`, sent to the client and confirmed by it within 3 s |
 | The owner's Mac (step 2) | Electron Desktop: the accessibility list of the app the owner picked, with ticked and disabled state, read by a helper the trusted core runs. No picture yet. | The same helper: accessibility actions first so the owner's pointer stays free, events posted to that app second |
 
 The Mac screen is run by the owner's client. The gateway asks over the session
@@ -195,6 +197,27 @@ model never picks it, and it is fixed for the session.
 The Matrix Browser adapter holds a broker run of kind `live_control`, so the
 single-writer rule, Pause, Take over, Stop and the agent cursor all apply, and
 a Chat agent and Live Control cannot drive Chrome together.
+
+**Page and desktop in one session.** A client that can read its own Matrix
+desktop says so when the session starts (`start.desktop`). The session then
+looks at one of two things at a time: the Browser's page or the desktop
+(`combined-screen.ts`). `open "address"` and the tab lines show the page;
+`open "app"`, `focus "app"` and `show desktop` show the desktop. Every screen
+description says which one it is, and a command runs only on the part its
+reading came from. Going back to the page also asks the client to bring the
+Browser forward.
+
+**The desktop screen** (`packages/ui/src/live-control/dom-screen.ts`) never
+lists or drives a terminal, where typed text would run as commands, nor Live
+Control's own bar, nor anything a host marks `data-live-control="off"`. Pages
+inside app frames are not reachable from the shell's page and are not listed.
+Sending a Chat message goes through the same review as any other send.
+
+**Tabs.** The model sees the tabs the Browser opened for automation, numbered;
+a number keeps meaning the same tab for the whole session. It can open, switch
+and close those. Closing is new to the Browser: `tab_close` is accepted from a
+`live_control` run only, and only for a tab the Browser itself opened. Tabs
+the owner opened by hand are never listed and never closed.
 
 ### Owner control
 
@@ -304,6 +327,9 @@ Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
   never sent to a client; a value that cannot be a key is ignored.
 - **Limits**: one live session per owner, a new one ends the old; 30 text
   requests a minute.
+- **App names from the client** (`start.apps`, at most 80, 180 characters
+  each) are labels shown to the model as data on one line; they are matched
+  against, never executed.
 - **A screen the client runs** is the owner's own, but its answers are still
   data. Readings pass the same schema as browser readings (names, roles, tick
   state; no field contents), commands still pass the grammar, element
@@ -338,6 +364,12 @@ Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
 | Another Chat controls Chrome | `error { code: "busy" }`. |
 | Owner takes over mid-command | The broker interrupts; the queue is dropped; phase `paused`. |
 | A command's result was lost | Treated as uncertain; never replayed; the screen is read again. |
+| A page does not load | The Browser reports this the way it reports losing Chrome, and waits for Stop. The adapter stops its own run and claims the Browser again, the model is told the page did not load, and the session carries on. No screen error is shown. |
+| The page cannot be read (browser error page, a browser's own page) | The reading says so and has no elements; only an address or a tab line can run on it. |
+| An address the Browser will not open | The model is told that address cannot be opened. |
+| The Browser hands the page to the owner (a sign-in, a human check, a page that starts a web worker or another part the Browser will not automate) | The Browser's own agents wait for the owner. A live session does not: it gives up the waiting action, the reading says the owner has the page, and the owner is told once in the bar. Only an address or a tab line runs there. An address opens in a new tab under a new run, so the page is never attached again; the owner can also finish the page and press Resume agent. If the Browser ends the run over the same page a second time, the adapter claims the Browser again. |
+| The owner takes the Browser themselves | The reading says so and nothing runs, an address included, until they press Resume agent. |
+| The screen stays unreachable | The owner is told once; later attempts tell the model to stop and say so, with no repeated notice. |
 | Client disconnects | The session ends at once: the model connection closes and the browser run is released, so nothing listens or acts unattended. Reconnecting starts a new session. |
 | Gateway restarts | Sessions are memory-only and end. |
 
@@ -355,9 +387,9 @@ Phases: `connecting`, `idle`, `acting`, `reviewing`, `paused`, `ended`.
 
 | Surface | UI | Behavior | State/recovery | Automated tests | Real evidence |
 | --- | --- | --- | --- | --- | --- |
-| Web Canvas | bar, review card, settings | step 1 | session ends with the socket; start again | written | needed |
-| Web Desktop | same shared components | step 1 | same | written | needed |
-| Electron Desktop | same; Talk shortcut; app picker for the Mac screen | steps 1 and 2 | same | written | needed |
+| Web Canvas | bar, review card, settings | step 1; page and desktop | session ends with the socket; start again | written | needed |
+| Web Desktop | same shared components | step 1; page and desktop | same | written | needed |
+| Electron Desktop | same; Talk shortcut; app picker for the Mac screen | steps 1 and 2; page only | same | written | needed |
 | Web Mobile | N/A | N/A | N/A | N/A | N/A |
 | Native Mobile | N/A | N/A | N/A | N/A | N/A |
 
@@ -368,7 +400,10 @@ the Mac screen needs Electron Desktop. The shared UI lives in
 Known gaps on Electron Desktop, both from native app views painting above the
 renderer: the open bar holds an overlay lease, so the embedded Matrix Browser
 is hidden while the bar is open; a floating always-on-top bar window is the
-fix and is not written. Opening a Matrix app by name works for the Browser only.
+fix and is not written. Opening a Matrix app by name works for the Browser only,
+and the desktop screen is not offered there: apps are native views outside the
+renderer's page, so the shared page reader cannot see them. Operating Matrix
+apps on Electron Desktop needs a reader in the trusted core and is not written.
 
 ## Acceptance
 
@@ -441,3 +476,8 @@ OpenAI Realtime as a second adapter follows the stack.
 12. **The Mac screen has no picture**, so the model sees names and tick state
     only. The spikes found pictures cut repeated steps; expect more of those
     on the Mac until capture is added.
+13. **Pages with web workers are the owner's.** The Browser hands any page
+    that starts a worker to the owner, by its own safety rule. Human checks do
+    this, and so do many large web apps, so Live Control cannot read or act on
+    them; it can only leave them. Seen on 2026-12-17 with a bot check. Lifting
+    it is a change to the Browser, not to Live Control.
