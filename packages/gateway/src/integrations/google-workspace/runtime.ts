@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
+import { timingSafeStringEquals } from "../../security/timing-safe.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
 import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type GoogleWorkspaceOAuth } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
@@ -71,7 +72,7 @@ export function createGoogleWorkspaceRuntime(options: {
     const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(current.encrypted, owner, key));
     // A competing refresh can advance the revision of the same provider grant.
     if (!saved && (current.revision === row.revision || current.subject !== row.subject
-      || currentCredential.clientId !== credential.clientId || currentCredential.refreshToken !== credential.refreshToken
+      || currentCredential.clientId !== credential.clientId || !timingSafeStringEquals(currentCredential.refreshToken, credential.refreshToken)
       || currentCredential.expiresAt <= now())) {
       throw new GoogleWorkspaceOAuthError("unavailable");
     }

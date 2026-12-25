@@ -5,7 +5,7 @@ import { GOOGLE_WORKSPACE_SERVICES, isGoogleWorkspaceService, isWorkspaceAccount
 export const RECONNECT_SERVICES: readonly string[] = ["gmail", ...GOOGLE_WORKSPACE_SERVICES];
 export const WORKSPACE_RECONNECT = { error: "Reconnect this account in Matrix to continue." };
 
-type LegacyPolicy = Pick<GoogleWorkspaceRuntime, "legacyRetired">;
+type LegacyPolicy = Pick<GoogleWorkspaceRuntime, "legacyRetired" | "eligible">;
 type Connection = { id: string; service: string; pipedream_account_id: string; account_label: string };
 
 export async function retiredWorkspaceServices(runtime: LegacyPolicy | undefined, owner: string): Promise<readonly string[]> {
@@ -24,7 +24,13 @@ export async function filterRetiredWorkspaceConnections<T extends Connection>(ru
       && (label === undefined || row.account_label === label));
     if (pinned) rows = [pinned];
   }
-  if (!retired) return { rows, retired, reconnect: false };
+  if (!retired) {
+    // A disabled native grant must not mask a usable legacy default. Never redirect a saved choice.
+    const native = (row: T) => row.service === service && isWorkspaceAccountId(row.pipedream_account_id);
+    const selectable = !label && !connectionId && rows.some(native) && !await runtime?.eligible(owner, service)
+      ? rows.filter(row => !native(row)) : rows;
+    return { rows: selectable, retired, reconnect: false };
+  }
   if (label && !connectionId && resolveIntegrationConnection(rows, service, label).kind === "ambiguous") {
     return { rows, retired, reconnect: false };
   }

@@ -90,22 +90,82 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     expect((await send("/read-call", "POST", read)).status).toBe(409);
     expect((await send("/call", "POST", read)).status).toBe(409);
     expect(proxyGet).not.toHaveBeenCalled();
+    expect(await (await send("/sync?service=google_drive", "POST")).json()).toMatchObject({
+      synced: 0, services: [{ id: old.id, status: "reconnect_required" }],
+    });
+    expect(listAccounts).not.toHaveBeenCalled();
     expect(await (await send("/sync", "POST")).json()).toMatchObject({ synced: 0 });
+    expect(listAccounts).toHaveBeenCalledTimes(1);
     expect(await (await routes.request("/")).json()).toMatchObject([{ id: old.id, status: "reconnect_required" }]);
     expect((await send(`/${old.id}`, "DELETE")).status).toBe(200);
     expect(revokeAccount).toHaveBeenCalledWith("apn_old_drive");
   });
 
+  async function connectDrive(workspace: ReturnType<typeof createGoogleWorkspaceRuntime>, subject: string) {
+    const state = new URL(await workspace.start(owner, "google_drive", "Work")).searchParams.get("state")!;
+    const { proof } = await workspace.authorize(owner, state);
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: subject + "-token", refresh_token: subject + "-refresh",
+      expires_in: 3600, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
+    fetcher.mockResolvedValueOnce(Response.json({ sub: subject, email: subject + "@example.test", email_verified: true }));
+    return (await workspace.complete(state, proof, "provider-code"))!.connection;
+  }
+
+  it("leaves the owner's active Drive grant untouched when a disconnect cannot claim the lease", async () => {
+    const { routes, workspace } = fixture();
+    const account = await connectDrive(workspace, "first");
+    const grant = () => db.googleWorkspaceStore!.getGrant(owner, "google_drive", account.id);
+    const before = await grant();
+    await db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() + interval '30 seconds' WHERE connection_id = $1", [account.id]);
+    fetcher.mockClear();
+    expect((await routes.request(`/${account.id}`, { method: "DELETE" })).status).toBe(503);
+    expect(await db.getConnectedService(account.id)).toEqual(account);
+    expect(await grant()).toEqual(before);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("stops advertising a fenced Drive account after a failed revoke and lets its owner retry", async () => {
+    const { routes, workspace } = fixture();
+    const first = await connectDrive(workspace, "first");
+    const second = await connectDrive(workspace, "second");
+    const remove = () => routes.request(`/${first.id}`, { method: "DELETE" });
+    const status = () => routes.request(`/${first.id}/status`);
+    fetcher.mockClear().mockResolvedValueOnce(Response.json({ error: "server_error" }, { status: 503 }));
+    expect((await remove()).status).toBe(502);
+    expect.soft(await (await status()).json()).toMatchObject({ id: first.id, status: "expired" });
+    expect.soft(await (await routes.request("/")).json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first.id, status: "reconnect_required" }),
+      expect.objectContaining({ id: second.id, status: "active" }),
+    ]));
+    expect.soft((await db.listConnectedServices(owner)).map(row => row.id)).toEqual([second.id]);
+    const pending = await db.googleWorkspaceStore!.getGrant(owner, "google_drive", first.id);
+    expect(pending?.revoking).toBe(true);
+    const reconnect = (userId: string) => db.googleWorkspaceStore!.connect({
+      owner: userId, service: "google_drive", subject: "first", email: "first@example.test", label: "Replacement",
+      scopes: [GOOGLE_DRIVE_SCOPE], encrypt: () => "replacement",
+    });
+    await expect(reconnect(owner)).rejects.toThrow();
+    await expect(reconnect(other)).rejects.toThrow();
+    expect(await db.googleWorkspaceStore!.getGrant(owner, "google_drive", first.id)).toEqual(pending);
+    expect(await db.listConnectedServices(other)).toEqual([]);
+    await expect(workspace.execute(owner, first, { actionId: "list_files" })).rejects.toMatchObject({ code: "consent_required" });
+    expect((await remove()).status).toBe(503);
+    activeUser = other;
+    expect((await status()).status).toBe(403);
+    expect((await remove()).status).toBe(403);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    activeUser = owner;
+    await db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until = now() - interval '1 second' WHERE connection_id = $1", [first.id]);
+    fetcher.mockResolvedValueOnce(new Response(null));
+    expect((await remove()).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await db.getConnectedService(first.id)).toBeNull();
+    expect(await (await routes.request("/")).json()).toMatchObject([{ id: second.id, status: "active" }]);
+  });
+
   it("never redirects a saved Drive label when the first of two accounts expires", async () => {
     const { routes, workspace } = fixture();
-    const connect = async (subject: string) => {
-      const state = new URL(await workspace.start(owner, "google_drive", "Work")).searchParams.get("state")!;
-      const { proof } = await workspace.authorize(owner, state);
-      fetcher.mockResolvedValueOnce(Response.json({ access_token: subject + "-token", refresh_token: subject + "-refresh",
-        expires_in: 3600, token_type: "Bearer", scope: `openid email ${GOOGLE_DRIVE_SCOPE}` }));
-      fetcher.mockResolvedValueOnce(Response.json({ sub: subject, email: subject + "@example.test", email_verified: true }));
-      return (await workspace.complete(state, proof, "provider-code"))!.connection;
-    };
+    const connect = (subject: string) => connectDrive(workspace, subject);
     const request = (write: boolean, connectionId?: string) => routes.request(write ? "/call" : "/read-call", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
         service: "google_drive", label: "Work", connectionId, action: write ? "share_file" : "list_files",
@@ -168,6 +228,12 @@ describe("Google Drive Connect Apps without Pipedream", () => {
     expect.soft((await list(connection.id)).ok, "rollback Matrix").toBe(false);
     expect.soft((await share(connection.id)).ok, "rollback write").toBe(false);
     expect.soft(proxyGet).toHaveBeenCalledTimes(1);
+    const implicit = await routes.request("/call", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ service: "google_drive", action: "list_files", params: {} }),
+    });
+    expect.soft(implicit.status, "implicit rollback uses the remaining legacy account").toBe(200);
+    expect.soft(proxyGet).toHaveBeenCalledTimes(2);
     expect(fetcher).not.toHaveBeenCalled();
     enabled = true;
     retire = true;

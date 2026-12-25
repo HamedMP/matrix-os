@@ -124,11 +124,19 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     },
     async beginRevoke(owner: string, id: string, revision: string) {
       const claimRevision = randomUUID();
-      const result = await sql`UPDATE matrix_google_workspace_credentials
-        SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
-        WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision}
-          AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(db);
-      return result.rows.length === 1 ? claimRevision : null;
+      return db.transaction().execute(async tx => {
+        const result = await sql<{ service: GoogleWorkspaceService }>`UPDATE matrix_google_workspace_credentials
+          SET revoking=TRUE, revision=${claimRevision}, revoke_lease_until=clock_timestamp() + interval '30 seconds'
+          WHERE connection_id=${id} AND user_id=${owner} AND revision=${revision}
+            AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING service`.execute(tx);
+        const claim = result.rows[0];
+        if (!claim) return null;
+        // A failed provider revoke leaves this grant fenced until the owner retries disconnect.
+        await tx.updateTable("connected_services").set({ status: "expired" })
+          .where("id", "=", id).where("user_id", "=", owner).where("service", "=", claim.service)
+          .where("pipedream_account_id", "=", googleWorkspaceAccountId(id)).where("status", "=", "active").execute();
+        return claimRevision;
+      });
     },
     async remove(owner: string, id: string, revision: string) {
       return db.transaction().execute(async tx => {

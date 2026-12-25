@@ -497,7 +497,8 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
       const skipLegacyGmail = await isLegacyGmailRetired?.(uid);
       // A scoped refresh after cutover must not query the owner's legacy inventory.
       // A global sync still reconciles services that have not migrated.
-      if (serviceId === "gmail" && skipLegacyGmail) {
+      if ((serviceId === "gmail" && skipLegacyGmail)
+        || (serviceId && isGoogleWorkspaceService(serviceId) && await googleWorkspace?.legacyRetired(uid, serviceId))) {
         return c.json({ synced: 0, services: await connectedAccounts(uid) });
       }
       const externalId = await getOrCreateExternalId(uid);
