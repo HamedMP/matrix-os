@@ -91,6 +91,7 @@ export default function AgentChatRoute() {
         renderComputerPhoto={thread.renderComputerPhoto}
         footer={thread.footer}
         unsentActions={thread.unsentActions}
+        queued={thread.queued}
         composer={thread.composer}
       />
       <AgentDetailsSheet

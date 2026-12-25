@@ -32,6 +32,7 @@ jest.mock("@/lib/queries/use-agents", () => mockRoute.agentsModule());
 const mockMarkRead = jest.fn();
 jest.mock("@/lib/queries/use-mark-chat-read", () => ({ useMarkChatRead: (...args: unknown[]) => mockMarkRead(...args) }));
 jest.mock("@/lib/queries/use-agent-statuses", () => mockRoute.agentStatusesModule());
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => mockRoute.chatDetailModule());
 jest.mock("@/lib/queries/use-bot-chat", () => mockRoute.botChatModule());
 jest.mock("@/lib/queries/use-chat-provider-catalog", () => ({
@@ -204,11 +205,11 @@ describe("agent chat route", () => {
       }), expect.anything());
     });
 
-    it("turns send into stop while a turn runs, and stop cancels that run", () => {
+    it("offers stop beside send while a turn runs, and stop cancels that run", () => {
       state.detail = chatDetail({ runs: [runningRun] });
       render(<AgentChatRoute />);
 
-      expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
       fireEvent.press(screen.getByRole("button", { name: "Stop" }));
 
       expect(shell.cancelRun).toHaveBeenCalledWith({ chatId: "chat_research", runId: "run_live" });

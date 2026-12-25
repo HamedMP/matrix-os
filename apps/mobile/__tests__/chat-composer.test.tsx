@@ -306,6 +306,61 @@ describe("Composer", () => {
     expect(screen.getByRole("button", { name: "Stop" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
+  it.each(["queue", "steer"] as const)("holds both ways of sending during a run while one is on its way: %s", (sending) => {
+    renderComposer({ running: true, draft: "Only trains", canSend: false, sending, duringRun: { onSteer: jest.fn(), canSteer: false } });
+
+    const states = ["Send message", "Steer now"].map((name) => screen.getByRole("button", { name }).props.accessibilityState);
+    expect(states.map((state) => state.disabled)).toEqual([true, true]);
+    expect(states.map((state) => Boolean(state.busy))).toEqual([sending === "queue", sending === "steer"]);
+  });
+
+  describe("editing a queued message", () => {
+    const editing = { id: "qturn_one", hasAttachments: false, canSave: true, saving: false, onSave: jest.fn(), onCancel: jest.fn() };
+
+    it("saves or cancels in place of sending, and hides what belongs to the draft", () => {
+      const onStop = jest.fn();
+      const { onSend } = renderComposer({
+        draft: "Find a hostel", editing, running: true, onStop, canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
+        addControl: <Text>Add</Text>, modelControl: <Text>Model</Text>, onRemoveAttachment: jest.fn(),
+        attachments: [{ id: "att_1", uri: "file:///map.png", name: "map.png", mimeType: "image/png", kind: "image", sizeBytes: 3 }],
+        attachmentNotice: "The selected model cannot read photos.",
+      });
+
+      expect(screen.getByText("Editing a queued message")).toBeTruthy();
+      expect(screen.getByLabelText("Queued message").props.value).toBe("Find a hostel");
+      for (const hidden of ["Add", "Model", "The selected model cannot read photos.", "Sends when the agent finishes"]) {
+        expect(screen.queryByText(hidden)).toBeNull();
+      }
+      expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+      expect(screen.queryByLabelText(/map\.png/)).toBeNull();
+      fireEvent.press(screen.getByRole("button", { name: "Save" }));
+      fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+      expect(editing.onSave).toHaveBeenCalledTimes(1);
+      expect(editing.onCancel).toHaveBeenCalledTimes(1);
+      expect(onSend).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    });
+
+    // Android leaves the keyboard open without a field behind it, and what is typed is lost.
+    it.each([true, false])("gives the cursor back to the draft when the keyboard is open (%s)", (keyboardOpen) => {
+      const props = renderComposer({ keyboardOpen });
+      expect(screen.getByLabelText("Message Matrix").props.autoFocus).toBe(false);
+
+      screen.rerender(<Composer {...props} editing={editing} />);
+      screen.rerender(<Composer {...props} />);
+
+      expect(screen.getByLabelText("Message Matrix").props.autoFocus).toBe(keyboardOpen);
+    });
+
+    it("says that attachments stay, and holds both buttons while saving", () => {
+      renderComposer({ draft: "Find a hostel", editing: { ...editing, hasAttachments: true, canSave: false, saving: true } });
+
+      expect(screen.getByText("Editing a queued message. Its attachments stay.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+      expect(screen.getByRole("button", { name: "Cancel" }).props.accessibilityState).toMatchObject({ disabled: true });
+    });
+  });
+
   describe("dictation", () => {
     function speechOf(overrides: Partial<ComposerSpeech> = {}): ComposerSpeech {
       return {
@@ -329,6 +384,17 @@ describe("Composer", () => {
         .getAllByRole("button")
         .map((button) => button.props.accessibilityLabel);
     }
+
+    it("holds sending during a run until dictation has finished", () => {
+      renderComposer({
+        running: true, draft: "Only trains", canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
+        speech: speechOf({ phase: "transcribing" }),
+      });
+
+      for (const name of ["Send message", "Steer now"]) {
+        expect(screen.getByRole("button", { name }).props.accessibilityState).toMatchObject({ disabled: true });
+      }
+    });
 
     it("has no microphone where a screen gives it no dictation", () => {
       renderComposer({ draft: "Ship it", canSend: true });

@@ -15,11 +15,12 @@ const RELAYOUT_NUDGE = 0.01;
  * After such a change this lays it out once more, through a style difference
  * no one can see.
  *
- * Returns the handler to give the input's `onChangeText` and the extra
- * minimum height to add to its style.
+ * Returns the handler to give the input's `onChangeText`, the extra minimum
+ * height to add to its style, and the text in the input now, which on a busy
+ * phone is ahead of `text`.
  */
 export function useInputRelayout(text: string, onChangeText: (text: string) => void) {
-  // The last text the person typed, so their own typing is not laid out twice.
+  // What the input holds, so the person's own typing is not laid out twice.
   const typed = useRef(text);
   const [passes, setPasses] = useState(0);
 
@@ -37,5 +38,5 @@ export function useInputRelayout(text: string, onChangeText: (text: string) => v
     onChangeText(next);
   }, [onChangeText]);
 
-  return { handleChangeText, minHeightNudge: passes % 2 === 0 ? 0 : RELAYOUT_NUDGE };
+  return { handleChangeText, typed, minHeightNudge: passes % 2 === 0 ? 0 : RELAYOUT_NUDGE };
 }

@@ -3,7 +3,7 @@ import { useAuth } from "@clerk/clerk-expo";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
-import { attachmentsTitle, chatAttachmentPart, type ComposerAttachment } from "@/lib/chat-attachments";
+import { attachmentsTitle, chatAttachmentPart, type ChatAttachmentReference, type ComposerAttachment } from "@/lib/chat-attachments";
 import {
   admitChatTurn,
   canonicalChatTitle,
@@ -51,13 +51,29 @@ interface SendChatMessageInput {
 const NO_ATTACHMENTS: readonly ComposerAttachment[] = [];
 
 /**
+ * The message parts that name these attachments on the computer. Throws when
+ * one cannot be sent there, before anything of it leaves the phone.
+ */
+export function attachmentParts(
+  attachments: readonly ComposerAttachment[], gatewayUrl: string, userId: string | null | undefined,
+): ChatAttachmentReference[] {
+  if (attachments.some(({ matrixSource }) => matrixSource
+    && (matrixSource.gatewayUrl !== gatewayUrl || matrixSource.userId !== userId))) {
+    throw new Error("Choose the Matrix file again on this computer.");
+  }
+  const parts = attachments.flatMap((attachment) => chatAttachmentPart(attachment) ?? []);
+  if (parts.length !== attachments.length) throw new Error("Attachment cannot be sent.");
+  return parts;
+}
+
+/**
  * Uploads a message's attachments and resolves to the places of those this
  * call put on the computer. An attachment found already in place came from an
  * earlier try, whose turn the computer may have admitted, so it is not among
  * them and is never removed. When an upload fails, the ones this call did put
  * there are removed again: no message names them.
  */
-async function uploadAttachments(
+export async function uploadAttachments(
   token: RequestToken,
   gatewayUrl: string,
   attachments: readonly ComposerAttachment[],
@@ -106,15 +122,7 @@ export function useSendChatMessage() {
       const computer = await fetchActiveComputer(token);
       if (!computer) throw new Error("Computer unavailable.");
       const gatewayUrl = `${HOSTED_GATEWAY_URL}${computer.gatewayPath}`;
-      if (attachments.some(({ matrixSource }) => matrixSource
-        && (matrixSource.gatewayUrl !== gatewayUrl || matrixSource.userId !== userId))) {
-        throw new Error("Choose the Matrix file again on this computer.");
-      }
-
-      // Decided before anything is uploaded, so an attachment the computer
-      // could not be told about never leaves the phone.
-      const attachmentParts = attachments.map(chatAttachmentPart);
-      if (attachmentParts.some((part) => part === null)) throw new Error("Attachment cannot be sent.");
+      const references = attachmentParts(attachments, gatewayUrl, userId);
       // Uploaded before the chat is created, so a failed upload leaves no
       // empty chat behind.
       const newUploads = await uploadAttachments(getToken, gatewayUrl, attachments);
@@ -157,7 +165,7 @@ export function useSendChatMessage() {
           baseRevision: revision,
           parts: [
             ...(text ? [{ type: "text" as const, text }] : []),
-            ...attachmentParts.flatMap((part) => (part ? [part] : [])),
+            ...references,
           ],
           selection,
           interactionMode,

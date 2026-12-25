@@ -41,6 +41,7 @@ jest.mock("@clerk/clerk-expo", () => ({
 jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 jest.mock("@/lib/use-session-token-warmup", () => ({ useSessionTokenWarmup: () => jest.fn() }));
 jest.mock("@/lib/use-shell-navigation", () => ({ useOpenSidePanel: () => jest.fn() }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({ useCanonicalChatDetail: (chatId: string | null) => ({
   detail: chatId ? mockDetails[chatId] : null,
   computer: { handle: "fixture", runtimeSlot: "primary", gatewayPath: "/vm/fixture" },
@@ -75,7 +76,7 @@ jest.mock("@/components/chat/ChatScreenView", () => {
   return { ChatScreenView: ({ composer }: import("../components/chat/ChatScreenView").ChatScreenViewProps) => (
     <Row>
       <TextInput accessibilityLabel="Test message" value={composer.draft} onChangeText={composer.onChangeDraft} />
-      <Button accessibilityRole="button" accessibilityLabel="Send" disabled={!composer.canSend} onPress={composer.onSend} />
+      <Button accessibilityRole="button" accessibilityLabel="Send" disabled={!composer.canSend} onPress={() => composer.onSend(composer.draft)} />
       {composer.modelControl}
     </Row>
   ) };

@@ -110,6 +110,21 @@ describe("MessageList", () => {
     expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
   });
 
+  it("shows a message steered from this phone wherever the person was reading, and one from elsewhere without moving", () => {
+    const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
+    const earlier = [{ ...reply, isRunning: true }, question];
+    const steered = message({ id: "msg_steered", role: "user", text: "Only trains", isRunning: true });
+    const view = render(<MessageList messages={earlier} chatId="chat_1" />);
+    fireEvent(screen.UNSAFE_getByType(ScrollView), "scrollBeginDrag", { nativeEvent: { contentOffset: { x: 0, y: 120 } } });
+    view.rerender(<MessageList messages={[steered, ...earlier]} chatId="chat_1" />);
+    expect(scrollToOffset).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...steered, steeredHere: true }, ...earlier]} chatId="chat_1" />);
+    expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+    // The reply above it still grows, and must not push it out of view.
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toBeUndefined();
+  });
+
   it("positions the opening when a completed reply replaces a working placeholder", () => {
     const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
     const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };

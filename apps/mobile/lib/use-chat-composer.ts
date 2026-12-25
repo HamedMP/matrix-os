@@ -1,5 +1,5 @@
 import type { CanonicalChatDetailResponse, CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import {
   isOptimisticMessageDelivered,
@@ -44,7 +44,7 @@ const NEW_CHAT_DRAFT_KEY = chatDraftKey(null);
 const NO_ATTACHMENTS: readonly ComposerAttachment[] = [];
 
 /** The interaction and permission modes a turn is sent in. */
-interface TurnModes {
+export interface TurnModes {
   interactionMode: string;
   permissionMode: string;
 }
@@ -54,7 +54,7 @@ interface TurnModes {
  * message already, and answers a send under its keys only when it is the same
  * request, so sending it again goes with these, not with what is chosen now.
  */
-interface SentWith {
+export interface SentWith {
   selection: CanonicalChatModelSelection;
   turnModes: TurnModes;
 }
@@ -190,6 +190,18 @@ function returnToComposer(state: ComposerState, message: PendingMessage): Compos
     attachments: writeAttachmentDraft(state.attachments, draftKey, appendAttachments(restorableAttachments(state, message), added)),
     failed: rememberFailed(state.failed, message, false),
   };
+}
+
+/** How long an input may go on reporting words that were just taken out of it. */
+const LATE_INPUT_MS = 500;
+
+/**
+ * What is left of a draft once `sent` has gone out of it: nothing, or what was
+ * typed after it meanwhile. A draft whose words were changed is kept whole.
+ */
+function draftAfter(draft: string, sent: string): string {
+  const typed = draft.trimStart();
+  return sent && typed.startsWith(sent) ? typed.slice(sent.length).trimStart() : draft;
 }
 
 /** Adds a message on its way, dropping the oldest delivered ones beyond the limit. Messages not sent are kept. */
@@ -344,9 +356,15 @@ export function useChatComposer({
   const { epoch, navigation, matrixGeneration } = state;
   const draftKey = chatDraftKey(activeChatId);
   const draft = state.drafts[draftKey] ?? "";
+  // An input that a key is pressed in as its text is replaced keeps the old text, and reports it with that key.
+  const takenOut = useRef<{ draftKey: string; text: string; until: number } | null>(null);
   const setDraft = useCallback((text: string) => {
+    const taken = takenOut.current;
+    const typed = taken?.draftKey === draftKey && Date.now() < taken.until ? draftAfter(text, taken.text) : text;
+    if (taken && typed !== text) taken.until = Date.now() + LATE_INPUT_MS;
     setState((current) => {
-      const drafts = writeChatDraft(current.drafts, draftKey, text);
+      const isLate = typed.startsWith(current.drafts[draftKey] ?? "");
+      const drafts = writeChatDraft(current.drafts, draftKey, isLate ? typed : text);
       return drafts === current.drafts ? current : { ...current, drafts };
     });
   }, [draftKey]);
@@ -396,7 +414,8 @@ export function useChatComposer({
   // One send at a time: the composer stays editable while a send is in
   // flight, and a second one would go out against the same stale revision
   // -- or, from a draft, create a second chat.
-  const sendHeldBack = disabled || !selection || !turnModes || isSending;
+  const sendUnready = !selection || !turnModes || isSending;
+  const sendHeldBack = disabled || sendUnready;
 
   const dispatch = useCallback((outgoing: Outgoing, fromComposer: boolean) => {
     if (!selection || !turnModes || attachmentErrorIn(outgoing.attachments)) return;
@@ -492,33 +511,56 @@ export function useChatComposer({
 
   // The computer would refuse a turn whose attachments the model does not
   // read, after the phone had uploaded the files.
-  const canSend = !sendHeldBack && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
+  const sendable = !sendUnready && (draft.trim().length > 0 || attachments.length > 0) && attachmentError === null;
+  const canSend = sendable && !disabled;
 
-  const send = useCallback(() => {
-    if (!canSend) return;
-    const trimmed = draft.trim();
-    // Reuse the idempotency keys of a failed send whose text went back to the
-    // composer when the same text is sent again in the same chat -- if the
-    // first attempt's admission succeeded server-side but its response was
-    // lost, retrying with fresh IDs would create a second chat and run (and
-    // bill) the prompt again. A new chat retried under a different project is
-    // not the same send: its creation key would bring back the chat made in
-    // the old project. Nor is the same text with other attachments: the
-    // computer would answer the retried request as the message it first
-    // admitted.
-    const retried = state.failed.find((failed) => (
-      failed.chatId === activeChatId && failed.projectId === projectId && failed.text === trimmed
-      && sameAttachments(failed.attachments, attachments)
-    ));
+  // A failed send whose text went back to the composer keeps its idempotency
+  // keys when the same message is sent again in the same chat: if it was
+  // admitted and only the response was lost, fresh IDs would create a second
+  // chat and run (and bill) the prompt again. Under another project, or with
+  // other attachments, it is not the same send, and the old keys would bring
+  // back the first chat or message.
+  const sentBefore = useCallback((text: string) => state.failed.find((failed) => (
+    failed.chatId === activeChatId && failed.projectId === projectId && failed.text === text
+    && sameAttachments(failed.attachments, attachments)
+  )), [state.failed, activeChatId, projectId, attachments]);
+
+  /** `typed` is what the input holds at the tap: a busy phone can take the tap before it has drawn the last keys. */
+  const send = useCallback((typed: string = draft) => {
+    const text = typed.trim();
+    if (!canSend || (!text && attachments.length === 0)) return;
+    const before = sentBefore(text);
     dispatch({
-      text: trimmed,
+      text,
       attachments,
       projectId,
-      chatRequestId: retried?.chatRequestId ?? canonicalChatRequestId(),
-      turnRequestId: retried?.turnRequestId ?? canonicalChatRequestId(),
-      sentWith: retried?.sentWith,
+      chatRequestId: before?.chatRequestId ?? canonicalChatRequestId(),
+      turnRequestId: before?.turnRequestId ?? canonicalChatRequestId(),
+      sentWith: before?.sentWith,
     }, true);
-  }, [canSend, draft, attachments, activeChatId, projectId, state.failed, dispatch]);
+  }, [canSend, draft, attachments, projectId, sentBefore, dispatch]);
+
+  /** Takes a message the computer has accepted out of a chat's composer. What was typed or added after it stays. */
+  const takeAccepted = useCallback((chatId: string, accepted: {
+    text: string; attachments: readonly ComposerAttachment[]; turnRequestId: string;
+  }) => {
+    const key = chatDraftKey(chatId);
+    takenOut.current = { draftKey: key, text: accepted.text, until: Date.now() + LATE_INPUT_MS };
+    setState((current) => {
+      if (current.epoch !== epoch) return current;
+      const sentIds = new Set(accepted.attachments.map((attachment) => attachment.id));
+      return {
+        ...current,
+        drafts: writeChatDraft(current.drafts, key, draftAfter(current.drafts[key] ?? "", accepted.text)),
+        attachments: writeAttachmentDraft(current.attachments, key,
+          readAttachmentDraft(current.attachments, key).filter((attachment) => !sentIds.has(attachment.id))),
+        sentAttachments: rememberSentAttachments(current.sentAttachments, accepted.attachments),
+        failed: current.failed.filter((failed) => (
+          failed.turnRequestId !== accepted.turnRequestId && (failed.held || failed.chatId !== chatId)
+        )),
+      };
+    });
+  }, [epoch]);
 
   /** Re-evaluate failures against the current selection, including its funding options. */
   const retryErrorIn = useCallback((message: PendingMessage) => (
@@ -588,6 +630,11 @@ export function useChatComposer({
     canSend,
     send,
     isSending,
+    /** As `canSend`, whatever `disabled` says: what is in the composer could go into the queue or a working run. */
+    sendable,
+    /** The failed send that sending this text with what is attached would repeat. It keeps that one's ids. */
+    sentBefore,
+    takeAccepted,
     /**
      * Sent messages to show in the chat on screen until the server's copies
      * arrive, oldest first. Those that were not sent are marked `failed`, with

@@ -4,7 +4,6 @@ import type { TextInputInstance } from "react-native";
 
 import { ModelPicker } from "@/components/ModelPicker";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
-import { chatDraftKey } from "@/lib/chat-drafts";
 import { useMarkChatRead } from "@/lib/queries/use-mark-chat-read";
 import { useComposerSpeech } from "@/lib/speech/use-composer-speech";
 import { useSessionTokenWarmup } from "@/lib/use-session-token-warmup";
@@ -13,6 +12,7 @@ import { useOpenSidePanel } from "@/lib/use-shell-navigation";
 import { useActiveChat } from "./active-chat";
 import { ChatScreenView } from "./ChatScreenView";
 import { chatLoadState, chatScreenTitle, composerPlaceholder } from "./chat-screen-state";
+import { chatQueueProps, composerInput } from "./chat-queue-props";
 import { CHAT_SUGGESTIONS } from "./chat-suggestions";
 import { composerAddProps } from "./composer-add";
 import { ModelTrigger } from "./ModelTrigger";
@@ -41,11 +41,11 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     routineOriginEligible,
     connected: isConnected, activeChatId, detail, refresh, chatReadFailed, reloadChat, chatUnread, chats, gatewayUrl,
     catalog, directBot, providerCatalogChecking, selection, chooseSelection, permissionMode, choosePermissionMode,
-    attachmentKinds, composer,
+    attachmentKinds, composer, queue,
   } = useActiveChat();
   const {
     draft, setDraft, attachments, addAttachments, removeAttachment, attachmentRoom, unreadableAttachments, attachmentNotice, matrixAttachmentScope,
-    sentAttachments, canSend: composerCanSend, send, isSending, optimisticMessages, retrySend, editUnsent,
+    sentAttachments, isSending, optimisticMessages, retrySend, editUnsent,
   } = composer;
   const unsentActions = useMemo(() => ({ onRetry: retrySend, onEdit: editUnsent }), [retrySend, editUnsent]);
   // A chat read here stops showing as Completed in the chat lists, as on Desktop.
@@ -58,9 +58,10 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     refresh,
     optimisticMessages,
     sentAttachments,
+    steeredId: queue.steeredId,
   });
   const busy = isSending || running;
-  const canSend = composerCanSend && isConnected;
+  const { queued, composer: sendProps } = chatQueueProps(queue, { enabled: isConnected });
   const chatState = chatLoadState({
     chatId: activeChatId,
     loaded: !chatUnread,
@@ -90,12 +91,8 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     warmSessionToken();
   }, [setDraft, warmSessionToken]);
 
-  const speech = useComposerSpeech({
-    draftKey: chatDraftKey(activeChatId),
-    draft,
-    onChangeDraft: handleDraftChange,
-    enabled: isConnected,
-  });
+  const { draftKey, ...input } = composerInput(queue, { chatId: activeChatId, draft, onChangeDraft: handleDraftChange });
+  const speech = useComposerSpeech({ draftKey, ...input, enabled: isConnected });
 
   // Web and desktop put a starter in the composer rather than sending it.
   const handleSuggestionPress = useCallback((suggestion: string) => {
@@ -136,15 +133,14 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
       chatState={chatState}
       onReloadChat={reloadChat}
       unsentActions={unsentActions}
+      queued={queued}
       composer={{
         inputRef,
-        draft,
-        onChangeDraft: handleDraftChange,
+        ...input,
         placeholder: composerPlaceholder({ connected: isConnected, chatOpen: activeChatId !== null }),
         editable: isConnected,
         onFocus: warmSessionToken,
-        canSend,
-        onSend: send,
+        ...sendProps,
         running: busy,
         onStop,
         speech,

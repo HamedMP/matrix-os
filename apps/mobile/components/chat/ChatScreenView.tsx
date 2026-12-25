@@ -14,6 +14,7 @@ import type { ChatLoadState } from "./chat-screen-state";
 import { Composer, type ComposerProps } from "./Composer";
 import { chatHomeExit } from "./message-motion";
 import { MessageList, type MessageListProps } from "./MessageList";
+import { QueuedMessages, type QueuedMessagesProps } from "./QueuedMessages";
 import { UnsentMessageActionsProvider, type UnsentMessageActions } from "./unsent-message-actions";
 
 type RenderMessageList = (slots?: Pick<MessageListProps, "renderAfterMessage" | "earlier" | "footer">) => ReactNode;
@@ -44,6 +45,8 @@ export interface ChatScreenViewProps
   unsentActions?: UnsentMessageActions | null;
   /** Optionally composes the ready message list with screen-owned timeline content. */
   renderThread?: (renderMessageList: RenderMessageList) => ReactNode;
+  /** The messages waiting for their turn, above the composer. */
+  queued?: QueuedMessagesProps;
   composer: Omit<ComposerProps, "keyboardOpen">;
 }
 
@@ -66,6 +69,7 @@ export function ChatScreenView({
   chatState = "ready",
   onReloadChat,
   unsentActions = null,
+  queued,
   composer,
   renderThread,
 }: ChatScreenViewProps) {
@@ -112,6 +116,7 @@ export function ChatScreenView({
           {renderThread ? renderThread(renderMessageList) : renderMessageList()}
         </UnsentMessageActionsProvider>
       )}
+      {queued ? <QueuedMessages {...queued} keyboardOpen={keyboardOpen} /> : null}
       <Composer {...composer} keyboardOpen={keyboardOpen} />
     </KeyboardAvoidingView>
   );

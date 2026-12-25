@@ -61,6 +61,7 @@ jest.mock("@/lib/canonical-chat-session-context", () => ({
     bindDraftChatId: jest.fn(),
   }),
 }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({
     detail: mockDetail,
@@ -144,7 +145,7 @@ function reply(text: string) {
 
 const finishedRun = { id: "run_done", turnId: "cturn_1", status: "completed", selection: { model: "sonnet" },
   createdAt: "2026-09-09T00:00:00.000Z", startedAt: "2026-09-09T00:00:00.000Z", completedAt: "2026-09-09T00:00:04.000Z" };
-const runningRun = { id: "run_live", turnId: "cturn_2", status: "running", selection: { model: "sonnet" },
+const runningRun = { id: "run_live", turnId: "cturn_2", status: "running", capabilitySnapshot: { steering: "none" }, selection: { model: "sonnet" },
   createdAt: "2026-09-09T00:01:00.000Z", startedAt: "2026-09-09T00:01:00.000Z" };
 
 function openChat(overrides: Record<string, unknown> = {}) {
@@ -571,11 +572,11 @@ describe("chat screen: open chat", () => {
     expect(screen.queryByRole("button", { name: CHAT_SUGGESTIONS[0] })).toBeNull();
   });
 
-  it("turns send into stop while a turn runs, and stop cancels that run", () => {
+  it("offers stop beside send while a turn runs, and stop cancels that run", () => {
     openChat({ runs: [finishedRun, runningRun] });
     render(<ChatScreen />);
 
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
     fireEvent.press(screen.getByRole("button", { name: "Stop" }));
 
     expect(mockCancelRun).toHaveBeenCalledTimes(1);
@@ -600,7 +601,7 @@ describe("chat screen: open chat", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("goes back to send once the run has finished", () => {
+  it("takes stop away once the run has finished", () => {
     openChat({ runs: [runningRun] });
     const view = render(<ChatScreen />);
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();

@@ -93,7 +93,7 @@ export function chatDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
-export const runningRun = { id: "run_live", turnId: "cturn_2", status: "running", selection: { model: "auto" },
+export const runningRun = { id: "run_live", turnId: "cturn_2", status: "running", capabilitySnapshot: { steering: "none" }, selection: { model: "auto" },
   createdAt: "2026-09-09T00:01:00.000Z", startedAt: "2026-09-09T00:01:00.000Z" };
 
 /** Reads the chat's detail again. */

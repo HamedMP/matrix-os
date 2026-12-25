@@ -3,6 +3,8 @@ import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
 import AppleIcon from "@hugeicons/core-free-icons/AppleIcon";
 import Archive02Icon from "@hugeicons/core-free-icons/Archive02Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
+import ArrowMoveDownRightIcon from "@hugeicons/core-free-icons/ArrowMoveDownRightIcon";
+import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowLeft02Icon from "@hugeicons/core-free-icons/ArrowLeft02Icon";
 import ArrowReloadHorizontalIcon from "@hugeicons/core-free-icons/ArrowReloadHorizontalIcon";
@@ -92,6 +94,9 @@ describe("role icons", () => {
       ShareIcon: Share08Icon,
       CopyIcon: Copy01Icon,
       ArchiveIcon: Archive02Icon,
+      MoveUpIcon: ArrowUp01Icon,
+      MoveDownIcon: ArrowDown01Icon,
+      SteerIcon: ArrowMoveDownRightIcon,
       DeleteIcon: Delete02Icon,
       AndroidBackIcon: ArrowLeft02Icon,
       AppleLogoIcon: AppleIcon,
@@ -114,8 +119,8 @@ describe("role icons", () => {
     });
   });
 
-  it("exports nothing but the 55 roles", () => {
-    expect(Object.keys(icons)).toHaveLength(55);
+  it("exports nothing but the 58 roles", () => {
+    expect(Object.keys(icons)).toHaveLength(58);
     for (const icon of Object.values(icons)) {
       expect(Array.isArray(icon)).toBe(true);
     }

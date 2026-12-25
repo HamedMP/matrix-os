@@ -45,6 +45,8 @@ interface ChatThreadInput {
   optimisticMessages: readonly OptimisticMessage[];
   /** Where attachments sent from this screen still are on the phone. */
   sentAttachments?: SentAttachmentUris;
+  /** The message last steered from this phone. */
+  steeredId: string | undefined;
 }
 
 /**
@@ -60,6 +62,7 @@ export function useChatThread({
   refresh,
   optimisticMessages,
   sentAttachments = NOTHING_SENT,
+  steeredId,
 }: ChatThreadInput) {
   const router = useRouter();
   const {selectChat}=useCanonicalChatSession();
@@ -83,11 +86,12 @@ export function useChatThread({
   }, [refresh]);
 
   const messages = useMemo(() => {
-    const transcript = withLocalAttachments(buildTranscript(detail), sentAttachments);
+    const transcript = withLocalAttachments(buildTranscript(detail), sentAttachments)
+      .map((message) => (message.id === steeredId ? { ...message, steeredHere: true } : message));
     if (optimisticMessages.length === 0) return transcript;
     // Newest first, as the message list takes them.
     return [...optimisticMessages.map(optimisticTranscriptMessage).reverse(), ...transcript];
-  }, [detail, optimisticMessages, sentAttachments]);
+  }, [detail, optimisticMessages, sentAttachments, steeredId]);
 
   const activeRunId = activeChatRun(detail)?.id;
   // A message on its way starts a turn after the failed one, which is then no

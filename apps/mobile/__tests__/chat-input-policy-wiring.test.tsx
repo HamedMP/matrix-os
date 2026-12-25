@@ -17,6 +17,7 @@ jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ isSignedIn: true, user
 jest.mock("@/lib/canonical-chat-session-context", () => ({
   useCanonicalChatSession: () => ({ activeChatId: "chat_a", selectionOverride: mockSelection, selectedProjectId: null }),
 }));
+jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-chats-mock") as typeof import("./queued-chats-mock")).queuedChatsModule());
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({
     detail: {
@@ -73,7 +74,7 @@ it("agent chat exposes the same actionable notice and preserves editable attachm
   act(() => { result.current.composer.onChangeDraft("Agent draft"); addControl.props.onAdd([photo]); });
   expect(result.current.composer.attachmentNotice).toBe("Images for this Matrix AI source must total 1 MiB or less.");
   expect(result.current.composer.canSend).toBe(false);
-  act(() => result.current.composer.onSend());
+  act(() => result.current.composer.onSend("Agent draft"));
   expect(mockMutate).not.toHaveBeenCalled();
   expect(result.current.composer.draft).toBe("Agent draft");
   expect(result.current.composer.attachments).toEqual([photo]);
@@ -82,6 +83,6 @@ it("agent chat exposes the same actionable notice and preserves editable attachm
   rerender({});
   expect(result.current.composer.attachmentNotice).toBeNull();
   expect(result.current.composer.canSend).toBe(true);
-  act(() => result.current.composer.onSend());
+  act(() => result.current.composer.onSend("Agent draft"));
   expect(mockMutate).toHaveBeenCalledWith(expect.objectContaining({ selection: mockSelection, attachments: [photo] }), expect.anything());
 });

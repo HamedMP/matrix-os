@@ -73,6 +73,8 @@ export interface TranscriptMessage {
    * message read from the computer.
    */
   delivery?: "sending" | "failed";
+  /** The last message steered from this phone. */
+  steeredHere?: boolean;
   /** A message that was not sent cannot be sent again as it is, as when the chosen model does not read what is attached. */
   retryBlocked?: boolean;
 }

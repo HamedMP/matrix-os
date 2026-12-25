@@ -5,6 +5,7 @@ import { StyleSheet } from "react-native-unistyles";
 
 import { Composer, type ComposerProps } from "@/components/chat/Composer";
 import { MessageList, type MessageListProps } from "@/components/chat/MessageList";
+import { QueuedMessages, type QueuedMessagesProps } from "@/components/chat/QueuedMessages";
 import { UnsentMessageActionsProvider, type UnsentMessageActions } from "@/components/chat/unsent-message-actions";
 import { ChatMessagesSkeleton } from "@/components/chat/ChatLoadState";
 import { AgentMascot, BackIcon, Button, InfoIcon, TopBar, TopBarButton } from "@/components/ui";
@@ -35,6 +36,8 @@ export interface AgentChatScreenProps
   messages: TranscriptMessage[];
   /** What a message that was not sent offers. Nothing is offered when left out. */
   unsentActions?: UnsentMessageActions | null;
+  /** The messages waiting for their turn, above the composer. */
+  queued?: QueuedMessagesProps;
   composer: Omit<ComposerProps, "keyboardOpen" | "placeholder" | "modelControl">;
 }
 
@@ -53,6 +56,7 @@ export function AgentChatScreen({
   renderComputerPhoto,
   footer,
   unsentActions = null,
+  queued,
   composer,
 }: AgentChatScreenProps) {
   const insets = useSafeAreaInsets();
@@ -110,6 +114,7 @@ export function AgentChatScreen({
               footer={footer}
             />
           </UnsentMessageActionsProvider>
+          {queued ? <QueuedMessages {...queued} keyboardOpen={keyboardOpen} /> : null}
           <Composer {...composer} placeholder={`Ask ${agent.name}…`} keyboardOpen={keyboardOpen} />
         </>
       )}
