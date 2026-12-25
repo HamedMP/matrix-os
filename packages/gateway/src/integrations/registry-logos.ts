@@ -4,7 +4,7 @@ import { INTEGRATION_VENDOR_LOGOS } from "@matrix-os/contracts";
 // Keep these available even when authenticated catalog enrichment is unavailable.
 export const INTEGRATION_LOGOS: Readonly<Record<string, string>> = {
   ...INTEGRATION_VENDOR_LOGOS,
-  "airtable": "https://pipedream.com/s.v0/app_XBxhAl/logo/96",
+  "airtable": "https://static.airtable.com/images/favicon/favicon-32x32.png",
   "asana": "https://asana.com/favicon.ico",
   "box": "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
   "clickup": "https://pipedream.com/s.v0/app_1NohVg/logo/96",
