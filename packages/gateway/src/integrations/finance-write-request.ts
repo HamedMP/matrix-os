@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import { FINANCE_WRITE_ACTIONS } from "./finance-writes.js";
 import { createBoundedIntegrationProxy, withinIntegrationDeadline, type BoundedIntegrationProxyOptions } from "./bounded-proxy-transport.js";
 import { NUMERIC_ID, UUID } from "./catalog-fields.js";
+import { encodeStripeForm } from "./stripe-connect-apps/form.js";
 
 export class FinanceWriteError extends Error {
   constructor() { super("The customer profile change could not be confirmed"); this.name = "FinanceWriteError"; }
@@ -40,12 +41,7 @@ export function createBoundedFinanceAction(options: Omit<BoundedIntegrationProxy
       const mapped = api.mapBody!(params);
       let body: string; let contentType: "application/json" | "application/x-www-form-urlencoded";
       if (input.serviceId === "stripe") {
-        const form = new URLSearchParams();
-        for (const [key, value] of Object.entries(mapped)) {
-          if (key === "metadata") for (const [metaKey, metaValue] of Object.entries(value as Record<string, string>)) form.set(`metadata[${metaKey}]`, metaValue);
-          else form.set(key, String(value));
-        }
-        body = form.toString(); contentType = "application/x-www-form-urlencoded";
+        body = encodeStripeForm(mapped); contentType = "application/x-www-form-urlencoded";
       } else { body = JSON.stringify(mapped); contentType = "application/json"; }
       return await withinIntegrationDeadline(() => proxy({ ...identity, url, method: api.method, body, contentType, ...(tenantId ? { tenantId } : {}) }, signal), signal);
     } catch (error: unknown) {
