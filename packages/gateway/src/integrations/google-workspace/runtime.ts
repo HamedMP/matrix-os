@@ -38,7 +38,7 @@ export interface GoogleWorkspaceProvider {
 
 export function createGoogleWorkspaceRuntime(options: {
   store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
-  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; browserOrigin: string;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; jiraEncryptionKey?: Buffer; notionEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -48,7 +48,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, jira: options.jiraEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey, jira: options.jiraEncryptionKey, notion: options.notionEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => timingSafeEqual(key, other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -139,14 +139,14 @@ export function createGoogleWorkspaceRuntime(options: {
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "discord" || service === "github" || service === "jira") && (!("subject" in credential) || credential.subject !== row.subject)) {
+    if ((service === "slack" || service === "discord" || service === "github" || service === "jira" || service === "notion") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
     if (row.identityPending && !provider.oauth.validateRefreshed) throw new GoogleWorkspaceOAuthError("consent_required");
     const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
     if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
-    const rotating = service === "linear" || service === "discord" || service === "jira" || (service === "github" && "refreshToken" in credential);
+    const rotating = service === "linear" || service === "discord" || service === "jira" || service === "notion" || (service === "github" && "refreshToken" in credential);
     const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
     if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);

@@ -92,7 +92,7 @@ export function createLinearOAuth(options: {
   }
 
   function refresh(previous: WorkspaceCredentials, caller?: AbortSignal, checkpoint?: RotationCheckpoint) {
-    if (!("refreshToken" in previous) || previous.clientId !== clientId) {
+    if (!("expiresAt" in previous) || previous.clientId !== clientId) {
       checkpoint?.declined();
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
@@ -116,7 +116,7 @@ export function createLinearOAuth(options: {
     refresh,
     refreshLinear: refresh,
     async revoke(credentials: WorkspaceCredentials, caller?: AbortSignal) {
-      if (!("refreshToken" in credentials) || credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
+      if (!("expiresAt" in credentials) || credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = linearDeadline(caller);
       const response = await post(revokeEndpoint, { token: credentials.refreshToken, token_type_hint: "refresh_token" }, signal);
       if (response.status === 200) {
