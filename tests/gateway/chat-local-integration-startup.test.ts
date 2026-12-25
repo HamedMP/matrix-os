@@ -53,10 +53,20 @@ describe("production local Chat integration wiring", () => {
   it("maps an authenticated platform UUID only through its existing owner row", async () => {
     const f = await fixture(rowId);
     try {
-      expect((await f.app.request("/api/integrations", { headers: f.headers })).status).toBe(200);
+      f.db.listConnectedServices.mockResolvedValueOnce([{
+        id: "expired-gmail", user_id: rowId, service: "gmail", account_label: "Work", status: "expired",
+        pipedream_account_id: "gmail_33333333-3333-4333-8333-333333333333", scopes: [],
+      }]);
+      const response = await f.app.request("/api/integrations", { headers: f.headers });
+      expect(response.status).toBe(200);
       expect(f.db.getUserByClerkId).toHaveBeenCalledWith(rowId);
       expect(f.db.getUserById).toHaveBeenCalledWith(rowId);
-      expect(f.db.listConnectedServices).toHaveBeenCalledWith(rowId);
+      expect(f.db.listConnectedServices).toHaveBeenCalledExactlyOnceWith(rowId, {
+        includeExpiredFor: expect.arrayContaining(["gmail"]),
+      });
+      const accounts = await response.json();
+      expect(accounts).toMatchObject([{ id: "expired-gmail", service: "gmail", status: "reconnect_required" }]);
+      expect(accounts[0]).not.toHaveProperty("pipedream_account_id");
     } finally { f.registry.close(); }
   });
 

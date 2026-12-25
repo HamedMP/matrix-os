@@ -15,6 +15,7 @@ describe("Gmail Pipedream attempt receipts", () => {
   let pipedream: PipedreamConnectClient;
   let issued: Array<{ token: string; webhookUri: string; scope?: string }>;
   let eligible: boolean;
+  let retired: boolean;
   const inspectAccount = vi.fn();
   let admit = vi.fn(async (_input: unknown, persist: () => Promise<void>) => persist());
   const metadata = { id: "apn_work", externalUserId: "pd_owner", app: "gmail", healthy: true, dead: false };
@@ -30,7 +31,7 @@ describe("Gmail Pipedream attempt receipts", () => {
       await db.migrate();
     }
     owner = (await db.createUser({ clerkId: "attempt-owner", handle: "attemptowner", displayName: "Owner", email: "owner@example.invalid", containerId: "attempt-owner", pipedreamExternalId: "pd_owner" })).id;
-    issued = []; eligible = true; inspectAccount.mockReset(); inspectAccount.mockResolvedValue(metadata);
+    issued = []; eligible = true; retired = false; inspectAccount.mockReset(); inspectAccount.mockResolvedValue(metadata);
     admit = vi.fn(async (_input, persist) => persist());
     pipedream = { inspectAccount, revokeAccount: vi.fn(async () => { inspectAccount.mockResolvedValue({ ...metadata, healthy: false, dead: true }); }),
       createConnectToken: vi.fn(async (_id, options) => {
@@ -42,7 +43,7 @@ describe("Gmail Pipedream attempt receipts", () => {
     } as unknown as PipedreamConnectClient;
     app = createIntegrationRoutes({ db, pipedream, webhookSecret: "legacy-test-secret", resolveUserId: async () => owner,
       verifiedConnectedWebhook: (input, persist) => admit(input, persist), nativeGmailEligible: async () => eligible,
-      pipedreamGmailAttempts: { callbackUrl, environment: "production" } });
+      pipedreamGmailAttempts: { callbackUrl, environment: "production" }, isLegacyGmailRetired: async () => retired });
   });
   afterEach(async () => { await db.destroy(); vi.restoreAllMocks(); });
   async function start(label?: string) {
@@ -66,6 +67,17 @@ describe("Gmail Pipedream attempt receipts", () => {
     }) });
   }
   const status = async (id: string) => (await app.request("/gmail/pipedream/attempts/" + id));
+  it("fails a signed pending receipt when the owner's Gmail cutover begins", async () => {
+    const attempt = await start();
+    retired = true;
+
+    expect((await callback(0)).status).toBe(200);
+    expect(await (await status(attempt.attemptId)).json()).toEqual({ status: "failed" });
+    expect(inspectAccount).not.toHaveBeenCalled();
+    expect(pipedream.revokeAccount).not.toHaveBeenCalled();
+    expect(await db.listConnectedServices(owner!)).toEqual([]);
+  });
+
   it.each(['production', 'gmail-pilot'] as const)('enforces the exact %s callback through receipt and legacy factories', async nativeMobileTarget => {
     for (const receipts of [false, true]) {
       const router = createIntegrationRoutes({ db, pipedream, nativeMobileTarget, webhookSecret: 'test', resolveUserId: async () => owner,

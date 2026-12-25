@@ -19,6 +19,8 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 
 /** Every platform flag key. Add a key here to adopt a new flag. Values never carry secrets or limits. */
 export const PLATFORM_FEATURE_FLAGS = {
+  /** Stops legacy Gmail execution for eligible owners in the Matrix OAuth pilot. */
+  gmailLegacyConnectorRetired: 'gmail-legacy-connector-retired',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates creating and accepting preview Slack owner-mention summary proofs. */

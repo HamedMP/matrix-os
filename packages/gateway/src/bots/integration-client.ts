@@ -183,13 +183,19 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
   }
 
   return {
-    /** The owner's active connected accounts. */
-    async inventory(ownerId: string, signal?: AbortSignal): Promise<BotIntegrationConnection[]> {
+    /** The owner's active accounts, optionally scoped to an app's requested binding. */
+    async inventory(ownerId: string, signal?: AbortSignal, selection?: { service: string; label?: string }): Promise<BotIntegrationConnection[]> {
       return send(ownerId, { method: "GET", path: "/" }, LIST_TIMEOUT_MS, async (response, bounded) => {
         const rows = InventorySchema.safeParse(await readJson(response, MAX_LIST_BYTES, bounded));
         if (!rows.success) throw new BotIntegrationError("unavailable");
-        return rows.data.filter((row) => row.status === "active")
-          .map((row) => ({ connectionId: row.id, service: row.service, label: row.account_label, email: row.account_email ?? null }));
+        const matches = selection ? rows.data.filter(row => row.service === selection.service
+          && (selection.label === undefined || row.account_label === selection.label)) : rows.data;
+        const active = matches.filter(row => row.status === "active");
+        // An app's saved label must not silently move to another account during retirement.
+        if (selection?.label && active.length > 0 && matches.some(row => row.status === "reconnect_required")) {
+          throw new BotIntegrationError("ambiguous");
+        }
+        return active.map(row => ({ connectionId: row.id, service: row.service, label: row.account_label, email: row.account_email ?? null }));
       }, signal);
     },
     /** Owner-authenticated catalog, narrowed by the current server projection. */
