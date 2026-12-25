@@ -1,3 +1,4 @@
+import { tabSessionName } from "./engine-routing-adapter.js";
 import { SafeDisplayStringSchema, TerminalRefSchema, type TerminalRef, type TerminalTab } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { TerminalRuntimeError } from "./errors.js";
@@ -62,12 +63,12 @@ export async function archiveEndedTerminalTab(
     || terminalTabIncarnation(tab) !== input.expectedIncarnation) throw new TerminalRuntimeError("conflict");
   if (!zellij.findTabByInternalNameReadOnly) throw new TerminalRuntimeError("unavailable");
   // Only a successful authoritative inventory may establish absence. Query errors propagate safely.
-  const found = await zellij.findTabByInternalNameReadOnly(workspace.zellijSessionName, tab.zellijTabName,
+  const found = await zellij.findTabByInternalNameReadOnly(tabSessionName(workspace, tab), tab.zellijTabName,
     { tabId: tab.zellijTabId, paneId: tab.zellijPaneId });
   if (found) {
     if (found.tabId !== tab.zellijTabId || found.paneId !== tab.zellijPaneId) throw new TerminalRuntimeError("conflict");
     if (!zellij.getCommandState || await zellij.getCommandState(
-      workspace.zellijSessionName, found.tabId, found.paneId,
+      tabSessionName(workspace, tab), found.tabId, found.paneId,
     ) !== "exited") throw new TerminalRuntimeError("unavailable");
   }
   // The store revalidates identity and revision and claims the destination in its serialized write.
