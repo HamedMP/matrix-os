@@ -14,6 +14,7 @@ import { DesktopNotificationOpenSchema, DesktopNotificationSessionSchema, Deskto
 import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
 import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
+import { LIVE_CONTROL_INVOKE } from "./live-control-ipc";
 import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat-import-ipc";
 import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
 import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
@@ -178,6 +179,7 @@ export const INVOKE_CHANNELS = {
   ...CHAT_ELECTRON_PREVIEW_INVOKE,
   ...MAC_TERMINAL_PROBE_INVOKE,
   ...AI_USAGE_INVOKE,
+  ...LIVE_CONTROL_INVOKE,
   ...SHORTCUT_INVOKE,
   ...INSTALLED_APPS_INVOKE,
   "terminal:read-clipboard-files": { request: Empty, response: TerminalClipboardResultSchema },

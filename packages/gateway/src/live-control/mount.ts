@@ -6,6 +6,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { registerLiveControlRoutes } from "../server/live-control-routes.js";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 import { createGeminiLiveModel } from "./gemini-live-model.js";
+import { resolveLiveControlModelConnection } from "./model-connection.js";
 import { createLiveControlRuntime, type LiveControlRuntime } from "./runtime.js";
 import { createLiveControlSettingsStore } from "./settings-store.js";
 
@@ -13,7 +14,8 @@ import { createLiveControlSettingsStore } from "./settings-store.js";
  * Builds Live Control (spec 2798) and mounts its routes. It is off unless
  * MATRIX_LIVE_CONTROL_ENABLED is "true" (the installed-capability gate), and
  * reports itself unavailable without the shared browser or a Gemini Live
- * connection. The caller closes the returned runtime before the shared browser.
+ * connection: the gateway's own, or the computer's LIVE_CONTROL_GEMINI_API_KEY
+ * when one is set. The caller closes the returned runtime before the shared browser.
  */
 export function mountLiveControl(options: {
   app: Hono;
@@ -26,13 +28,14 @@ export function mountLiveControl(options: {
   getPrincipal(c: Context): RequestPrincipal;
 }): LiveControlRuntime {
   const settings = createLiveControlSettingsStore({ homePath: options.homePath });
+  const connection = resolveLiveControlModelConnection(options.env, options.geminiLiveConnection);
   const runtime = createLiveControlRuntime({
     settings,
     enabled: options.env.MATRIX_LIVE_CONTROL_ENABLED === "true",
     ownerId: options.ownerId,
     broker: options.broker,
-    connectModel: hasGeminiLiveConnection(options.geminiLiveConnection)
-      ? createGeminiLiveModel({ connection: options.geminiLiveConnection, model: options.env.LIVE_CONTROL_GEMINI_MODEL ?? "gemini-4-live" })
+    connectModel: hasGeminiLiveConnection(connection)
+      ? createGeminiLiveModel({ connection, model: options.env.LIVE_CONTROL_GEMINI_MODEL ?? "gemini-4-live" })
       : undefined,
     listApps: async () => (await listApps(options.homePath)).map((entry) => entry.name),
   });
