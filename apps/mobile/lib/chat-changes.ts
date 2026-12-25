@@ -112,8 +112,9 @@ const NOT_DONE: Record<ChatChangeType, string> = {
 export function chatChangeFailureMessage(type: ChatChangeType, reason: ChatChangeFailure): string {
   if (reason === "not_found") return "This chat no longer exists.";
   if (reason === "offline") return "Your computer did not answer. Check your connection and try again.";
-  if (reason === "busy" && (type === "archive" || type === "delete")) {
-    return `This chat is working. Stop it first, then ${type} it.`;
+  if (type === "archive" || type === "delete") {
+    if (reason === "busy") return `This chat is working. Stop it first, then ${type} it.`;
+    if (reason === "agent") return `This chat belongs to an agent, so it can’t be ${type}d.`;
   }
   return NOT_DONE[type];
 }

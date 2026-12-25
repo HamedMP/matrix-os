@@ -18,11 +18,14 @@ import { disposeTestQueryClient } from "./query-test-cleanup";
 
 const mockRouter = { back: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) };
 let mockSegments: string[] = [];
+let mockUserId: string | null = "user_a";
 
 jest.mock("@expo/ui/swift-ui", () => require("./context-menu-test-utils").swiftUiContextMenuModule());
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useSegments: () => mockSegments }));
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "session-token" }),
+  useAuth: () => ({
+    isLoaded: true, isSignedIn: mockUserId !== null, userId: mockUserId, getToken: async () => mockUserId && "session-token",
+  }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@/lib/requests/computers", () => ({
@@ -68,6 +71,7 @@ beforeEach(() => {
   mockRouter.canGoBack.mockReturnValue(true);
   for (const mock of [mockRouter.back, mockRouter.replace]) mock.mockClear();
   mockSegments = CHATS_TAB;
+  mockUserId = "user_a";
   server = chatComputer();
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
@@ -81,15 +85,18 @@ afterEach(async () => {
   await disposeTestQueryClient(client);
 });
 
+/** The app: notes are drawn at its root, over the shell and over the sign-in screen alike. */
+const app = (shell = true) => (
+  <QueryClientProvider client={client}>
+    <CanonicalChatSessionProvider>
+      {shell ? <ManageChatsProvider><Shell /></ManageChatsProvider> : <Text>Sign in</Text>}
+      <ToastHost />
+    </CanonicalChatSessionProvider>
+  </QueryClientProvider>
+);
+
 async function openShell() {
-  render(
-    <QueryClientProvider client={client}>
-      <CanonicalChatSessionProvider>
-        <ManageChatsProvider><Shell /></ManageChatsProvider>
-        <ToastHost />
-      </CanonicalChatSessionProvider>
-    </QueryClientProvider>,
-  );
+  render(app());
   await screen.findByTestId("side-panel-chat-chat_b");
 }
 
@@ -308,6 +315,97 @@ describe("deleting", () => {
     server.refuse = null;
     press("Delete forever");
     await screen.findByText("Chat deleted");
+  });
+});
+
+describe("an agent's chat that is listed all the same", () => {
+  beforeEach(() => { server.agents = { chat_b: "bot_custom01" }; });
+
+  it("is not archived, and the person is told why", async () => {
+    await openShell();
+    choose("chat_b", "Archive");
+
+    await screen.findByText("This chat belongs to an agent, so it can’t be archived.");
+    expect(shows("chat_b")).toBe(true);
+    expect(server.changes).toEqual([]);
+  });
+
+  it("is not deleted, and is not offered for deletion again", async () => {
+    await openShell();
+    choose("chat_b", "Delete");
+    press("Delete forever");
+
+    await screen.findByText("This chat belongs to an agent, so it can’t be deleted.");
+    expect(screen.queryByRole("button", { name: "Delete forever" })).toBeNull();
+    expect(shows("chat_b")).toBe(true);
+    expect(server.changes).toEqual([]);
+  });
+});
+
+describe("after the account has left the screen", () => {
+  const elsewhere = [
+    ["signing out", null, false],
+    ["signing in as someone else", "user_b", true],
+  ] as const;
+  const leaveFor = (userId: string | null, shell: boolean) => {
+    mockUserId = userId;
+    screen.rerender(app(shell));
+  };
+  /** Holds changes at the server until the function it returns is called. */
+  const holdChanges = () => {
+    let release = () => {};
+    server.gate = new Promise((resolve) => { release = resolve; });
+    return async () => act(async () => {
+      release();
+      // The answer, the lists that take it in, and what the person would be told.
+      for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  const nothingOf = (title: RegExp) => {
+    expect(screen.queryByTestId("toast")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByText(title)).toBeNull();
+  };
+
+  it.each(elsewhere)("says nothing of a chat archived before %s", async (_how, userId, shell) => {
+    await openShell();
+    const release = holdChanges();
+    choose("chat_b", "Archive");
+    await waitFor(() => expect(server.changes).toEqual(["PATCH lifecycle chat_b"]));
+    // The next account has chats of its own.
+    server.chats = server.chats.map((record) => ({ ...record, chat: { ...record.chat, title: "Another account’s chat" } }));
+    leaveFor(userId, shell);
+    await release();
+
+    expect(server.chats.find(({ chat }) => chat.id === "chat_b")?.chat.lifecycle).toBe("archived");
+    nothingOf(/chat_b/);
+  });
+
+  it.each(elsewhere)("takes the note and its Undo away on %s", async (_how, userId, shell) => {
+    await openShell();
+    choose("chat_b", "Archive");
+    await screen.findByText("Archived chat_b");
+    leaveFor(userId, shell);
+
+    nothingOf(/Archived chat_b/);
+  });
+
+  it("closes the dialog, and a late answer does not open it again", async () => {
+    await openShell();
+    choose("chat_b", "Rename");
+    fireEvent.changeText(screen.getByLabelText("Chat name"), "Mine");
+    const release = holdChanges();
+    press("Save");
+    await waitFor(() => expect(server.changes).toEqual(["PATCH title chat_b"]));
+    server.refuse = { status: 409, code: "chat_conflict" };
+    server.chats = server.chats.map((record) => record.chat.id === "chat_b"
+      ? { ...record, chat: { ...record.chat, title: "Theirs", titleVersion: 2, revision: 2 } } : record);
+    leaveFor("user_b", true);
+    expect(screen.queryByLabelText("Chat name")).toBeNull();
+    await release();
+
+    expect(screen.queryByLabelText("Chat name")).toBeNull();
+    expect(screen.queryByText(/Save again to use your name/)).toBeNull();
   });
 });
 

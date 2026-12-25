@@ -5,6 +5,7 @@ import {
   ChatChangeError,
   deleteArchivedChat,
   deleteChat,
+  fetchChatAgent,
   fetchChatRecord,
   setChatLifecycle,
   setChatPinned,
@@ -15,6 +16,23 @@ import type { RequestToken } from "@/lib/requests/http";
 
 function hasReason(error: unknown, reason: ChatChangeError["reason"]): boolean {
   return error instanceof ChatChangeError && error.reason === reason;
+}
+
+/**
+ * An agent keeps one chat: deleted, the agent never gets another, and archived,
+ * the agent cannot be opened. The lists leave these chats out only once the
+ * agents have been read, so the computer is asked whose chat it is.
+ */
+async function refuseAgentChat(token: RequestToken, gatewayUrl: string, chatId: string): Promise<void> {
+  let agentId: string | null;
+  try {
+    agentId = await fetchChatAgent(token, gatewayUrl, chatId);
+  } catch (error: unknown) {
+    // A computer from before agents cannot be asked, and has none.
+    if (hasReason(error, "not_found")) return;
+    throw error;
+  }
+  if (agentId) throw new ChatChangeError("agent");
 }
 
 /**
@@ -32,6 +50,8 @@ export async function makeChatChange(
 ): Promise<CanonicalChatRecord | undefined> {
   const { chat } = change.record;
   const read = () => fetchChatRecord(token, gatewayUrl, chat.id);
+
+  if (change.type === "archive" || change.type === "delete") await refuseAgentChat(token, gatewayUrl, chat.id);
 
   if (change.type === "pin") return setChatPinned(token, gatewayUrl, chat.id, change.pinned);
 
