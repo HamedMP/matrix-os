@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
+import {
+  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View,
+  type ScrollViewInstance, type TextInputInstance,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { warningHaptic } from "@/lib/haptics";
@@ -19,6 +23,8 @@ export interface ConfirmDialogField {
   maxLength?: number;
   /** A name in ordinary words, which the keyboard may capitalize and correct. */
   prose?: boolean;
+  /** How much of the value is selected as the dialog opens, such as a name without its extension. All of it when left out. */
+  selectTo?: number;
 }
 
 export interface ConfirmDialogProps {
@@ -57,7 +63,11 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const { theme } = useUnistyles();
+  const insets = useSafeAreaInsets();
   const input = useRef<TextInputInstance>(null);
+  const content = useRef<ScrollViewInstance>(null);
+  // Large text can be taller than the screen. The field and its error come last.
+  const showField = () => content.current?.scrollToEnd({ animated: false });
   const focusSoon = () => {
     setTimeout(() => input.current?.focus(), ANDROID_FOCUS_DELAY_MS);
   };
@@ -79,50 +89,65 @@ export function ConfirmDialog({
     >
       <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
         <Pressable accessibilityLabel={dismissAccessibilityLabel} onPress={cancel} style={styles.backdrop} />
-        <View accessibilityViewIsModal style={styles.card}>
-          <Spacer size="xl" />
-          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-          <Spacer size="sm" />
-          <Text style={styles.message}>{message}</Text>
-          {field ? (
-            <>
-              <Spacer size="lg" />
-              <TextInput
-                ref={input}
-                accessibilityLabel={field.accessibilityLabel}
-                autoCapitalize={field.prose ? "sentences" : "none"}
-                autoCorrect={field.prose === true}
-                autoFocus={Platform.OS !== "android"}
-                editable={!busy}
-                maxLength={field.maxLength}
-                onChangeText={field.onChangeText}
-                onSubmitEditing={onConfirm}
-                returnKeyType="done"
-                selectTextOnFocus
-                value={field.value}
-                placeholderTextColor={theme.v2.colors.textTertiary}
-                style={styles.input}
-              />
-            </>
-          ) : null}
-          {error ? (
-            <>
+        <View pointerEvents="box-none" style={[styles.space, { paddingVertical: insets.top }]}>
+          <View accessibilityViewIsModal style={styles.card}>
+            <ScrollView
+              ref={content}
+              alwaysBounceVertical={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={field ? showField : undefined}
+              onLayout={field ? showField : undefined}
+              style={styles.content}
+            >
+              <Spacer size="xl" />
+              <Text accessibilityRole="header" style={styles.title}>{title}</Text>
               <Spacer size="sm" />
-              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
-            </>
-          ) : null}
-          <Spacer size="xl" />
-          <View style={styles.buttons}>
-            <DialogButton label="Cancel" disabled={busy} onPress={onCancel} />
-            <DialogButton
-              label={confirmLabel}
-              accessibilityLabel={confirmAccessibilityLabel}
-              destructive={destructive}
-              disabled={busy}
-              onPress={onConfirm}
-            />
+              <Text style={styles.message}>{message}</Text>
+              {field ? (
+                <>
+                  <Spacer size="lg" />
+                  <TextInput
+                    ref={input}
+                    accessibilityLabel={field.accessibilityLabel}
+                    autoCapitalize={field.prose ? "sentences" : "none"}
+                    autoCorrect={field.prose === true}
+                    spellCheck={field.prose === true}
+                    autoFocus={Platform.OS !== "android"}
+                    editable={!busy}
+                    maxLength={field.maxLength}
+                    onChangeText={field.onChangeText}
+                    onSubmitEditing={onConfirm}
+                    returnKeyType="done"
+                    selectTextOnFocus={field.selectTo === undefined}
+                    onFocus={() => {
+                      if (field.selectTo !== undefined) input.current?.setSelection(0, field.selectTo);
+                    }}
+                    value={field.value}
+                    placeholderTextColor={theme.v2.colors.textTertiary}
+                    style={styles.input}
+                  />
+                </>
+              ) : null}
+              {error ? (
+                <>
+                  <Spacer size="sm" />
+                  <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+                </>
+              ) : null}
+            </ScrollView>
+            <Spacer size="xl" />
+            <View style={styles.buttons}>
+              <DialogButton label="Cancel" disabled={busy} onPress={onCancel} />
+              <DialogButton
+                label={confirmLabel}
+                accessibilityLabel={confirmAccessibilityLabel}
+                destructive={destructive}
+                disabled={busy}
+                onPress={onConfirm}
+              />
+            </View>
+            <Spacer size="xl" />
           </View>
-          <Spacer size="xl" />
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -159,6 +184,9 @@ function DialogButton({
 const styles = StyleSheet.create((theme) => ({
   overlay: {
     flex: 1,
+  },
+  space: {
+    flex: 1,
     justifyContent: "center",
     paddingHorizontal: theme.v2.space[24],
   },
@@ -169,6 +197,7 @@ const styles = StyleSheet.create((theme) => ({
   card: {
     width: "100%",
     maxWidth: 420,
+    maxHeight: "100%",
     alignSelf: "center",
     paddingHorizontal: theme.v2.space[20],
     backgroundColor: theme.v2.colors.background,
@@ -176,6 +205,10 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.v2.colors.borderSubtle,
     borderRadius: theme.v2.radius.container,
     boxShadow: theme.v2.designShadows.lg,
+  },
+  content: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   title: {
     fontFamily: theme.v2.fonts.semibold,
@@ -187,7 +220,8 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.v2.colors.textSubtle,
   },
   input: {
-    height: 48,
+    minHeight: 48,
+    paddingVertical: theme.v2.space[4],
     paddingHorizontal: theme.v2.space[14],
     fontFamily: theme.v2.fonts.body,
     fontSize: 15,

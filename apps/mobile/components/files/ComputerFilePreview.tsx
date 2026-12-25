@@ -9,13 +9,14 @@ import { EmptyState, Spacer, Text } from "@/components/ui";
 import type { MenuItem } from "@/components/ui/menu-items";
 import { MoreMenu } from "@/components/ui/MoreMenu";
 import { AnalyticsMask } from "@/lib/analytics";
-import type { ComputerFile } from "@/lib/computer-files";
+import { fileName, type ComputerFile } from "@/lib/computer-files";
 import { withRefreshTap } from "@/lib/haptics";
 import { useComputerFilePreview } from "@/lib/queries/use-computer-file-preview";
 import { motion } from "@/lib/theme-v2";
 import { showToast } from "@/lib/toast";
 import { usePullToRefresh } from "@/lib/use-pull-to-refresh";
 
+import { useFileMenu } from "./file-menu";
 import { readFailureNotice, unavailableNotice } from "./file-notices";
 import { FileNotice } from "./FileNotice";
 import { MarkdownFile } from "./MarkdownFile";
@@ -45,12 +46,22 @@ export function ComputerFilePreview({ name, file }: { name: string; file: Comput
   }, [folder, router]);
 
   const isMarkdown = preview?.kind === "markdown" && preview.content.trim().length > 0;
-  const menuItems = useMemo((): MenuItem[] => isMarkdown ? [{
-    key: "raw",
-    label: raw ? "Show formatted text" : "Show raw text",
-    systemImage: raw ? "doc.richtext" : "chevron.left.forwardslash.chevron.right",
-    onSelect: () => setRaw(!raw),
-  }] : [], [isMarkdown, raw]);
+  const isThere = preview !== undefined && preview.kind !== "folder" && !(preview.kind === "unavailable" && preview.reason === "missing");
+  const homePath = isThere && place?.kind === "home" ? place.path : null;
+  const menuFor = useFileMenu();
+  const menuItems = useMemo((): MenuItem[] => [
+    ...(isMarkdown ? [{
+      key: "raw",
+      label: raw ? "Show formatted text" : "Show raw text",
+      systemImage: raw ? "doc.richtext" as const : "chevron.left.forwardslash.chevron.right" as const,
+      onSelect: () => setRaw(!raw),
+    }] : []),
+    ...(homePath === null ? [] : menuFor({ path: homePath, type: "file" }, {
+      // Its path in the home names it from now on, also when it was opened as a project's file.
+      onRenamed: (path) => router.setParams({ name: fileName(path), path, projectId: undefined, worktreeId: undefined }),
+      onTrashed: () => router.back(),
+    })),
+  ], [isMarkdown, raw, homePath, menuFor, router]);
   const menu = menuItems.length > 0 ? () => <MoreMenu label="File options" items={menuItems} /> : undefined;
 
   const refreshControl = (

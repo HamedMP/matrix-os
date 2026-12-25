@@ -1,25 +1,20 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useRouter } from "expo-router";
-import File01Icon from "@hugeicons/core-free-icons/File01Icon";
-import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 
 import { EmptyFolderState } from "@/components/files/EmptyFolderState";
 import { readFailureNotice } from "@/components/files/file-notices";
+import { FileActionsProvider } from "@/components/files/FileActionsProvider";
 import { FileNotice } from "@/components/files/FileNotice";
 import { FileResultRow, FileSearchFooter } from "@/components/files/FileSearchList";
+import { fileTileRows, type FileTileRowData } from "@/components/files/file-tile-rows";
+import { FileTileRow } from "@/components/files/FileTiles";
 import { BackTopBar } from "@/components/shell/BackTopBar";
 import { TabScreen } from "@/components/shell/TabScreen";
 import { FileCreationControls } from "@/components/files/FileCreationControls";
-import {
-  FileTileSkeletonGrid,
-  GridTile,
-  GridTileGrid,
-  SearchField,
-} from "@/components/shell/Controls";
+import { FileTileSkeletonGrid, SearchField } from "@/components/shell/Controls";
 import { PageList } from "@/components/shell/Page";
-import { SettleIn, Spacer } from "@/components/ui";
+import { Spacer } from "@/components/ui";
 import { useComputerDirectory } from "@/lib/queries/use-computer-directory";
 import { useFileSearch } from "@/lib/queries/use-file-search";
 import type { FileMatch } from "@/lib/requests/file-search";
@@ -32,18 +27,29 @@ export default function FilesRoute() {
   return (
     <TabScreen>
       <BackTopBar fallbackHref="/apps" />
-      <FilesScreen />
+      <FileActionsProvider>
+        <FilesScreen />
+      </FileActionsProvider>
     </TabScreen>
   );
 }
 
-const matchKey = ({ path }: FileMatch) => path;
-const renderMatch = ({ item }: { item: FileMatch }) => <FileResultRow match={item} />;
+/** What the list shows: what was found, or the tiles of the home. */
+type Row = FileMatch | FileTileRowData;
+
+const rowKey = (row: Row) => ("tiles" in row ? row.key : row.path);
+const renderRow = ({ item }: { item: Row }) => (
+  "tiles" in item ? <FileTileRow folder="" row={item} /> : <FileResultRow match={item} />
+);
 
 function FilesScreen() {
   const [query, setQuery] = useState("");
   const folder = useComputerDirectory("");
   const search = useFileSearch(query, folder.entries);
+  const tiles = useMemo(
+    () => fileTileRows(folder.isPending || folder.isError ? [] : folder.entries),
+    [folder.entries, folder.isPending, folder.isError],
+  );
   const pullToRefresh = usePullToRefresh(async () => {
     await Promise.all([folder.refresh(), search.refresh()]);
   });
@@ -68,12 +74,12 @@ function FilesScreen() {
             <Spacer size="md" />
           </>
         )}
-        data={search.results}
-        keyExtractor={matchKey}
-        renderItem={renderMatch}
+        data={search.active ? search.results : tiles}
+        keyExtractor={rowKey}
+        renderItem={renderRow}
         footer={search.active
           ? <FileSearchFooter search={search} retrying={pullToRefresh.refreshing} onRetry={pullToRefresh.onRefresh} />
-          : <TopFolder folder={folder} retrying={pullToRefresh.refreshing} onRetry={pullToRefresh.onRefresh} />}
+          : <TopFolderNotice folder={folder} retrying={pullToRefresh.refreshing} onRetry={pullToRefresh.onRefresh} />}
       />
       <FileCreationControls currentPath="" />
     </View>
@@ -93,38 +99,12 @@ function searchMeta({ isSearching, isError, results, cutShort }: Search): string
   return `${results.length}${cutShort ? "+" : ""} ${results.length === 1 && !cutShort ? "result" : "results"}`;
 }
 
-/** What is in the home itself, shown while nothing is searched for. */
-function TopFolder({ folder, retrying, onRetry }: { folder: Folder; retrying: boolean; onRetry: () => void }) {
-  const router = useRouter();
+/** What there is in place of the home's tiles: placeholders, why they are missing, or that there are none. */
+function TopFolderNotice({ folder, retrying, onRetry }: { folder: Folder; retrying: boolean; onRetry: () => void }) {
   const { entries, isPending, failure } = folder;
   if (isPending) return <FileTileSkeletonGrid />;
   if (failure) return <FileNotice {...readFailureNotice("folder", failure)} retrying={retrying} onRetry={onRetry} />;
-  if (entries.length === 0) return <EmptyFolderState />;
-  return (
-    <SettleIn>
-      <GridTileGrid>
-        {entries.map((entry) => (
-          <GridTile
-            key={entry.name}
-            label={entry.name}
-            icon={entry.type === "directory" ? Folder01Icon : File01Icon}
-            accessibilityLabel={entry.type === "directory"
-              ? `Open ${entry.name} folder`
-              : `Open ${entry.name} file`}
-            onPress={entry.type === "directory"
-              ? () => router.push({
-                pathname: "/file-browser",
-                params: { folder: entry.name },
-              } as never)
-              : () => router.push({
-                pathname: "/file-browser/file",
-                params: { name: entry.name, path: entry.name },
-              } as never)}
-          />
-        ))}
-      </GridTileGrid>
-    </SettleIn>
-  );
+  return entries.length === 0 ? <EmptyFolderState /> : null;
 }
 
 const styles = StyleSheet.create((theme) => ({

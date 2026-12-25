@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { locateFile, type ComputerFile } from "@/lib/computer-files";
+import { keepPreviousWithin } from "@/lib/queries/keep-previous";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
 import { useProjects } from "@/lib/queries/use-projects";
 import { fetchFilePreview, fileReadFailure, mobileQueryKeys, type FilePreview } from "@/lib/requests";
@@ -27,6 +28,8 @@ export function useComputerFilePreview(file: ComputerFile) {
     queryKey: mobileQueryKeys.filePreview(userId, computerKey, place),
     enabled: ready && Boolean(place?.path),
     gcTime: 0,
+    // A file renamed while it is open stays on screen.
+    placeholderData: keepPreviousWithin(mobileQueryKeys.filePreviews(userId, computerKey)),
     queryFn: async () => {
       const gateway = await session();
       if (!gateway || !place) throw new Error("File preview unavailable.");

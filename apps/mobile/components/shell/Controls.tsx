@@ -1,7 +1,7 @@
 import { Children, Fragment, useState, type ReactNode } from "react";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import CubeIcon from "@hugeicons/core-free-icons/CubeIcon";
-import { Text, TextInput, View, type ColorValue } from "react-native";
+import { Text, TextInput, View, type ColorValue, type PressableProps } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
@@ -67,7 +67,10 @@ export function SearchField({
   );
 }
 
-interface GridTileProps {
+/** The corners of a tile, for what is drawn around one. */
+export const GRID_TILE_RADIUS = 18;
+
+interface GridTileProps extends Pick<PressableProps, "onLongPress" | "accessibilityActions" | "onAccessibilityAction"> {
   label: string;
   icon?: IconData;
   leading?: ReactNode;
@@ -76,7 +79,14 @@ interface GridTileProps {
   artworkLabelSpacerSize?: SpacingSize;
   iconBackgroundColor?: ColorValue;
   accessibilityLabel?: string;
+  /** Takes the whole width of its `GridTileSlot` rather than its share of the row. */
+  fill?: boolean;
   onPress?: () => void;
+}
+
+/** A tile's share of its row, for a tile inside something else, such as the menu a long press opens. */
+export function GridTileSlot({ children }: { children: ReactNode }) {
+  return <View style={styles.tileSlot}>{children}</View>;
 }
 
 export function GridTileGrid({ children }: { children: ReactNode }) {
@@ -140,11 +150,14 @@ export function GridTile({
   artworkLabelSpacerSize = "xl",
   iconBackgroundColor = "transparent",
   accessibilityLabel,
+  fill = false,
   onPress,
+  ...menuProps
 }: GridTileProps) {
   const { theme } = useUnistyles();
   return (
     <PressableScale
+      {...menuProps}
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={accessibilityLabel ?? `Open ${label}`}
       accessibilityState={onPress ? undefined : { disabled: true }}
@@ -154,6 +167,7 @@ export function GridTile({
         styles.tile,
         centered && styles.tileCentered,
         accent && styles.tileAccent,
+        fill && styles.tileFill,
       ]}
     >
       <Spacer size="md" />
@@ -312,9 +326,15 @@ const styles = StyleSheet.create((theme) => ({
     aspectRatio: 0.9,
     borderWidth: 1,
     borderColor: theme.v2.appColors.line,
-    borderRadius: 18,
+    borderRadius: GRID_TILE_RADIUS,
     paddingHorizontal: 12,
     backgroundColor: theme.v2.appColors.surface,
+  },
+  tileSlot: {
+    width: "31.5%",
+  },
+  tileFill: {
+    width: "100%",
   },
   tileRow: {
     flexDirection: "row",
