@@ -1,7 +1,10 @@
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 
+import { withPendingChanges } from "@/lib/chat-changes";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
+import { usePendingChatChanges } from "@/lib/queries/use-chat-changes";
 import { mobileQueryKeys, searchChats, type ChatSearchOptions } from "@/lib/requests";
 
 const NO_RESULTS: CanonicalChatRecord[] = [];
@@ -31,11 +34,14 @@ export function useChatSearch(query: string, options: Pick<ChatSearchOptions, "p
       });
     },
   });
+  const pending = usePendingChatChanges(gateway.userId, gateway.computerKey);
+  const found = enabled ? search.data ?? NO_RESULTS : NO_RESULTS;
+  const results = useMemo(() => withPendingChanges(found, pending, { archived: false, insert: "never" }), [found, pending]);
   const wanted = gateway.authEnabled && text.length > 0;
 
   return {
     /** Results for the current query only; empty while it is still being searched. */
-    results: enabled ? search.data ?? NO_RESULTS : NO_RESULTS,
+    results,
     isSearching: wanted && (gateway.isComputerPending || (enabled && search.isPending)),
     isError: wanted && (gateway.isComputerError || search.isError),
   };

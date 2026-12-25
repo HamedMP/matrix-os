@@ -48,6 +48,7 @@ export {
   type ChatPageOptions,
   type ChatSearchOptions,
 } from "./canonical-chat";
+export { ChatChangeError, fetchArchivedChats, type ChatChangeFailure } from "./chat-management";
 export { removeChatAttachment, uploadChatAttachment } from "./chat-attachments";
 export {
   createFile,
