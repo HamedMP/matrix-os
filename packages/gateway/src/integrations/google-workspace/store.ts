@@ -35,11 +35,21 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         await sql`CREATE TABLE IF NOT EXISTS matrix_google_workspace_credentials (
           connection_id UUID PRIMARY KEY REFERENCES connected_services(id) ON DELETE CASCADE,
           user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          service TEXT NOT NULL CHECK (service IN ('google_drive', 'google_calendar')),
+          service TEXT NOT NULL CONSTRAINT matrix_google_workspace_credentials_service_check_v2
+            CHECK (service IN ('google_drive', 'google_calendar', 'google_docs')),
           subject TEXT NOT NULL, encrypted TEXT NOT NULL, revision UUID NOT NULL,
           revoking BOOLEAN NOT NULL DEFAULT FALSE,
           UNIQUE(user_id, service, subject)
         )`.execute(tx);
+        const docsConstraint = await sql`SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'matrix_google_workspace_credentials'::regclass
+            AND conname = 'matrix_google_workspace_credentials_service_check_v2'`.execute(tx);
+        if (!docsConstraint.rows.length) {
+          await sql`ALTER TABLE matrix_google_workspace_credentials
+            ADD CONSTRAINT matrix_google_workspace_credentials_service_check_v2
+              CHECK (service IN ('google_drive', 'google_calendar', 'google_docs')),
+            DROP CONSTRAINT IF EXISTS matrix_google_workspace_credentials_service_check`.execute(tx);
+        }
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
         // Google revokes a subject's entire project grant. Different owners must never share it.
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
