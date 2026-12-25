@@ -13,16 +13,16 @@ describe("Brain schema bootstrap", () => {
     // PGlite runs every transaction on one connection; real Postgres serializes them on the advisory lock.
     expect(new Set(results.flatMap((result) => result.applied))).toEqual(new Set(BRAIN_MIGRATIONS.map((migration) => migration.id)));
     const rows = await store.db.selectFrom("brain_schema_migrations").select("id").execute();
-    expect(rows.map((row) => row.id)).toEqual(["0001_vault"]);
+    expect(rows.map((row) => row.id).sort()).toEqual(BRAIN_MIGRATIONS.map((migration) => migration.id));
     expect((await bootstrapBrainDatabase(store.db)).applied).toEqual([]);
   });
 
-  it("creates only the L1 tables", async () => {
+  it("creates only the tables the shipped layers use", async () => {
     await bootstrapBrainDatabase(store.db);
     const tables = await sql<{ table_name: string }>`SELECT table_name FROM information_schema.tables
       WHERE table_name LIKE 'brain_%' ORDER BY table_name`.execute(store.db);
     expect(tables.rows.map((row) => row.table_name)).toEqual([
-      "brain_events", "brain_items", "brain_links", "brain_schema_migrations", "brain_settings", "brain_sources",
+      "brain_captures", "brain_events", "brain_items", "brain_links", "brain_schema_migrations", "brain_settings", "brain_sources",
     ]);
   });
 });

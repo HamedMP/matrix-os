@@ -1,42 +1,57 @@
-// swarm-stub: featureGate(flag) from WS-2 (packages/contracts/src/public-api/flags.ts). Until it lands,
-// the Brain gate reads the local-dev MATRIX_FLAGS list (2773 F1): comma-separated flag ids, or "*".
-// The integrator replaces `readBrainFlags` with WS-2's featureGate; callers keep the same shape.
+// swarm-stub: featureGate from WS-2 (packages/gateway/src/public-api/feature-gate.ts, flags in
+// @matrix-os/contracts/public-api). This mirrors its contract so the swap is mechanical: the same
+// flag names, `isEnabled(flag): Promise<boolean>`, a flag is on only when its parents are on,
+// MATRIX_FLAGS is comma-separated with `all` and `-name`, and off answers 503, never 404.
+// The platform snapshot step of the real gate is not mirrored: only env decides here.
 
-export const BRAIN_FLAGS = [
-  "studio_v2",
-  "studio_v2_brain",
-  "brain_company",
-  "brain_her",
-  "brain_personal_apps",
-  "brain_travel_time",
-  "brain_chores_sharing",
-  "brain_ingest_kill",
-  "brain_company_answers_kill",
-] as const;
-export type BrainFlag = (typeof BRAIN_FLAGS)[number];
+const PARENTS = {
+  studio_v2: null,
+  studio_v2_brain: "studio_v2",
+  brain_company: "studio_v2_brain",
+  brain_her: "studio_v2_brain",
+  brain_personal_apps: "studio_v2_brain",
+} as const;
 
-export interface BrainFlagReader {
-  isOn(flag: BrainFlag): boolean;
+export type BrainFlag = keyof typeof PARENTS;
+
+/** Same shape as WS-2's `FeatureGate.isEnabled`. */
+export interface BrainFeatureGate {
+  isEnabled(flag: BrainFlag): Promise<boolean>;
 }
 
-const MAX_FLAGS = 256;
+const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
 
-/** Reads flags at call time, so a flag flip needs no restart. Fails closed on anything unexpected. */
-export function readBrainFlags(env: NodeJS.ProcessEnv = process.env): BrainFlagReader {
+function parseMatrixFlags(raw: string | undefined): { all: boolean; on: Set<string>; off: Set<string> } {
+  const on = new Set<string>();
+  const off = new Set<string>();
+  let all = false;
+  if (typeof raw !== "string" || raw.length > MAX_MATRIX_FLAGS_ENV_CHARS) return { all, on, off };
+  for (const part of raw.split(",")) {
+    const name = part.trim();
+    if (!name) continue;
+    if (name === "all") all = true;
+    else if (name.startsWith("-")) off.add(name.slice(1));
+    else on.add(name);
+  }
+  return { all, on, off };
+}
+
+/** Reads MATRIX_FLAGS at call time, so a flag flip needs no restart. */
+export function createBrainFeatureGate(env: Readonly<Record<string, string | undefined>> = process.env): BrainFeatureGate {
   return {
-    isOn(flag) {
-      const raw = env.MATRIX_FLAGS;
-      if (typeof raw !== "string" || raw.length > 8192) return false;
-      const flags = raw.split(",", MAX_FLAGS).map((value) => value.trim()).filter(Boolean);
-      if (flags.includes(`-${flag}`)) return false;
-      // Kill switches are never implied by "*".
-      if (flag.endsWith("_kill")) return flags.includes(flag);
-      return flags.includes("*") || flags.includes(flag);
+    async isEnabled(flag) {
+      const parsed = parseMatrixFlags(env.MATRIX_FLAGS);
+      let current: BrainFlag | null = flag;
+      while (current) {
+        if (parsed.off.has(current) || !(parsed.all || parsed.on.has(current))) return false;
+        current = PARENTS[current];
+      }
+      return true;
     },
   };
 }
 
-/** Personal Brain is on only with the program umbrella and the workstream flag. */
-export function isBrainEnabled(flags: BrainFlagReader): boolean {
-  return flags.isOn("studio_v2") && flags.isOn("studio_v2_brain");
+/** Host kill switches (`off` wins over every flag). Ingest kill stops all Brain workers and the watcher. */
+export function isBrainIngestKilled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.MATRIX_BRAIN_INGEST_KILL === "1";
 }
