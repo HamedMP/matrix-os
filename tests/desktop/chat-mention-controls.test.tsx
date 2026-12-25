@@ -38,6 +38,23 @@ it("allows supervised Agent requests and treats Full access as an explicit per-r
   expect(result.current.confirmed).toBe(false);
   expect(result.current.permissionMode).toBe("supervised");
 });
+it("discards a one-time grant across client or base permission changes, even on return", () => {
+  const first = {} as ChatAgentClient;
+  const second = {} as ChatAgentClient;
+  const { result, rerender } = renderHook(({ client, mode }) =>
+    useChatMentionPermission("chat_one", [bot], mode, "request", client),
+    { initialProps: { client: first, mode: "supervised" } });
+  act(() => result.current.confirm(true));
+  rerender({ client: second, mode: "supervised" });
+  expect(result.current.permissionMode).toBe("supervised");
+  rerender({ client: first, mode: "supervised" });
+  expect(result.current.confirmed).toBe(false);
+  act(() => result.current.confirm(true));
+  rerender({ client: first, mode: "full_access" });
+  expect(result.current.permissionMode).toBe("full_access");
+  rerender({ client: first, mode: "supervised" });
+  expect(result.current.permissionMode).toBe("supervised");
+});
 it("requires fresh consent when the selected Agent revision changes", () => {
   const { result, rerender } = renderHook(({ revision }) => useChatMentionPermission("chat_one", [{ ...bot, revision }], "supervised"), {
     initialProps: { revision: "1" },
