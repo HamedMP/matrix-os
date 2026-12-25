@@ -163,8 +163,14 @@ export function Composer({
           style={styles.input(minHeightNudge)}
         />
         {running && duringRun && !editing && (canSend || sending) ? (
-          <DuringRunRow {...duringRun} onSteer={duringRun.onSteer && (() => duringRun.onSteer?.(typed.current))}
-            busy={sending === "steer"} waiting={isComposerSpeechBusy(speech)} />
+          <View testID="composer-during-run" style={styles.duringRun}>
+            <Text style={styles.duringRunNote}>Sends when the agent finishes</Text>
+            {duringRun.onSteer ? (
+              <Button variant="outline" label="Steer now" loading={sending === "steer"}
+                disabled={sending !== "steer" && (!duringRun.canSteer || isComposerSpeechBusy(speech))}
+                onPress={() => duringRun.onSteer?.(typed.current)} />
+            ) : null}
+          </View>
         ) : null}
         <View testID="composer-toolbar" style={styles.toolbar}>
           <View testID="composer-toolbar-leading" style={styles.leading}>
@@ -185,23 +191,6 @@ export function Composer({
           </View>
         </View>
       </View>
-    </View>
-  );
-}
-
-/** With something to send during a run: when Send would send it, and the way to send it into the run. */
-function DuringRunRow({ onSteer, canSteer, busy, waiting }: {
-  onSteer?: () => void;
-  canSteer: boolean;
-  busy: boolean;
-  waiting: boolean;
-}) {
-  return (
-    <View testID="composer-during-run" style={styles.duringRun}>
-      <Text style={styles.duringRunNote}>Sends when the agent finishes</Text>
-      {onSteer ? (
-        <Button variant="outline" label="Steer now" loading={busy} disabled={!busy && (!canSteer || waiting)} onPress={onSteer} />
-      ) : null}
     </View>
   );
 }

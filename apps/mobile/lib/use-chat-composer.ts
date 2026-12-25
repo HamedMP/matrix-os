@@ -540,10 +540,7 @@ export function useChatComposer({
     }, true);
   }, [canSend, draft, attachments, projectId, sentBefore, dispatch]);
 
-  /**
-   * Takes a message the computer has accepted out of a chat's composer. What
-   * was typed or added after it stays.
-   */
+  /** Takes a message the computer has accepted out of a chat's composer. What was typed or added after it stays. */
   const takeAccepted = useCallback((chatId: string, accepted: {
     text: string; attachments: readonly ComposerAttachment[]; turnRequestId: string;
   }) => {

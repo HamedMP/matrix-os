@@ -88,19 +88,31 @@ export function queuedMessages(detail: CanonicalChatDetailResponse | null): Queu
   });
 }
 
-/** The whole queue's order once a message has traded places with the one shown next to it. Null at that end. Hidden ones stay. */
-export function movedQueueOrder(
+/** Two messages, next to each other on screen, that are to trade places: `first` goes behind `second`. */
+export interface QueueSwap { first: string; second: string }
+
+const shownIds = (turns: readonly CanonicalChatQueuedTurn[]) => inOrder(turns).filter(isWrittenByPerson).map((turn) => turn.id);
+
+/** What moving a message one place means. Null at that end of the queue. */
+export function queueSwap(
   turns: readonly CanonicalChatQueuedTurn[], queuedTurnId: string, direction: "up" | "down",
-): string[] | null {
-  const all = inOrder(turns);
-  const shown = all.filter(isWrittenByPerson);
-  const index = shown.findIndex((turn) => turn.id === queuedTurnId);
-  const neighbour = shown[index + (direction === "up" ? -1 : 1)];
-  if (index < 0 || !neighbour) return null;
-  return all.map((turn) => {
-    if (turn.id === queuedTurnId) return neighbour.id;
-    return turn.id === neighbour.id ? queuedTurnId : turn.id;
-  });
+): QueueSwap | null {
+  const shown = shownIds(turns);
+  const index = shown.indexOf(queuedTurnId) - (direction === "up" ? 1 : 0);
+  const [first, second] = [shown[index], shown[index + 1]];
+  return first && second ? { first, second } : null;
+}
+
+/**
+ * The whole queue's order with only these two changed, so that an order made on another device is
+ * kept. `done` when nothing is left to trade, `apart` when they are not neighbours any more.
+ */
+export function swappedQueueOrder(turns: readonly CanonicalChatQueuedTurn[], { first, second }: QueueSwap): string[] | "done" | "apart" {
+  const shown = shownIds(turns);
+  const [front, back] = [shown.indexOf(first), shown.indexOf(second)];
+  if (front < 0 || back < front) return "done";
+  if (back !== front + 1) return "apart";
+  return inOrder(turns).map(({ id }) => (id === first ? second : id === second ? first : id));
 }
 
 /** What a queued message says now, and its parts with new words. Null once it has left the queue. */

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
-  editOf, hasArrived, hasSteeredMessage, lastMessageSeq, movedQueueOrder, queuedMessages, steerTarget, withQueueOrder,
+  editOf, hasArrived, hasSteeredMessage, lastMessageSeq, queuedMessages, queueSwap, steerTarget, swappedQueueOrder, withQueueOrder, type QueueSwap,
 } from "@/lib/chat-queue";
 import {
   ChatQueueError, deleteQueuedMessage, editQueuedMessage, moveQueuedMessage, queueMessage, steerMessage, steerQueuedMessage,
@@ -72,7 +72,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   const { draft, attachments, sendable, sentBefore, takeAccepted, setDraft, send: sendNow } = composer;
   const contentWith = (text: string) => ({ text: text.trim(), attachments });
   const content = contentWith(draft);
-  const { outgoing, change, order, edit, listNotice, notice } = work;
+  const { outgoing, change, edit, listNotice, notice } = work;
   // Whatever is tapped next, a message that may have arrived is asked about first, in the same words and under the same id.
   const unconfirmedAs = (typed: MessageContent) => (outgoing?.status === "unconfirmed" && sameContent(outgoing, typed) ? outgoing : null);
   const isSending = outgoing !== null && outgoing.status === "sending";
@@ -92,8 +92,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     const unconfirmed = unconfirmedAs(typed);
     const before = kind === "queue" ? sentBefore(typed.text) : undefined;
     const id = chatId;
-    const evidence = kind === "steer" && target
-      ? { target, parts: [], afterSeq: lastMessageSeq(detail) } : null;
+    const evidence = kind === "steer" && target ? { target, parts: [], afterSeq: lastMessageSeq(detail) } : null;
     if (!unconfirmed && kind === "steer" && !evidence) return;
     const repeated = unconfirmed !== null;
     const first: OutgoingMessage = unconfirmed ?? {
@@ -135,7 +134,7 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
 
   /** Makes one change to the queue. Another is not started until it is answered. */
   const changeQueue = (queuedTurnId: string, action: QueueAction, options: {
-    before?: Partial<ChatQueueWork>;
+    swap?: QueueSwap;
     run: (chat: QueuedChat) => Promise<void>;
     done?: Partial<ChatQueueWork>;
     failed?: (failure: ChatQueueFailure, notice: string) => Partial<ChatQueueWork>;
@@ -143,17 +142,17 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
     if (!chatId || !queueable || change !== null) return;
     const id = chatId;
     runOnce(`change:${epoch}:${id}`, async () => {
-      update(id, { change: { queuedTurnId, action }, listNotice: null, ...options.before });
+      update(id, { change: { queuedTurnId, action, swap: options.swap }, listNotice: null });
       try {
         await options.run(queuedChat(id));
-        update(id, { change: null, order: null, ...options.done });
+        update(id, { change: null, ...options.done });
       } catch (error: unknown) {
         const failure = failureOf(error);
         const message = changeNotice(failure, action);
         // Its row is gone, and what the list would say about it as well.
         const toast = action === "delete" && failure === "started" && shownChat.current === id;
         if (toast) showToast(message, "error"); else warningHaptic();
-        update(id, { change: null, order: null, ...(options.failed?.(failure, message) ?? { listNotice: { queuedTurnId, message } }) });
+        update(id, { change: null, ...(options.failed?.(failure, message) ?? { listNotice: { queuedTurnId, message } }) });
       }
     });
   };
@@ -176,23 +175,28 @@ export function useChatQueue({ chatId, detail, composer, selection, turnModes, d
   };
 
   const move = (queuedTurnId: string, direction: "up" | "down") => {
-    const moved = movedQueueOrder(detail?.queuedTurns ?? [], queuedTurnId, direction);
-    if (!moved) return;
+    const swap = queueSwap(detail?.queuedTurns ?? [], queuedTurnId, direction);
+    if (!swap) return;
     changeQueue(queuedTurnId, "move", {
-      before: { order: moved },
-      run: (chat) => moveQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), order: moved }),
+      swap,
+      run: (chat) => moveQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), swap }),
     });
   };
 
   const remove = (queuedTurnId: string) => {
+    const seen = detail?.queuedTurns?.find((turn) => turn.id === queuedTurnId);
+    if (!seen) return;
     changeQueue(queuedTurnId, "delete", {
-      run: (chat) => deleteQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), queuedTurnId }),
+      run: (chat) => deleteQueuedMessage(chat, { clientRequestId: canonicalChatRequestId(), seen }),
     });
   };
 
-  const messages = useMemo(() => (
-    queuedMessages(!queueable || !detail ? null : order ? withQueueOrder(detail, order) : detail)
-  ), [queueable, detail, order]);
+  const swap = change?.swap;
+  const messages = useMemo(() => {
+    if (!queueable || !detail) return [];
+    const order = swap && swappedQueueOrder(detail.queuedTurns ?? [], swap);
+    return queuedMessages(Array.isArray(order) ? withQueueOrder(detail, order) : detail);
+  }, [queueable, detail, swap]);
 
   const startEdit = (queuedTurnId: string) => {
     const message = messages.find((queued) => queued.id === queuedTurnId);

@@ -1,5 +1,5 @@
 import { sameAttachments, type ComposerAttachment } from "@/lib/chat-attachments";
-import type { SteerEvidence } from "@/lib/chat-queue";
+import type { QueueSwap, SteerEvidence } from "@/lib/chat-queue";
 import type { ChatQueueFailure } from "@/lib/chat-queue-delivery";
 import type { SentWith } from "@/lib/use-chat-composer";
 
@@ -38,10 +38,8 @@ export interface ChatQueueWork {
   outgoing: OutgoingMessage | null;
   /** Said under the composer for as long as it holds what this is about. */
   notice: { about: MessageContent; message: string } | null;
-  /** The one change to the queue on its way. */
-  change: { queuedTurnId: string; action: QueueAction } | null;
-  /** The order asked for, shown until the computer has answered. */
-  order: readonly string[] | null;
+  /** The one change to the queue on its way. The two messages of a `swap` are shown the other way round meanwhile. */
+  change: { queuedTurnId: string; action: QueueAction; swap?: QueueSwap | undefined } | null;
   /** Said in the list for as long as the message it is about is queued. */
   listNotice: { queuedTurnId: string; message: string } | null;
   /** The request ids of queued messages that were steered without an answer. */
@@ -60,7 +58,7 @@ export interface ChatQueueState {
 }
 
 export const NO_WORK: ChatQueueWork = {
-  outgoing: null, notice: null, change: null, order: null, listNotice: null, steers: {}, edit: null,
+  outgoing: null, notice: null, change: null, listNotice: null, steers: {}, edit: null,
 };
 
 /** Nothing in progress carries over to another account or computer. Returns `state` itself when it still applies. */
@@ -106,7 +104,10 @@ export function changeNotice(failure: ChatQueueFailure, action: QueueAction): st
       return action === "steer" ? "Your computer didn't answer. Try again. It won't arrive twice." : "Your computer didn't answer. Try again.";
     case "busy": return "The queue can't change while the agent is writing. Try again in a moment.";
     case "started": return "This message has already started.";
-    case "changed": return "This message changed since you opened it. Save again to replace it.";
+    case "changed":
+      if (action === "move") return "The order changed on another device. Check it and try again.";
+      return action === "delete" ? "This message changed on another device. Check it before you delete it."
+        : "This message changed since you opened it. Save again to replace it.";
     case "run_ended":
     case "not_steerable":
     case "not_delivered": return "The agent can't take this message right now. It is still queued.";

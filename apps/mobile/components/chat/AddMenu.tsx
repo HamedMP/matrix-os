@@ -249,9 +249,7 @@ const styles = StyleSheet.create((theme) => ({
     ...theme.v2.text.body,
     color: theme.v2.colors.textDefault,
   },
-  destructive: {
-    color: theme.v2.colors.danger,
-  },
+  destructive: { color: theme.v2.colors.danger },
   detail: {
     ...theme.v2.text.footnote,
     color: theme.v2.colors.textSubtle,

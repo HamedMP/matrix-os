@@ -27,10 +27,6 @@ function iconOf(label: string) {
   return screen.getByRole("button", { name: label }).findByType(Icon).props;
 }
 
-const mapPhoto: ComposerAttachment = {
-  id: `att_${"b".repeat(32)}`, uri: "file:///map.png", name: "map.png", mimeType: "image/png", kind: "image", sizeBytes: 3,
-};
-
 describe("Composer", () => {
   afterEach(cleanup);
 
@@ -310,18 +306,12 @@ describe("Composer", () => {
     expect(screen.getByRole("button", { name: "Stop" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
-  describe("sending while a turn runs", () => {
-    const button = (name: string) => screen.queryByRole("button", { name });
+  it.each(["queue", "steer"] as const)("holds both ways of sending during a run while one is on its way: %s", (sending) => {
+    renderComposer({ running: true, draft: "Only trains", canSend: false, sending, duringRun: { onSteer: jest.fn(), canSteer: false } });
 
-    it.each(["queue", "steer"] as const)("holds both ways of sending while one is on its way: %s", (sending) => {
-      renderComposer({ running: true, draft: "Only trains", canSend: false, sending, duringRun: { onSteer: jest.fn(), canSteer: false } });
-
-      const busy = ["Send message", "Steer now"].filter((name) => button(name)!.props.accessibilityState.busy);
-      expect(busy).toEqual([sending === "queue" ? "Send message" : "Steer now"]);
-      for (const name of ["Send message", "Steer now"]) {
-        expect(button(name)!.props.accessibilityState).toMatchObject({ disabled: true });
-      }
-    });
+    const states = ["Send message", "Steer now"].map((name) => screen.getByRole("button", { name }).props.accessibilityState);
+    expect(states.map((state) => state.disabled)).toEqual([true, true]);
+    expect(states.map((state) => Boolean(state.busy))).toEqual([sending === "queue", sending === "steer"]);
   });
 
   describe("editing a queued message", () => {
@@ -331,7 +321,8 @@ describe("Composer", () => {
       const onStop = jest.fn();
       const { onSend } = renderComposer({
         draft: "Find a hostel", editing, running: true, onStop, canSend: true, duringRun: { onSteer: jest.fn(), canSteer: true },
-        addControl: <Text>Add</Text>, modelControl: <Text>Model</Text>, attachments: [mapPhoto], onRemoveAttachment: jest.fn(),
+        addControl: <Text>Add</Text>, modelControl: <Text>Model</Text>, onRemoveAttachment: jest.fn(),
+        attachments: [{ id: "att_1", uri: "file:///map.png", name: "map.png", mimeType: "image/png", kind: "image", sizeBytes: 3 }],
         attachmentNotice: "The selected model cannot read photos.",
       });
 

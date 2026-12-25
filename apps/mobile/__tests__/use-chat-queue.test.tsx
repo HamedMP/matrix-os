@@ -303,7 +303,7 @@ describe("the queue", () => {
 
     act(() => { chat.result.current.queue.queued.onMove("qturn_three", "up"); });
     expect(labels(chat)).toEqual(["A", "C", "B"]);
-    expect(chat.result.current.queue.queued.change).toEqual({ queuedTurnId: "qturn_three", action: "move" });
+    expect(chat.result.current.queue.queued.change).toMatchObject({ queuedTurnId: "qturn_three", action: "move" });
     await waitFor(() => expect(gateway.sent[0]?.body.queuedTurnIds).toEqual(["qturn_one", "qturn_three", "qturn_two"]));
 
     await answer({ status: 400 });
@@ -336,6 +336,44 @@ describe("the queue", () => {
 
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("This message has already started.", "error"));
     await waitFor(() => expect(labels(chat)).toEqual(["B", "C"]));
+  });
+
+  it("does not delete words from another device before they were seen", async () => {
+    const chat = await openChat(chatDetail({ queuedTurns: three }));
+    gateway.detail = chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "A by the sea"), ...three.slice(1)] });
+    gateway.on("DELETE", "/queued-turns/qturn_one", refusal(), { body: { queuedTurnId: "qturn_one", queueDepth: 2, cancellation: "cancelled" } });
+
+    act(() => { chat.result.current.queue.queued.onDelete("qturn_one"); });
+    await waitFor(() => expect(chat.result.current.queue.queued.notice).toBe("This message changed on another device. Check it before you delete it."));
+    expect(labels(chat)).toEqual(["A by the sea", "B", "C"]);
+    expect(gateway.sent).toHaveLength(1);
+
+    gateway.detail = chatDetail({ revision: 10, queuedTurns: three.slice(1) });
+    act(() => { chat.result.current.queue.queued.onDelete("qturn_one"); });
+    await waitFor(() => expect(labels(chat)).toEqual(["B", "C"]));
+    expect(gateway.sent[1]!.body.baseRevision).toBe(9);
+  });
+
+  it.each([
+    ["keeps an order made on another device", ["one", "two", "four", "three", "new"], ["two", "one", "four", "three", "new"], null],
+    ["asks for nothing more when they already stand that way", ["two", "one", "three", "four"], null, null],
+    ["asks for nothing more when one of them has started", ["two", "three", "four"], null, null],
+    ["stops when they are no longer neighbours", ["one", "three", "two", "four"], null, "The order changed on another device. Check it and try again."],
+  ])("trades two messages and %s", async (_label, theirs, sent, notice) => {
+    const chat = await openChat(chatDetail({ queuedTurns: [...three, queuedTurn("four", 4, "D")] }));
+    const inOrder = (names: string[]) => names.map((id, index) => queuedTurn(id, index + 1, id));
+    gateway.detail = chatDetail({ revision: 9, queuedTurns: inOrder(theirs) });
+    gateway.on("PATCH", "/queued-turns/order", refusal(), ({ queuedTurnIds }) => {
+      const queuedTurns = inOrder((queuedTurnIds as string[]).map((id) => id.slice("qturn_".length)));
+      gateway.detail = chatDetail({ revision: 10, queuedTurns });
+      return { body: { queuedTurns } };
+    });
+
+    act(() => { chat.result.current.queue.queued.onMove("qturn_one", "down"); });
+    await waitFor(() => expect(chat.result.current.queue.queued.change).toBeNull());
+    expect(labels(chat)).toEqual(sent ?? theirs);
+    expect(gateway.sent).toHaveLength(sent ? 2 : 1);
+    expect(chat.result.current.queue.queued.notice).toBe(notice);
   });
 
   it("moves a queued message into the run, repeating the same request after no answer", async () => {
@@ -376,17 +414,18 @@ describe("editing a queued message", () => {
     const chat = await openChat(chatDetail({ queuedTurns: waiting }));
     act(() => { chat.result.current.queue.queued.onEdit("qturn_one"); });
     act(() => { chat.result.current.queue.editing!.setText("Find a hostel"); });
-    await arrive(chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "Find a flat")] }));
-    gateway.on("PATCH", "/queued-turns/qturn_one", { body: { queuedTurn: queuedTurn("one", 1, "Find a hostel") } });
+    gateway.detail = chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "Find a flat")] });
+    gateway.on("PATCH", "/queued-turns/qturn_one", refusal(), { body: { queuedTurn: queuedTurn("one", 1, "Find a hostel") } });
 
     act(() => { chat.result.current.queue.editing!.onSave(); });
     const notice = "This message changed since you opened it. Save again to replace it.";
     await waitFor(() => expect(chat.result.current.queue.editing).toMatchObject({ text: "Find a hostel", notice }));
     expect(labels(chat)).toEqual(["Find a flat"]);
+    expect(gateway.sent).toHaveLength(1);
 
     act(() => { chat.result.current.queue.editing!.onSave(); });
     await waitFor(() => expect(chat.result.current.queue.editing).toBeNull());
-    expect(gateway.sent.map((request) => request.body.parts)).toEqual([[{ type: "text", text: "Find a hostel" }]]);
+    expect(gateway.sent[1]!.body).toMatchObject({ baseRevision: 9, parts: [{ type: "text", text: "Find a hostel" }] });
   });
 
   it.each([

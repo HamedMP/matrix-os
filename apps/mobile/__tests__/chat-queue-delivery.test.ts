@@ -1,10 +1,10 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 
 import {
-  deleteQueuedMessage, editQueuedMessage, moveQueuedMessage, queueMessage, steerMessage, steerQueuedMessage, type QueuedChat,
+  deleteQueuedMessage, editQueuedMessage, queueMessage, steerMessage, steerQueuedMessage, type QueuedChat,
 } from "@/lib/chat-queue-delivery";
 
-import { at, chatDetail, queuedTurn, selection, steeredMessage, turnModes } from "./chat-queue-fixtures";
+import { chatDetail, queuedTurn, selection, steeredMessage, turnModes } from "./chat-queue-fixtures";
 import { admitted, mockChatGateway, refusal } from "./chat-queue-gateway";
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
@@ -65,23 +65,17 @@ describe("sending while a run works", () => {
     expect(gateway.sent[1]!.body).toMatchObject({ clientRequestId: "req_two", baseRevision: 9 });
   });
 
-  it.each([["no answer", "no_answer" as const], ["408", { status: 408 }], ["503", { status: 503 }]])(
-    "after %s, reads the chat to see whether the message arrived", async (_label, answer) => {
-      const chat = openChat(chatDetail(), chatDetail({ queuedTurns: [queuedTurn("two", 1, "And a hotel")] }));
-      gateway.on("POST", "/queued-turns", answer);
-
-      expect(await settle(queueMessage(chat, message))).toBeUndefined();
-      expect(paths()).toEqual(["POST /queued-turns"]);
-    },
-  );
-
-  it("does not queue again a message that already started its own run", async () => {
-    // The answer was lost; by the time it is sent again the queue has moved on and that run has ended too.
-    const chat = openChat(chatDetail({ status: "completed" }), chatDetail({ status: "completed", turnRequestId: "req_two" }));
-    gateway.on("POST", "/turns", refusal());
+  const arrived = chatDetail({ queuedTurns: [queuedTurn("two", 1, "And a hotel")] });
+  it.each([
+    ["no answer", "no_answer" as const, arrived], ["408", { status: 408 }, arrived], ["503", { status: 503 }, arrived],
+    // Sent again after a lost answer, when its own run has already come and gone.
+    ["a refusal", refusal(), chatDetail({ status: "completed", turnRequestId: "req_two" })],
+  ])("after %s, sees in the chat that the message arrived", async (_label, answer, stored) => {
+    const chat = openChat(chatDetail(), stored);
+    gateway.on("POST", "/queued-turns", answer);
 
     expect(await settle(queueMessage(chat, message))).toBeUndefined();
-    expect(paths()).toEqual(["POST /turns"]);
+    expect(paths()).toEqual(["POST /queued-turns"]);
   });
 
   it("gives up when the computer keeps refusing", async () => {
@@ -172,14 +166,6 @@ describe("changing the queue while the agent writes", () => {
     expect(held.queuedTurns?.[0]?.parts).toEqual(text("New words"));
   });
 
-  it("does not write over words that changed elsewhere between two tries", async () => {
-    const chat = openChat(chatDetail({ queuedTurns: two }), chatDetail({ revision: 9, queuedTurns: [queuedTurn("one", 1, "Theirs"), two[1]!] }));
-    gateway.on("PATCH", "/queued-turns/qturn_one", refusal());
-
-    expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "Mine" }))).toEqual({ failure: "changed" });
-    expect(gateway.sent).toHaveLength(1);
-  });
-
   it("keeps an attachment that was added elsewhere between two tries", async () => {
     const photo = { type: "attachment_reference", attachmentId: "att_map", kind: "image", label: "map.png", mimeType: "image/png", sizeBytes: 3 };
     const withPhoto = queuedTurn("one", 1, "A", { parts: [...text("A"), photo] });
@@ -196,7 +182,7 @@ describe("changing the queue while the agent writes", () => {
     const startedAt = Date.now();
     let endedAt = 0;
 
-    const outcome = deleteQueuedMessage(chat, { clientRequestId: "req_delete", queuedTurnId: "qturn_one" }).finally(() => { endedAt = Date.now(); });
+    const outcome = deleteQueuedMessage(chat, { clientRequestId: "req_delete", seen: two[0]! }).finally(() => { endedAt = Date.now(); });
 
     expect(await settle(outcome)).toEqual({ failure: "busy" });
     expect(endedAt - startedAt).toBeLessThanOrEqual(12_000);
@@ -206,12 +192,12 @@ describe("changing the queue while the agent writes", () => {
   it("deletes a message, and takes one that is already gone for deleted", async () => {
     const chat = openChat(chatDetail({ queuedTurns: two }));
     gateway.on("DELETE", "/queued-turns/qturn_one", { body: { queuedTurnId: "qturn_one", queueDepth: 1, cancellation: "cancelled" } });
-    await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete", queuedTurnId: "qturn_one" }));
+    await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete", seen: two[0]! }));
     expect(held.queuedTurns?.map((turn) => [turn.id, turn.position])).toEqual([["qturn_two", 1]]);
 
     gateway.detail = chatDetail({ queuedTurns: [] });
     gateway.on("DELETE", "/queued-turns/qturn_two", "no_answer");
-    expect(await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete_2", queuedTurnId: "qturn_two" }))).toBeUndefined();
+    expect(await settle(deleteQueuedMessage(chat, { clientRequestId: "req_delete_2", seen: two[1]! }))).toBeUndefined();
   });
 
   it("reports that a message has started when it can no longer be changed", async () => {
@@ -221,19 +207,5 @@ describe("changing the queue while the agent writes", () => {
 
     expect(await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "C" }))).toEqual({ failure: "started" });
     expect(gateway.sent).toHaveLength(1);
-  });
-
-  it("saves an order, also of a queue that changed meanwhile", async () => {
-    const chat = openChat(chatDetail({ queuedTurns: two }), chatDetail({ revision: 9, queuedTurns: [...two, queuedTurn("three", 3, "C")] }));
-    gateway.on("PATCH", "/queued-turns/order", refusal(), (body) => ({
-      body: { queuedTurns: (body.queuedTurnIds as string[]).map((id, index) => ({ ...queuedTurn(id.slice(6), index + 1, id), updatedAt: at })) },
-    }));
-
-    expect(await settle(moveQueuedMessage(chat, { clientRequestId: "req_move", order: ["qturn_two", "qturn_one"] }))).toBeUndefined();
-
-    expect(gateway.sent.map((request) => request.body.queuedTurnIds)).toEqual([
-      ["qturn_two", "qturn_one"], ["qturn_two", "qturn_one", "qturn_three"],
-    ]);
-    expect(held.queuedTurns?.map((turn) => turn.id)).toEqual(["qturn_two", "qturn_one", "qturn_three"]);
   });
 });

@@ -1,9 +1,11 @@
-import type { CanonicalChatDetailResponse, CanonicalChatRunSteeringResponse, CanonicalQueueChatTurnRequest } from "@matrix-os/contracts";
+import type {
+  CanonicalChatDetailResponse, CanonicalChatQueuedTurn, CanonicalChatRunSteeringResponse, CanonicalQueueChatTurnRequest,
+} from "@matrix-os/contracts";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import {
-  editOf, hasArrived, hasSteeredMessage, MAX_QUEUED_MESSAGES, withoutQueuedTurn, withQueuedTurn, withQueueOrder, withSteeredMessage,
-  withUpdatedQueuedTurn, type SteerEvidence, type SteerTarget,
+  editOf, hasArrived, hasSteeredMessage, MAX_QUEUED_MESSAGES, swappedQueueOrder, withoutQueuedTurn, withQueuedTurn, withQueueOrder,
+  withSteeredMessage, withUpdatedQueuedTurn, type QueueSwap, type SteerEvidence, type SteerTarget,
 } from "@/lib/chat-queue";
 import { admitChatTurn, fetchChatDetail } from "@/lib/requests/canonical-chat";
 import {
@@ -26,7 +28,7 @@ const MAX_CHANGE_RETRY_MS = 600;
  * - `run_ended`: the run a message was for has ended, or another has taken its place.
  * - `maybe_delivered`: a repeat was refused, which does not say whether the first one reached the agent.
  * - `started`: the queued message has left the queue.
- * - `changed`: the queued message no longer says what the person was editing.
+ * - `changed`: another device changed what this is about, which the person has not seen yet.
  * - `busy`: the chat kept moving on for as long as the change was tried.
  */
 export type ChatQueueFailure =
@@ -168,12 +170,10 @@ export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, qu
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** Makes a change to the queue at the chat's newest revision, however often that moves on, for a while. */
-async function changeQueue(chat: QueuedChat, { attempt, isDone, obstacle = () => null }: {
+async function changeQueue(chat: QueuedChat, { attempt, check }: {
   attempt: (detail: CanonicalChatDetailResponse) => Promise<void>;
-  /** The chat already is as the change would leave it. */
-  isDone: (detail: CanonicalChatDetailResponse) => boolean;
-  /** Why the change no longer applies to the chat, looked for before every try. */
-  obstacle?: (detail: CanonicalChatDetailResponse) => ChatQueueFailure | null;
+  /** Asked before every try: whether the chat already is as the change would leave it, or why the change no longer applies. */
+  check: (detail: CanonicalChatDetailResponse) => "done" | ChatQueueFailure | null;
 }): Promise<void> {
   const deadline = Date.now() + CHANGE_WINDOW_MS;
   let retryMs = FIRST_CHANGE_RETRY_MS;
@@ -181,9 +181,9 @@ async function changeQueue(chat: QueuedChat, { attempt, isDone, obstacle = () =>
   let verdict: Verdict | null = null;
   for (;;) {
     if (!detail) throw new ChatQueueError("unconfirmed");
-    const failure = obstacle(detail);
-    if (failure) throw new ChatQueueError(failure);
-    if (isDone(detail)) return;
+    const found = check(detail);
+    if (found === "done") return;
+    if (found) throw new ChatQueueError(found);
     if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
     if (Date.now() >= deadline) throw new ChatQueueError("busy");
     try {
@@ -202,12 +202,10 @@ async function changeQueue(chat: QueuedChat, { attempt, isDone, obstacle = () =>
   }
 }
 
-interface ChangeRequest { clientRequestId: string; queuedTurnId: string }
-
-export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, original, text }: ChangeRequest & {
+export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, original, text }: {
+  clientRequestId: string; queuedTurnId: string; text: string;
   /** What the message said when the person last saw it. Anything else is someone's newer edit, and is not written over. */
   original: string;
-  text: string;
 }): Promise<void> {
   const words = text.trim();
   // Taken from the newest copy for every try, since its attachments can change too.
@@ -219,17 +217,21 @@ export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, que
       });
       chat.show((current) => withUpdatedQueuedTurn(current, queuedTurn));
     },
-    isDone: (detail) => editIn(detail)?.now === words,
-    obstacle: (detail) => {
+    check: (detail) => {
       const edit = editIn(detail);
       if (!edit) return "started";
-      return edit.parts && (edit.now === original || edit.now === words) ? null : "changed";
+      if (!edit.parts) return "changed";
+      return edit.now === words ? "done" : edit.now === original ? null : "changed";
     },
   });
 }
 
-export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId }: ChangeRequest): Promise<void> {
-  const queuedAs = chat.current()?.queuedTurns?.find((turn) => turn.id === queuedTurnId)?.clientRequestId;
+export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, seen }: {
+  clientRequestId: string;
+  /** The message as it was on screen. With anything else in it now, it is not deleted unseen. */
+  seen: CanonicalChatQueuedTurn;
+}): Promise<void> {
+  const queuedTurnId = seen.id;
   await changeQueue(chat, {
     attempt: async (detail) => {
       await deleteQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, queuedTurnId, {
@@ -237,31 +239,30 @@ export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, q
       });
       chat.show((current) => withoutQueuedTurn(current, queuedTurnId));
     },
-    isDone: (detail) => !isQueued(detail, queuedTurnId),
-    obstacle: (detail) => (detail.turns.some((turn) => turn.clientRequestId === queuedAs) ? "started" : null),
+    check: (detail) => {
+      if (detail.turns.some((turn) => turn.clientRequestId === seen.clientRequestId)) return "started";
+      const now = detail.queuedTurns?.find((turn) => turn.id === queuedTurnId);
+      if (!now) return "done";
+      return JSON.stringify(now.parts) === JSON.stringify(seen.parts) ? null : "changed";
+    },
   });
 }
 
-/** The wanted order of the messages still queued, with those added since at the end. */
-function orderFor(detail: CanonicalChatDetailResponse, order: readonly string[]): string[] {
-  const queued = new Set([...(detail.queuedTurns ?? [])].sort((left, right) => left.position - right.position).map((turn) => turn.id));
-  return [...new Set([...order.filter((id) => queued.has(id)), ...queued])];
-}
-
-export async function moveQueuedMessage(chat: QueuedChat, { clientRequestId, order }: {
-  clientRequestId: string;
-  /** Every message of the queue, those not shown included. */
-  order: readonly string[];
-}): Promise<void> {
+export async function moveQueuedMessage(chat: QueuedChat, { clientRequestId, swap }: { clientRequestId: string; swap: QueueSwap }): Promise<void> {
+  // Worked out again for every try, since the rest of the queue can change too.
+  const orderIn = (detail: CanonicalChatDetailResponse) => swappedQueueOrder(detail.queuedTurns ?? [], swap);
   await changeQueue(chat, {
     attempt: async (detail) => {
+      const order = orderIn(detail);
+      if (!Array.isArray(order)) return;
       const { queuedTurns } = await reorderQueuedTurns(chat.token, chat.gatewayUrl, chat.chatId, {
-        clientRequestId, baseRevision: detail.record.chat.revision, queuedTurnIds: orderFor(detail, order),
+        clientRequestId, baseRevision: detail.record.chat.revision, queuedTurnIds: order,
       });
       chat.show((current) => withQueueOrder(current, queuedTurns.map((turn) => turn.id)));
     },
-    isDone: (detail) => orderFor(detail, order).every((id, index) => (
-      detail.queuedTurns?.find((turn) => turn.id === id)?.position === index + 1
-    )),
+    check: (detail) => {
+      const order = orderIn(detail);
+      return Array.isArray(order) ? null : order === "done" ? "done" : "changed";
+    },
   });
 }

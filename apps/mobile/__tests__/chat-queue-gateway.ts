@@ -4,12 +4,6 @@ import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 export type GatewayAnswer = { status?: number; body?: unknown } | "no_answer";
 type Script = GatewayAnswer | ((body: Record<string, unknown>) => GatewayAnswer | Promise<GatewayAnswer>);
 
-export interface SentRequest {
-  method: string;
-  path: string;
-  body: Record<string, unknown>;
-}
-
 export const refusal = (code = "chat_conflict", retryable = true): GatewayAnswer => (
   { status: 409, body: { error: { code, safeMessage: "Server words.", retryable } } }
 );
@@ -36,7 +30,7 @@ export function mockChatGateway(detail: CanonicalChatDetailResponse) {
     detail,
     /** Reads fail, as with no connection. */
     offline: false,
-    sent: [] as SentRequest[],
+    sent: [] as { method: string; path: string; body: Record<string, unknown> }[],
     on(method: string, path: string, ...answers: Script[]) {
       scripts.set(`${method} ${path}`, answers);
     },

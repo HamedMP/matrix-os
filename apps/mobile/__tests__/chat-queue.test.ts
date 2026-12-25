@@ -1,7 +1,7 @@
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
 
 import {
-  editedQueueParts, hasSteeredMessage, movedQueueOrder, queuedMessages, steerTarget, withQueuedTurn, withSteeredMessage,
+  editedQueueParts, hasSteeredMessage, queuedMessages, queueSwap, steerTarget, swappedQueueOrder, withQueuedTurn, withSteeredMessage,
 } from "@/lib/chat-queue";
 
 import { chatDetail, queuedTurn, steeredMessage } from "./chat-queue-fixtures";
@@ -62,14 +62,15 @@ describe("moving a queued message", () => {
   const turns = [queuedTurn("one", 1, "A"), automation, queuedTurn("three", 3, "B"), queuedTurn("four", 4, "C")];
 
   it("trades places with its neighbour on screen and leaves the hidden ones where they are", () => {
-    expect(movedQueueOrder(turns, "qturn_three", "up")).toEqual(["qturn_three", "qturn_auto", "qturn_one", "qturn_four"]);
-    expect(movedQueueOrder(turns, "qturn_three", "down")).toEqual(["qturn_one", "qturn_auto", "qturn_four", "qturn_three"]);
+    const moved = (direction: "up" | "down") => swappedQueueOrder(turns, queueSwap(turns, "qturn_three", direction)!);
+    expect(moved("up")).toEqual(["qturn_three", "qturn_auto", "qturn_one", "qturn_four"]);
+    expect(moved("down")).toEqual(["qturn_one", "qturn_auto", "qturn_four", "qturn_three"]);
   });
 
   it("goes no further than the ends", () => {
-    expect(movedQueueOrder(turns, "qturn_one", "up")).toBeNull();
-    expect(movedQueueOrder(turns, "qturn_four", "down")).toBeNull();
-    expect(movedQueueOrder(turns, "qturn_gone", "up")).toBeNull();
+    expect(queueSwap(turns, "qturn_one", "up")).toBeNull();
+    expect(queueSwap(turns, "qturn_four", "down")).toBeNull();
+    expect(queueSwap(turns, "qturn_gone", "up")).toBeNull();
   });
 });
 
