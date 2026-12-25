@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
-import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
+import { isGoogleWorkspaceService, WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
 import { claimOutsideLinearExchange, indexLinearGrant, linearIssuance, linearRetirement,
   reserveLinearExchange, stageLinearRetirement, type LinearGrantRefs } from "../linear/retirement.js";
 
@@ -241,7 +241,18 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           AND NOT linear_rotation_pending
           AND (service <> 'linear' OR cardinality(linear_pending_revocations) = 0)
           AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
-      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
+      // Only a successful claim fences this owner's account. Keep it visible for disconnect retries.
+      const claimAndExpire = async (tx: Kysely<PlatformDatabase>) => {
+        const result = await claim(tx);
+        if (result.rows.length) {
+          await tx.updateTable("connected_services").set({ status: "expired" })
+            .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
+            .where("pipedream_account_id", "=", workspaceAccountId(id, service)).where("status", "=", "active").execute();
+        }
+        return result;
+      };
+      const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claimAndExpire)
+        : isGoogleWorkspaceService(service) ? await db.transaction().execute(claimAndExpire) : await claim(db);
       return result?.rows.length === 1 ? claimRevision : null;
     },
     async remove(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {

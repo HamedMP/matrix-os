@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { connectedAppInputSchema } from "../../packages/gateway/src/integrations/custom-mcp/core-connected-apps.js";
 import { createLinearAction } from "../../packages/gateway/src/integrations/linear/transport.js";
 import { createLinearOAuth } from "../../packages/gateway/src/integrations/linear/oauth.js";
 import { getService } from "../../packages/gateway/src/integrations/registry.js";
@@ -53,6 +54,29 @@ describe("Direct Linear GraphQL and OAuth", () => {
       if (priority === undefined) expect(input).not.toHaveProperty("priority");
       else expect(input.priority).toBe(priority);
     });
+  });
+
+  it.each(["title", "description", "projectId", "stateId", "assigneeId"])(
+    "rejects null %s before an update can write the literal string 'null'", async field => {
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: { issueUpdate: { success: true } } }));
+      const beforeSend = vi.fn(async () => {});
+      const execute = createLinearAction({ fetcher });
+      await expect(execute(grant, { actionId: "update_issue", params: { issueId: "issue", priority: 2, [field]: null }, beforeSend }))
+        .rejects.toMatchObject({ status: 400 });
+      expect(beforeSend).not.toHaveBeenCalled();
+      expect(fetcher).not.toHaveBeenCalled();
+    });
+
+  it("advertises optional update strings and sends only the supplied nullable priority", async () => {
+    const schema = connectedAppInputSchema(getService("linear")!.actions.update_issue!);
+    expect(schema).toMatchObject({ required: ["issueId"], properties: {
+      title: { type: "string" }, description: { type: "string" }, projectId: { type: "string" },
+      stateId: { type: "string" }, assigneeId: { type: "string" },
+      priority: { anyOf: expect.arrayContaining([{ type: "null" }]) },
+    } });
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ data: { issueUpdate: { success: true } } }));
+    await createLinearAction({ fetcher })(grant, { actionId: "update_issue", params: { issueId: "issue", priority: null } });
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body)).variables).toEqual({ id: "issue", input: { priority: null } });
   });
 
   it("blocks ungranted writes and fails a partial GraphQL reply without leaking provider details", async () => {

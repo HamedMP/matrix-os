@@ -320,6 +320,26 @@ describe("Direct Linear through Connect Apps", () => {
     expect(grants.size).toBe(0);
   });
 
+  it("stops reporting a Linear grant as active when a provider outage interrupts disconnect", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    fetcher.mockClear().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const remove = () => platform.send("/" + saved.id, "DELETE");
+    expect((await remove()).status).toBe(502);
+    expect.soft(await (await platform.routes.request("/")).json()).toMatchObject([
+      { id: saved.id, status: "reconnect_required" },
+    ]);
+    expect.soft((await db.listConnectedServices(owner)).length).toBe(0);
+    expect((await remove()).status).toBe(503);
+    expect(fetcher).toHaveBeenCalledOnce();
+
+    await db.raw("UPDATE matrix_google_workspace_credentials SET revoke_lease_until=clock_timestamp() WHERE connection_id=$1", [saved.id]);
+    fetcher.mockResolvedValueOnce(new Response(null));
+    expect((await remove()).status).toBe(200);
+    expect(await db.getConnectedService(saved.id)).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("retires the replaced Linear grant and disconnects the new grant without losing the saved account", async () => {
     const platform = fixture();
     const grants = new Map([["refresh-token", "owned-token"], ["next-refresh", "next-access"]]);
@@ -769,7 +789,15 @@ describe("Direct Linear through Connect Apps", () => {
     expect((await send("/read-call", "POST", { ...read, connectionId: direct.id })).status).toBe(200);
     expect((await send(`/${old.id}/refresh`, "POST")).status).toBe(409);
     expect(proxyPost).toHaveBeenCalledOnce();
+    listAccounts.mockClear();
+    const scopedSync = await send("/sync?service=linear", "POST");
+    expect(await scopedSync.json()).toMatchObject({ synced: 0, services: expect.arrayContaining([
+      expect.objectContaining({ id: direct.id, status: "active" }),
+      expect.objectContaining({ id: old.id, status: "reconnect_required" }),
+    ]) });
+    expect(listAccounts).not.toHaveBeenCalled();
     expect(await (await send("/sync", "POST")).json()).toMatchObject({ synced: 1 });
+    expect(listAccounts).toHaveBeenCalledOnce();
     expect(await (await routes.request("/")).json()).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: old.id, status: "reconnect_required" }),
       expect.objectContaining({ id: direct.id, status: "active" }),

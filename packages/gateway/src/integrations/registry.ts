@@ -72,14 +72,15 @@ function linearGraphqlBody(query: string, variables?: Record<string, unknown>): 
   return variables ? { query, variables } : { query };
 }
 
-// Core advertises paramsSchema as the whole tool input. Keep all existing issue fields.
-const linearIssueFields = {
-  description: z.string().nullish(),
-  projectId: z.string().nullish(),
-  stateId: z.string().nullish(),
-  assigneeId: z.string().nullish(),
-  priority: z.int().min(0).max(4).nullish(),
-};
+// Create omits null text fields. Updates must distinguish omitted fields from explicit writes.
+function linearIssueFields(operation: "create" | "update") {
+  const text = operation === "create" ? z.string().nullish() : z.string().optional();
+  return {
+    title: operation === "create" ? z.string() : text,
+    description: text, projectId: text, stateId: text, assigneeId: text,
+    priority: z.int().min(0).max(4).nullish(),
+  };
+}
 
 type RegistryServiceInput = Omit<ServiceDefinition, "actions" | "connectorKind"> & {
   connectorKind?: ServiceDefinition["connectorKind"];
@@ -411,7 +412,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
         description: "Create a Linear issue",
         risk: "write",
         paramsSchema: z.looseObject({
-          ...linearIssueFields, teamId: z.string(), title: z.string(), labelIds: z.array(z.unknown()).nullish(),
+          teamId: z.string(), ...linearIssueFields("create"), labelIds: z.array(z.unknown()).nullish(),
         }),
         params: {
           teamId: { type: "string", required: true },
@@ -453,7 +454,7 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
       update_issue: {
         description: "Update a Linear issue",
         risk: "write",
-        paramsSchema: z.looseObject({ ...linearIssueFields, issueId: z.string(), title: z.string().nullish() }),
+        paramsSchema: z.looseObject({ issueId: z.string(), ...linearIssueFields("update") }),
         params: {
           issueId: { type: "string", required: true },
           title: { type: "string" },
@@ -476,11 +477,11 @@ export const SERVICE_REGISTRY: Record<string, ServiceDefinition> = defineService
           `, {
             id: String(p.issueId),
             input: {
-              ...(p.title !== undefined ? { title: String(p.title) } : {}),
-              ...(p.description !== undefined ? { description: String(p.description) } : {}),
-              ...(p.projectId !== undefined ? { projectId: String(p.projectId) } : {}),
-              ...(p.stateId !== undefined ? { stateId: String(p.stateId) } : {}),
-              ...(p.assigneeId !== undefined ? { assigneeId: String(p.assigneeId) } : {}),
+              ...(p.title !== undefined ? { title: p.title } : {}),
+              ...(p.description !== undefined ? { description: p.description } : {}),
+              ...(p.projectId !== undefined ? { projectId: p.projectId } : {}),
+              ...(p.stateId !== undefined ? { stateId: p.stateId } : {}),
+              ...(p.assigneeId !== undefined ? { assigneeId: p.assigneeId } : {}),
               ...(p.priority !== undefined ? { priority: p.priority } : {}),
             },
           }),

@@ -84,8 +84,8 @@ export function createGoogleWorkspaceRuntime(options: {
       const pending = read(cipher);
       const existing = linearGrant(owner, id, active);
       if (!("refreshToken" in existing) || existing.clientId !== pending.clientId) throw new GoogleWorkspaceOAuthError();
-      if (pending.refreshToken === existing.refreshToken) return "same";
-      if (pending.accessToken === existing.accessToken) return { defer: encrypt("linear", pending, owner, `grant:${id}`) };
+      if (timingSafeStringEquals(pending.refreshToken, existing.refreshToken)) return "same";
+      if (timingSafeStringEquals(pending.accessToken, existing.accessToken)) return { defer: encrypt("linear", pending, owner, `grant:${id}`) };
       return "distinct";
     }, async cipher => {
       deadline.throwIfAborted();
@@ -95,17 +95,18 @@ export function createGoogleWorkspaceRuntime(options: {
   }
   async function retireLinear(owner: string, id: string, provider: GoogleWorkspaceProvider, signal: AbortSignal,
     disconnect = false) {
-    const revoked = new Set<string>(); // Scoped to one bounded retirement batch.
+    const revoked: string[] = []; // Scoped to one bounded retirement batch.
     await store.retireLinear(owner, id, async (current, previous) => {
       const active = linearGrant(owner, id, current);
       const old = linearGrant(owner, id, previous);
       if (!("refreshToken" in active) || !("refreshToken" in old) || !provider.oauth.revoke) throw new GoogleWorkspaceOAuthError();
       // Do not revoke a reissued token or risk an overlapping active grant.
-      if (old.refreshToken === active.refreshToken || revoked.has(old.refreshToken)) return true;
-      if (!disconnect && old.accessToken === active.accessToken) return false;
+      if (timingSafeStringEquals(old.refreshToken, active.refreshToken)
+        || revoked.some(token => timingSafeStringEquals(old.refreshToken, token))) return true;
+      if (!disconnect && timingSafeStringEquals(old.accessToken, active.accessToken)) return false;
       signal.throwIfAborted();
       await provider.oauth.revoke(old, signal);
-      revoked.add(old.refreshToken);
+      revoked.push(old.refreshToken);
       return true;
     }, disconnect);
   }
