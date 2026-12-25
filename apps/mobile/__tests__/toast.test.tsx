@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
 import { AccessibilityInfo, Platform, StyleSheet } from "react-native";
 import { FullWindowOverlay } from "react-native-screens";
@@ -184,5 +184,26 @@ describe("ToastHost", () => {
       borderRadius: 9999,
       backgroundColor: "#171717",
     });
+  });
+});
+
+describe("a toast with a button", () => {
+  it("stays as long as it was given, and the button takes it away and does its work once", () => {
+    const onPress = jest.fn();
+    render(<ToastHost />);
+    act(() => showToast("Archived Trip plan", "success", { durationMs: 6_000, action: { label: "Undo", onPress } }));
+
+    act(() => jest.advanceTimersByTime(5_999));
+    fireEvent.press(screen.getByRole("button", { name: "Undo" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+
+  it("goes by itself when the button is left alone", () => {
+    render(<ToastHost />);
+    act(() => showToast("Archived Trip plan", "success", { durationMs: 6_000, action: { label: "Undo", onPress: jest.fn() } }));
+    act(() => jest.advanceTimersByTime(6_000));
+
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });
