@@ -28,6 +28,19 @@ describe("daemon/r2-client", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("reads a fresh credential for each commit and never falls back after logout", async () => {
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ manifestVersion: 2, committed: 1 }));
+    const getToken = vi.fn().mockResolvedValueOnce("one").mockResolvedValueOnce("two")
+      .mockRejectedValueOnce(new Error("signed out"));
+    const client = { gatewayUrl: "https://gateway.test", token: "old", getToken };
+    await commitFiles(client, [], 1);
+    await commitFiles(client, [], 2);
+    await expect(commitFiles(client, [], 3)).rejects.toThrow("signed out");
+    expect(send.mock.calls.map(([, opt]) => new Headers(opt?.headers).get("authorization")))
+      .toEqual(["Bearer one", "Bearer two"]);
+  });
+
   it("allows bounded server publication time rather than the ordinary 10s API deadline", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ manifestVersion: 2, committed: 1 }));

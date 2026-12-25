@@ -1278,7 +1278,21 @@ export async function startDaemon(): Promise<void> {
     await saveSyncState(stateFile, syncState);
   }
 
+  const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source }, configDir);
+  const loadToken = async () => {
+    const auth = await authFileAccessors.loadAuth();
+    if (auth && (auth.userId !== initialAuth.userId || auth.runtimeSlot !== initialAuth.runtimeSlot ||
+        auth.handle !== initialAuth.handle || auth.sessionId !== initialAuth.sessionId)) {
+      throw new Error("The Matrix account or runtime changed. Run 'matrix sync' to restart sync for that profile.");
+    }
+    return auth && !isExpired(auth) ? auth.accessToken : null;
+  };
   const gatewayClient = {
+    getToken: async () => {
+      const token = await loadToken();
+      if (!token) throw new Error("Sign in again to resume sync.");
+      return token;
+    },
     gatewayUrl: config.gatewayUrl,
     token: "",
   };
@@ -1455,6 +1469,7 @@ export async function startDaemon(): Promise<void> {
   let daemonConnectionState: "connecting" | "online" | "offline" = "connecting";
   const wsClient = new SyncWsClient({
     gatewayUrl: config.gatewayUrl,
+    getToken: gatewayClient.getToken,
     get token() {
       return gatewayClient.token;
     },
@@ -1577,7 +1592,7 @@ export async function startDaemon(): Promise<void> {
     onError: (err) => logger.error({ err }, "WebSocket error"),
   });
 
-  const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source }, configDir);
+
   const liveStatus = createLiveStatus(gatewayClient, (err) => logger.warn({ err }, "Live peer status unavailable"));
   let startupFailed = false;
   let syncStarted = false;
@@ -1639,15 +1654,7 @@ export async function startDaemon(): Promise<void> {
   // contents cannot be used as a readiness signal.
   gatewayClient.token = await waitForSyncStartup({
     gatewayUrl: config.gatewayUrl,
-    loadToken: async () => {
-      const auth = await authFileAccessors.loadAuth();
-      // A running daemon is pinned to its original account and runtime.
-      // A replacement sign-in for a different target needs a fresh setup.
-      if (auth && (auth.userId !== initialAuth.userId || auth.runtimeSlot !== initialAuth.runtimeSlot)) {
-        throw new Error("The Matrix account or runtime changed. Run 'matrix sync' to restart sync for that profile.");
-      }
-      return auth && !isExpired(auth) ? auth.accessToken : null;
-    },
+    loadToken,
     logger,
     onFailure: (err, retryInMs) => {
       startupFailed = true;

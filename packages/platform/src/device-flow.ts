@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { startSession } from './client-sessions.js';
 import type { PlatformDB } from './db.js';
 
 // RFC 8628 §6.1 example alphabet: 20-char consonants only.
@@ -33,7 +34,11 @@ export interface IssuedToken {
   profile?: DeviceProfile;
 }
 
+type Registration = { publicKey: string; label: string };
+type Session = Awaited<ReturnType<typeof startSession>>;
+
 export interface IssueTokenInput {
+  session?: Session;
   clerkUserId: string;
   runtimeSlot?: string;
   handle?: string;
@@ -58,6 +63,7 @@ export type DevicePollResult =
   | { status: 'slow_down' }
   | { status: 'expired' }
   | {
+      session?: Session['metadata'];
       status: 'approved';
       token: string;
       expiresAt: number;
@@ -70,6 +76,7 @@ export type DevicePollResult =
 export interface DeviceFlowConfig {
   db: PlatformDB;
   verificationBase: string;
+  allowSession?: (owner: string) => void;
   expiresInSec?: number; // default 900
   intervalSec?: number; // default 5
   maxInFlightPolls?: number; // default 1024
@@ -84,7 +91,7 @@ export interface DeviceFlowConfig {
 }
 
 export interface DeviceFlow {
-  createDeviceCode(): Promise<DeviceCodeIssue>;
+  createDeviceCode(registration?: Registration): Promise<DeviceCodeIssue>;
   pollDeviceCode(deviceCode: string): Promise<DevicePollResult>;
   approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string): Promise<void>;
 }
@@ -145,7 +152,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
   }
 
   return {
-    async createDeviceCode(): Promise<DeviceCodeIssue> {
+    async createDeviceCode(registration?: Registration): Promise<DeviceCodeIssue> {
       const ts = now();
       await gcExpired(ts);
 
@@ -157,6 +164,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           await config.db.executor
             .insertInto('device_codes')
             .values({
+              ...(registration ? { client_public_key: registration.publicKey, client_label: registration.label } : {}),
               device_code: deviceCode,
               user_code: userCodeRaw,
               clerk_user_id: null,
@@ -264,14 +272,16 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
 
       void (async () => {
         try {
+          let session: Session | undefined;
           const consumeResult = await config.db.transaction(async (trx) => {
             const row = await trx.executor
               .selectFrom('device_codes')
               .selectAll()
               .where('device_code', '=', deviceCode)
+              .forUpdate()
               .executeTakeFirst();
 
-            if (!row || row.expires_at < ts) {
+            if (!row || row.expires_at <= now()) {
               if (row) {
                 await trx.executor
                   .deleteFrom('device_codes')
@@ -294,6 +304,10 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               .where('device_code', '=', deviceCode)
               .execute();
 
+            if (row.client_public_key && row.client_label && config.allowSession) {
+              config.allowSession(claimed.clerkUserId);
+              session = await startSession(trx, claimed.clerkUserId, row.client_public_key, row.client_label, now());
+            }
             return null;
           });
 
@@ -307,6 +321,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               reject(new Error('issueToken timeout'));
             }, issueTokenTimeoutMs);
             void issueToken({
+              ...(session ? { session } : {}),
               clerkUserId: claimed.clerkUserId,
               ...(claimed.runtimeSlot ? { runtimeSlot: claimed.runtimeSlot } : {}),
               ...(claimed.runtimeHandle ? { handle: claimed.runtimeHandle } : {}),
@@ -324,6 +339,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
 
           resolveIssue({
             status: 'approved',
+            ...(session ? { session: session.metadata } : {}),
             token: issued.token,
             expiresAt: issued.expiresAt,
             handle: issued.handle,

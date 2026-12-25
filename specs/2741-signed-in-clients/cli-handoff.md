@@ -6,7 +6,9 @@
 
 Retain the approved device-key design. A longer bearer would extend the useful life of a copied credential without providing per-device sign-out. Rotate access credentials using fresh signed challenges. Replace the device key at a new approved login. A lost reply must not consume the only way to reconnect.
 
-This first change keeps a CLI port listener usable when a valid replacement is already available. It changes no issuance, expiry or approval policy. Shortening access lifetimes requires a successful Preview handoff first. A failing consumer goes back to the owner for review.
+The CLI uses one device approval per installation and profile. The Platform switch `MATRIX_CLI_DEVICE_SESSIONS=true` and `matrix login --renewable` are both required to enroll. Keep the switch off outside an isolated test environment pending owner review. An older or disabled Platform returns the original fixed login. Existing logins retain 24 hours. No bearer can enroll retroactively.
+
+The CLI reads its profile before selection, each new port-forward connection, daemon HTTP calls and sync reconnects. Within five minutes of expiry it requests a new access token. It can do this after days offline. On a successful response it briefly locks the file and checks the session again before atomic replacement. A simultaneous logout removes the key under the same lock. The signed proof is scoped to the configured Platform origin, session and slot. Access tokens never substitute for the proof.
 
 ## Reproduction on 1d2ab38378fe
 
@@ -20,7 +22,7 @@ This first change keeps a CLI port listener usable when a valid replacement is a
 - A caller that selected another computer must reselect it using the parent profile, verify the same computer identity and return its current connection token. A failed selection never redirects traffic to the primary computer. External adapters that cache a string or exit on file changes must adopt this contract.
 - An inherited CLI tunnel and a client's own device login are distinct. Both need the same Platform protocol. Keep private keys, signatures and bearer values out of renderers, command output, telemetry and URLs.
 
-## Remaining approved work
+## Device session protocol
 
 | Endpoint | Authority | Public |
 | --- | --- | --- |
@@ -33,8 +35,16 @@ Validate strict schemas, rate-limit by source and session, cap challenge and ren
 
 - Access lasts at most one hour, capped by seven days idle and 30 days absolute. Active background sync counts as use. A legacy client retains its fixed lifetime. A legacy login needs one new approval to enroll. Neither a bearer nor a connection token can renew the parent. Preserve the existing WS, editor, runtime and sensitive action boundaries.
 - Share renewal per session in a process. Across restarts use the protected per-profile key (CLI mode 0600, Desktop main OS encryption). Serialize publish with logout and replacement, check the session again and atomically replace the file. A late response must never restore a cleared profile. Bind future listener updates to the same session ID.
-- Renew before the selection margin, on wake and on reconnect. Retry transient failures with bounded backoff starting at five seconds, and request another challenge if it expired. Preserve offline state. Stop access at expiry. On session end, offer one sign-in and retain computer choices. Logout attempts remote revoke for five seconds then clears local state. Explain if offline logout could not terminate remote access.
+- Renew before the selection margin, on wake and on reconnect. Retry transient failures with bounded backoff starting at five seconds, and request another challenge if it expired. Preserve offline state. Stop access at expiry. On session end, offer one sign-in and retain computer choices. Logout removes local credentials first and attempts remote revocation with a shared five-second deadline. Explain if offline logout could not terminate remote access.
 - Settings must list devices and support remote sign-out. Stop renewal immediately on revoke and end open connections within the approved one-hour bound. Verify session status on every Platform verifier. Roll out Platform and Gateway before enabling clients. Roll back by disabling enrollment first, preserving revocation and existing deadlines, then reverting clients.
+
+## Rollout and limits
+
+- Apply additive Platform schema generation 42 first. Consumers without a session store fail closed on session tokens. An older verifier might ignore the new claim, so update all readers and Gateways before enabling enrollment.
+- Each renewable grant expires in at most one hour. Platform checks the live record without caching. A direct Gateway validates the signed expiry locally and closes main and forwarding sockets at the signed parent deadline. Remote revocation can therefore take the remainder of that hour. Existing browser and legacy socket behavior stays unchanged.
+- Device lists and remote sign-out are available through the owner API. The Settings UI, Desktop cookies, other socket families and native app sign-ins remain separate acceptance work. An unavailable slot preserves the key and retries the original slot. This version does not switch to a different machine or implement an inventory-only primary fallback.
+- An offline logout removes the local key but cannot invalidate a copied key. Revoke from an online owner session. Losing the initial poll reply can leave an unused session until idle expiry. A lost renewal reply leaves the key usable.
+- Roll back enrollment by removing the client opt-in, revoke enrolled sessions while the routes remain up, allow signed deadlines to elapse, then turn off the server switch. Retain the additive tables and revocation-aware readers through the drain.
 
 ## Preview qualification before shortening access
 

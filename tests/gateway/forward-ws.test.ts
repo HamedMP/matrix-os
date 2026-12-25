@@ -330,3 +330,29 @@ describe("forward websocket protocol", () => {
     }
   });
 });
+
+it("limits an active renewable tunnel to its session deadline without changing legacy sockets", async () => {
+  vi.useFakeTimers();
+  const socket = new FakeDuplexSocket();
+  const hub = createForwardTunnelHub({ dial: () => socket as unknown as Socket, idleTimeoutMs: 200_000 });
+  try {
+    const deadline = Math.floor(Date.now() / 1000) + 5;
+    const ws = new FakeGatewayWebSocket();
+    const legacy = new FakeGatewayWebSocket();
+    const handler = hub.createHandler(deadline);
+    handler.onOpen?.({}, ws);
+    hub.createHandler().onOpen?.({}, legacy);
+    handler.onMessage?.({ data: JSON.stringify({ type: "open", host: "127.0.0.1", port: 3000 }) }, ws);
+    socket.emit("connect");
+    vi.advanceTimersByTime(4000);
+    handler.onMessage?.({ data: Buffer.from("traffic") }, ws);
+    expect(socket.destroyed).toBe(false);
+    vi.advanceTimersByTime(61_000);
+    expect(ws.closed).toBe(true);
+    expect(socket.destroyed).toBe(true);
+    expect(legacy.closed).toBe(false);
+  } finally {
+    await hub.close();
+    vi.useRealTimers();
+  }
+});

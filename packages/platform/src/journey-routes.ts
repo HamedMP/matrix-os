@@ -34,6 +34,7 @@ export interface JourneyClerkAuth {
  */
 export function createJourneyUserResolver(opts: {
   clerkAuth?: JourneyClerkAuth;
+  db?: PlatformDB;
   syncJwtSecret?: string;
 }): (c: Context) => Promise<string | null> {
   return async (c: Context): Promise<string | null> => {
@@ -59,7 +60,7 @@ export function createJourneyUserResolver(opts: {
       : undefined;
     if (bearer && opts.syncJwtSecret) {
       try {
-        const claims = await verifySyncJwt(bearer, { secret: opts.syncJwtSecret });
+        const claims = await verifySyncJwt(bearer, { db: opts.db, secret: opts.syncJwtSecret });
         if (claims.sub) return claims.sub;
       } catch (err: unknown) {
         // Invalid/expired/forged sync JWT → unauthenticated (do not leak why).

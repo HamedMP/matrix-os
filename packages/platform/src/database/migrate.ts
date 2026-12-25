@@ -13,6 +13,7 @@ import { migrateBilling } from './migrations/billing.js';
 import { migrateHostBundles } from './migrations/host-bundles.js';
 import { migrateGoldenSnapshots } from './migrations/golden-snapshots.js';
 import { migrateProviderDeletion } from './migrations/provider-deletion.js';
+import { migrateClientSessions } from './migrations/client-sessions.js';
 import { migrateDirectoryAndSocial } from './migrations/directory-and-social.js';
 import { migratePreviewDrive } from './migrations/preview-drive.js';
 import { migrateFreeOwnerCompensations, migrateFreeTier, migrateFreeTierAdmissionRefusals } from './migrations/free-tier.js';
@@ -46,6 +47,7 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'golden-snapshots', run: migrateGoldenSnapshots },
   { name: 'provider-deletion', run: migrateProviderDeletion },
   { name: 'directory-and-social', run: migrateDirectoryAndSocial },
+  { name: 'client-sessions', run: migrateClientSessions },
   { name: 'preview-drive', run: migratePreviewDrive },
   { name: 'account-deletion', run: migrateAccountDeletion },
   { name: 'free-tier', run: migrateFreeTier },

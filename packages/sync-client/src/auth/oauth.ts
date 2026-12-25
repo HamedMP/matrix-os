@@ -1,3 +1,5 @@
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { sessionOrigin } from "./device-session.js";
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { z } from "zod/v4";
@@ -52,6 +54,7 @@ const WINDOWS_BROWSER_SCRIPT = [
 
 export async function requestDeviceCode(
   config: OAuthConfig,
+  publicKey?: string,
 ): Promise<DeviceCodeResponse> {
   const url = `${config.platformUrl}/api/auth/device/code`;
   let res: Response;
@@ -59,7 +62,9 @@ export async function requestDeviceCode(
     res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId: config.clientId }),
+      redirect: "error",
+      body: JSON.stringify({ clientId: config.clientId,
+        ...(publicKey ? { renewable: true, publicKey, kind: "cli", label: "Matrix CLI" } : {}) }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch (err: unknown) {
@@ -124,6 +129,7 @@ export async function pollForToken(
   intervalSec: number,
   expiresInSec: number,
   tokenStorePath?: string,
+  privateKey?: KeyObject,
 ): Promise<AuthData> {
   const deadline = Date.now() + expiresInSec * 1000;
   const pollUrl = `${config.platformUrl}/api/auth/device/token`;
@@ -137,6 +143,7 @@ export async function pollForToken(
       res = await fetch(pollUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        redirect: "error",
         body: JSON.stringify({ deviceCode, clientId: config.clientId }),
         signal: AbortSignal.timeout(10_000),
       });
@@ -146,7 +153,15 @@ export async function pollForToken(
 
     if (res.ok) {
       const data = AuthDataSchema.parse(await res.json());
-      await saveAuth(data, tokenStorePath);
+      if (data.sessionId) {
+        if (!privateKey) throw cliError("login_failed");
+        await saveAuth(data, tokenStorePath, {
+          origin: sessionOrigin(config.platformUrl),
+          privateKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url"),
+        });
+      } else {
+        await saveAuth(data, tokenStorePath);
+      }
       return data;
     }
 
@@ -178,10 +193,13 @@ function sleep(ms: number): Promise<void> {
 export interface LoginOptions extends OAuthConfig {
   tokenStorePath?: string;
   quiet?: boolean;
+  renewable?: boolean;
 }
 
 export async function login(options: LoginOptions): Promise<AuthData> {
-  const deviceCode = await requestDeviceCode(options);
+  if (options.renewable) sessionOrigin(options.platformUrl);
+  const pair = options.renewable ? generateKeyPairSync("ed25519") : undefined;
+  const deviceCode = await requestDeviceCode(options, pair?.publicKey.export({ format: "jwk" }).x);
 
   if (!options.quiet) {
     console.log(`\nVisit: ${deviceCode.verificationUri}`);
@@ -196,5 +214,6 @@ export async function login(options: LoginOptions): Promise<AuthData> {
     deviceCode.interval,
     deviceCode.expiresIn,
     options.tokenStorePath,
+    pair?.privateKey,
   );
 }

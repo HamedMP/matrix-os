@@ -28,14 +28,14 @@ const HandleSchema = z.string().regex(HANDLE_PATTERN);
 
 type GmailOwnerSession = { handle: string; ownerId: string; authorization?: string; cookie?: string };
 
-export function createGmailOwnerSessionVerifier(clerkAuth: ClerkAuth | undefined, jwtSecret: string | undefined) {
+export function createGmailOwnerSessionVerifier(clerkAuth: ClerkAuth | undefined, jwtSecret: string | undefined, db?: PlatformDB) {
   return async ({ handle, ownerId, authorization, cookie }: GmailOwnerSession): Promise<boolean> => {
     const clerkToken = clerkAuth?.extractToken(authorization, cookie);
     if (clerkToken && (await clerkAuth!.verifyAndMatchOwner(clerkToken, ownerId)).authenticated) return true;
     const syncToken = authorization?.startsWith('Bearer ') ? authorization.slice(7) : readCookie(cookie, APP_SESSION_COOKIE);
     if (!jwtSecret || !syncToken) return false;
     try {
-      const claims = await verifySyncJwt(syncToken, { secret: jwtSecret, expectedHandle: handle, clockTolerance: 0 });
+      const claims = await verifySyncJwt(syncToken, { db, secret: jwtSecret, expectedHandle: handle, clockTolerance: 0 });
       return claims.sub === ownerId && isUserSessionProvenance(claims.session_provenance);
     } catch (error: unknown) {
       if (!(error instanceof Error)) throw error;

@@ -76,6 +76,7 @@ export async function getAccessibleActiveUserMachineByClerkId(
   db: PlatformDB,
   clerkUserId: string,
   runtimeSlot?: string,
+  options?: { lockForRenewal?: boolean },
 ): Promise<UserMachineRecord | undefined> {
   await db.ready;
   let query = db.executor
@@ -84,6 +85,7 @@ export async function getAccessibleActiveUserMachineByClerkId(
     .where(accessibleUserMachinePredicate(clerkUserId))
     .where('activation_state', '=', 'authorized')
     .where('deleted_at', 'is', null);
+  if (options?.lockForRenewal) query = query.forShare();
   if (runtimeSlot) {
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {

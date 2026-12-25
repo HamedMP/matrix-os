@@ -1,3 +1,4 @@
+import { cleanupSessions } from './client-sessions.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -668,7 +669,7 @@ async function startPlatformServerWithCleanup(
   });
   // Spec 2691 layer 5: org governance of Matrix Core MCP (call-time policy + Organization → Connections routes).
   const platformOrganizations = 'organizations' in collaboration ? collaboration.organizations : undefined;
-  const resolveSessionActor = createJourneyUserResolver({ clerkAuth, syncJwtSecret: platformJwtSecret });
+  const resolveSessionActor = createJourneyUserResolver({ db, clerkAuth, syncJwtSecret: platformJwtSecret });
   const orgMcp = await createPlatformOrgMcp({ db: db.kysely as never,
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
@@ -827,6 +828,9 @@ async function startPlatformServerWithCleanup(
   // keeps the control-plane table bounded even after a Preview disappears.
   const previewDriveStore = createPreviewDriveStore(db);
   previewDriveSweepInterval = setInterval(() => {
+    void cleanupSessions(db).catch(error => {
+      console.warn('[client-sessions] Cleanup failed', error instanceof Error ? error.name : typeof error);
+    });
     void previewDriveStore.sweep().catch(error => {
       console.warn('[preview-drive] Grant cleanup failed', error instanceof Error ? error.name : typeof error);
     });
