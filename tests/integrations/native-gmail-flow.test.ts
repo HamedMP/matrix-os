@@ -172,8 +172,8 @@ describe('native Gmail consent through real integration actions', () => {
     const retired = async (uid: string) => uid === owner;
     const revokeAccount = vi.fn(async () => undefined);
     const createConnectToken = vi.fn();
-    legacy = { ...legacy, revokeAccount, createConnectToken,
-      listAccounts: async () => [{ id: 'apn_new', app: 'gmail', email: 'legacy-new@example.test' }] };
+    const listAccounts = vi.fn(async () => [{ id: 'apn_new', app: 'gmail', email: 'legacy-new@example.test' }]);
+    legacy = { ...legacy, revokeAccount, createConnectToken, listAccounts };
     app = mount(legacy, retired);
     const saved = await db.connectService({ userId: owner, service: 'gmail', pipedreamAccountId: 'apn_old',
       accountLabel: 'Old Gmail', accountEmail: 'owner@example.test', scopes: [] });
@@ -190,7 +190,11 @@ describe('native Gmail consent through real integration actions', () => {
       expect(await response.json()).toMatchObject({ code: 'gmail_legacy_retired' });
     }
     expect((await post(app, `/api/integrations/${saved.id}/refresh`, owner, {})).status).toBe(409);
+    const directSync = await post(app, '/api/integrations/sync?service=gmail', owner, {});
+    expect(await directSync.json()).toMatchObject({ synced: 0, services: [{ id: saved.id, status: 'reconnect_required' }] });
+    expect(listAccounts).not.toHaveBeenCalled();
     const synced = await post(app, '/api/integrations/sync', owner, {});
+    expect(listAccounts).toHaveBeenCalledTimes(1);
     expect(await synced.json()).toMatchObject({ synced: 0, services: [{ id: saved.id, status: 'reconnect_required' }] });
     const event = JSON.stringify({ external_user_id: 'ext-owner', account_id: 'apn_late', app: 'gmail' });
     const signature = createHmac('sha256', 'synthetic-webhook-secret').update(event).digest('hex');
