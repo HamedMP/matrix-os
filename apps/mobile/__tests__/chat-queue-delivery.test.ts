@@ -176,6 +176,21 @@ describe("changing the queue while the agent writes", () => {
     expect(gateway.sent[1]?.body.parts).toEqual([...text("Mine"), photo]);
   });
 
+  it.each([
+    ["keeps newer words from another device", "Theirs", 9, "Theirs"],
+    ["reads the chat when only the agent wrote meanwhile", "A", 10, "Mine"],
+  ])("%s when the answer to an edit comes late", async (_label, arrived, revision, shown) => {
+    const withWords = (words: string, at: number) => chatDetail({ revision: at, queuedTurns: [queuedTurn("one", 1, words), two[1]!] });
+    const chat = openChat(chatDetail({ queuedTurns: two }), withWords(shown, 10));
+    gateway.on("PATCH", "/queued-turns/qturn_one", () => {
+      held = withWords(arrived, 9);
+      return { body: { queuedTurn: queuedTurn("one", 1, "Mine") } };
+    });
+
+    await settle(editQueuedMessage(chat, { clientRequestId: "req_x", queuedTurnId: "qturn_one", original: "A", text: "Mine" }));
+    expect(held).toEqual(withWords(shown, revision));
+  });
+
   it("stops after a while and says the chat is busy", async () => {
     const chat = openChat(chatDetail({ queuedTurns: two }));
     gateway.on("DELETE", "/queued-turns/qturn_one", refuseUntil(1_000, { body: null }));

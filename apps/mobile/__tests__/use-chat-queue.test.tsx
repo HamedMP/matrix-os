@@ -296,6 +296,7 @@ it("does not resend by itself what the agent may already have", async () => {
 });
 describe("the queue", () => {
   const three = [queuedTurn("one", 1, "A"), queuedTurn("two", 2, "B"), queuedTurn("three", 3, "C")];
+  const inOrder = (names: string[]) => names.map((id, index) => queuedTurn(id, index + 1, id));
 
   it("shows a new order at once, and the computer's when it refuses", async () => {
     const chat = await openChat(chatDetail({ queuedTurns: three }));
@@ -361,7 +362,6 @@ describe("the queue", () => {
     ["stops when they are no longer neighbours", ["one", "three", "two", "four"], null, "The order changed on another device. Check it and try again."],
   ])("trades two messages and %s", async (_label, theirs, sent, notice) => {
     const chat = await openChat(chatDetail({ queuedTurns: [...three, queuedTurn("four", 4, "D")] }));
-    const inOrder = (names: string[]) => names.map((id, index) => queuedTurn(id, index + 1, id));
     gateway.detail = chatDetail({ revision: 9, queuedTurns: inOrder(theirs) });
     gateway.on("PATCH", "/queued-turns/order", refusal(), ({ queuedTurnIds }) => {
       const queuedTurns = inOrder((queuedTurnIds as string[]).map((id) => id.slice("qturn_".length)));
@@ -374,6 +374,21 @@ describe("the queue", () => {
     expect(labels(chat)).toEqual(sent ?? theirs);
     expect(gateway.sent).toHaveLength(sent ? 2 : 1);
     expect(chat.result.current.queue.queued.notice).toBe(notice);
+  });
+
+  it("keeps a newer order from another device when the answer to a move comes late", async () => {
+    const chat = await openChat(chatDetail({ queuedTurns: inOrder(["a", "b", "c", "d"]) }));
+    const answer = answerLater("PATCH", "/queued-turns/order");
+    act(() => { chat.result.current.queue.queued.onMove("qturn_a", "down"); });
+    await waitFor(() => expect(gateway.sent).toHaveLength(1));
+    await arrive(chatDetail({ revision: 9, queuedTurns: inOrder(["b", "a", "d", "c"]) }));
+    gateway.offline = true;
+    await answer({ body: { queuedTurns: inOrder(["b", "a", "c", "d"]) } });
+    await waitFor(() => expect(chat.result.current.queue.queued.change).toBeNull());
+    expect(labels(chat)).toEqual(["b", "a", "d", "c"]);
+
+    act(() => { chat.result.current.queue.queued.onMove("qturn_b", "down"); });
+    await waitFor(() => expect(gateway.sent[1]?.body.queuedTurnIds).toEqual(["qturn_a", "qturn_b", "qturn_d", "qturn_c"]));
   });
 
   it("moves a queued message into the run, repeating the same request after no answer", async () => {

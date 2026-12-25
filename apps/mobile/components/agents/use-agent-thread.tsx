@@ -153,7 +153,6 @@ export function useAgentThread({ agent, chatId, showRoutineHistory = false, read
         onConnectUrl={openConsentPage}
       />
     ) : null}<NativeRoutineMessageReadNotice failed={routineMessages.failed} incomplete={routineMessages.incomplete} loading={routineMessages.loading} retry={routineMessages.retry}/></> : null,
-    /** The messages waiting for their turn. */
     queued,
     composer: {
       ...input,

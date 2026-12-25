@@ -16,7 +16,6 @@ People can send a message while the agent is still working. Until now Stop repla
 
 **Queued messages.** Listed above the composer in the order they will run. A tap on one opens a sheet with Steer now (same rule, and not for messages that reference an agent, a chat or a company drive), Edit, Move up, Move down and Delete. What cannot be done is left out.
 
-- One change at a time per chat, as on Electron Desktop.
 - Edit opens the message's words in the composer with Save and Cancel. Its attachments, model and access stay as queued. An unsent draft is set aside and comes back afterwards.
 - Rows the person did not write (an agent's own answers and automations) are not listed, but keep their place when the list is reordered.
 
@@ -39,11 +38,12 @@ The server's queue is the only truth. The app stores no copy: the list comes fro
 | Edit, delete or move at an old revision | The computer refuses it when another device changed the same thing. An older one refuses it whenever the chat moved on, which streaming text does many times a second. So the app reads the chat, checks the change against it, and repeats it for up to 10 seconds, then reports it as failed. |
 | A message changes on another device while it is edited or deleted here | Save and Delete stop, show the new message and say that it changed; a second tap goes through. For Save only the words count, and an attachment added there is kept. |
 | The order changes on another device while a message is moved here | A move only trades two neighbours, so the rest of the new order is kept. If they are not neighbours any more, nothing moves and the app says so. |
+| The answer to a change comes after a newer event | It does not say how new it is, so it is shown only while the phone's copy is the one the change was asked from. Otherwise the chat itself is shown, read again when it does not have the change yet. |
 | A message starts while it is edited or deleted | Editing ends and changed words go to the draft; for a delete, a short note says it has started |
 | Another chat is opened meanwhile | The answer, the error and the cleared draft belong to the chat it was sent from |
 | Another account or computer is chosen | Everything in progress is dropped |
 
-One request is in flight per chat for the composer and one for the list. State is kept for at most 16 chats. No polling is added.
+One request is in flight per chat for the composer and one for the list, as on Electron Desktop. State is kept for at most 16 chats. No polling is added.
 
 ## Out of scope
 
@@ -53,7 +53,6 @@ Drag to reorder, referencing agents, chats or drives from the mobile composer, s
 
 1. During a run, Send adds a row and the reply continues; the row runs next and appears once in the chat.
 2. Steer now adds the message to the current run and scrolls to it. It is absent for an agent that cannot be steered.
-3. Edit, Move, Delete and Steer on a row work, and show on another device.
+3. Edit, Move, Delete and Steer on a row work, and show on another device. The queue is still listed after closing and opening the app.
 4. With the connection cut during Send, the words stay, and sending again leaves one message on the server. So does a run that ends as Send is pressed.
-5. After closing and opening the app the queue is still listed.
-6. iOS and Android: keyboard open, light and dark, largest text size, screen reader labels.
+5. iOS and Android: keyboard open, light and dark, largest text size, screen reader labels.

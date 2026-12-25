@@ -5,6 +5,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Button, IconButton, SendIcon, StopIcon } from "@/components/ui";
 import type { ComposerAttachment } from "@/lib/chat-attachments";
 import { isComposerSpeechBusy, type ComposerSpeech } from "@/lib/speech/composer-speech";
+import type { ChatQueue } from "@/lib/use-chat-queue";
 
 import { AttachmentTray } from "./AttachmentTray";
 import { SpeechButton, SpeechToolbarStatus } from "./ComposerSpeechControls";
@@ -22,14 +23,7 @@ const SPEECH_PLACEHOLDERS: Partial<Record<ComposerSpeech["phase"], string>> = {
   transcribing: "Transcribing into an editable draft...",
 };
 
-export interface ComposerEditing {
-  id: string;
-  hasAttachments: boolean;
-  canSave: boolean;
-  saving: boolean;
-  onSave: (text: string) => void;
-  onCancel: () => void;
-}
+export type ComposerEditing = Omit<NonNullable<ChatQueue["editing"]>, "text" | "setText" | "notice">;
 
 export interface ComposerProps {
   inputRef?: Ref<TextInputInstance>;

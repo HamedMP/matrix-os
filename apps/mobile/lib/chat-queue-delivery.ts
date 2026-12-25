@@ -109,8 +109,6 @@ export async function queueMessage(chat: QueuedChat, message: Omit<CanonicalQueu
   throw new ChatQueueError("refused");
 }
 
-const isQueued = (detail: CanonicalChatDetailResponse, id: string) => Boolean(detail.queuedTurns?.some((turn) => turn.id === id));
-
 interface SteerRequest {
   clientRequestId: string;
   /** An earlier request under this id had no answer. */
@@ -118,18 +116,18 @@ interface SteerRequest {
 }
 
 /** Sends one steering request, never anywhere else and never again by itself. Gives the message's id in the chat when the answer had it. */
-async function steer(chat: QueuedChat, { target, repeated, request, show, isDone }: {
+async function steer(chat: QueuedChat, { target, repeated, queuedTurnId, request, isDone }: {
   target: SteerTarget;
   repeated: boolean;
+  queuedTurnId?: string;
   request: () => Promise<CanonicalChatRunSteeringResponse>;
-  show: (detail: CanonicalChatDetailResponse, answer: CanonicalChatRunSteeringResponse) => CanonicalChatDetailResponse;
   /** The chat shows that the message is in it, whatever became of the answer. */
   isDone: (detail: CanonicalChatDetailResponse) => boolean;
 }): Promise<string | undefined> {
   let verdict: Verdict;
   try {
     const answer = await request();
-    chat.show((current) => show(current, answer));
+    chat.show((current) => withSteeredMessage(current, answer, queuedTurnId));
     return answer.message.id;
   } catch (error: unknown) {
     if (error instanceof SteerNotDeliveredError) throw new ChatQueueError("not_delivered");
@@ -149,7 +147,6 @@ export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence
   return steer(chat, {
     target, repeated,
     request: () => steerChatRun(chat.token, chat.gatewayUrl, chat.chatId, target.runId, { clientRequestId, expectedTurnId: target.turnId, parts }),
-    show: (detail, answer) => withSteeredMessage(detail, answer),
     isDone: (detail) => hasSteeredMessage(detail, evidence),
   });
 }
@@ -157,13 +154,12 @@ export async function steerMessage(chat: QueuedChat, { clientRequestId, evidence
 /** Moves a queued message into the run that is working. Unless the run takes it, it stays in the queue. */
 export async function steerQueuedMessage(chat: QueuedChat, { clientRequestId, queuedTurnId, target, repeated }: SteerRequest & { queuedTurnId: string; target: SteerTarget }) {
   return steer(chat, {
-    target, repeated,
+    target, repeated, queuedTurnId,
     request: () => steerQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, target.runId, queuedTurnId, {
       clientRequestId, baseRevision: chat.current()?.record.chat.revision ?? 0, expectedTurnId: target.turnId,
     }),
-    show: (detail, answer) => withSteeredMessage(detail, answer, queuedTurnId),
     // By this request, or by its own turn.
-    isDone: (detail) => !isQueued(detail, queuedTurnId),
+    isDone: (detail) => !detail.queuedTurns?.some((turn) => turn.id === queuedTurnId),
   });
 }
 
@@ -171,7 +167,8 @@ const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolv
 
 /** Makes a change to the queue at the chat's newest revision, however often that moves on, for a while. */
 async function changeQueue(chat: QueuedChat, { attempt, check }: {
-  attempt: (detail: CanonicalChatDetailResponse) => Promise<void>;
+  /** Asks for the change, and gives what the answer says as a change to the phone's copy. */
+  attempt: (detail: CanonicalChatDetailResponse) => Promise<Parameters<QueuedChat["show"]>[0]>;
   /** Asked before every try: whether the chat already is as the change would leave it, or why the change no longer applies. */
   check: (detail: CanonicalChatDetailResponse) => "done" | ChatQueueFailure | null;
 }): Promise<void> {
@@ -187,7 +184,12 @@ async function changeQueue(chat: QueuedChat, { attempt, check }: {
     if (verdict === "uncertain") throw new ChatQueueError("unconfirmed");
     if (Date.now() >= deadline) throw new ChatQueueError("busy");
     try {
-      await attempt(detail);
+      const accepted = await attempt(detail);
+      // An answer does not say how new it is. Once the phone's copy has moved on, it can already hold a
+      // newer change from another device, so only the chat itself is shown.
+      const current = chat.current();
+      if (current?.record.chat.revision === detail.record.chat.revision) chat.show(accepted);
+      else if ((!current || check(current) === null) && !await readChat(chat)) chat.show((unread) => unread);
       return;
     } catch (error: unknown) {
       verdict = error instanceof AuthenticatedRequestError && error.status === 404 ? "conflict" : verdictOf(error);
@@ -215,7 +217,7 @@ export async function editQueuedMessage(chat: QueuedChat, { clientRequestId, que
       const { queuedTurn } = await updateQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, queuedTurnId, {
         clientRequestId, baseRevision: detail.record.chat.revision, parts: editIn(detail)!.parts!,
       });
-      chat.show((current) => withUpdatedQueuedTurn(current, queuedTurn));
+      return (current) => withUpdatedQueuedTurn(current, queuedTurn);
     },
     check: (detail) => {
       const edit = editIn(detail);
@@ -237,7 +239,7 @@ export async function deleteQueuedMessage(chat: QueuedChat, { clientRequestId, s
       await deleteQueuedTurn(chat.token, chat.gatewayUrl, chat.chatId, queuedTurnId, {
         clientRequestId, baseRevision: detail.record.chat.revision,
       });
-      chat.show((current) => withoutQueuedTurn(current, queuedTurnId));
+      return (current) => withoutQueuedTurn(current, queuedTurnId);
     },
     check: (detail) => {
       if (detail.turns.some((turn) => turn.clientRequestId === seen.clientRequestId)) return "started";
@@ -253,16 +255,11 @@ export async function moveQueuedMessage(chat: QueuedChat, { clientRequestId, swa
   const orderIn = (detail: CanonicalChatDetailResponse) => swappedQueueOrder(detail.queuedTurns ?? [], swap);
   await changeQueue(chat, {
     attempt: async (detail) => {
-      const order = orderIn(detail);
-      if (!Array.isArray(order)) return;
       const { queuedTurns } = await reorderQueuedTurns(chat.token, chat.gatewayUrl, chat.chatId, {
-        clientRequestId, baseRevision: detail.record.chat.revision, queuedTurnIds: order,
+        clientRequestId, baseRevision: detail.record.chat.revision, queuedTurnIds: orderIn(detail) as string[],
       });
-      chat.show((current) => withQueueOrder(current, queuedTurns.map((turn) => turn.id)));
+      return (current) => withQueueOrder(current, queuedTurns.map((turn) => turn.id));
     },
-    check: (detail) => {
-      const order = orderIn(detail);
-      return Array.isArray(order) ? null : order === "done" ? "done" : "changed";
-    },
+    check: (detail) => { const order = orderIn(detail); return Array.isArray(order) ? null : order; },
   });
 }

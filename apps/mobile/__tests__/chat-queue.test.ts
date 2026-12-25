@@ -1,5 +1,3 @@
-import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
-
 import {
   editedQueueParts, hasSteeredMessage, queuedMessages, queueSwap, steerTarget, swappedQueueOrder, withQueuedTurn, withSteeredMessage,
 } from "@/lib/chat-queue";
@@ -11,8 +9,6 @@ const pinned = { version: 1, requestHash: "a".repeat(64), chats: [], routineCrea
 const photo = { type: "attachment_reference", attachmentId: "mobile_upload_1", kind: "image", label: "map.png", mimeType: "image/png", sizeBytes: 3, ownerReference: "temporary/desktop-chat/map.png" };
 // Added to the queue by the agent's own machinery, not by the person.
 const automation = queuedTurn("auto", 2, "Digest", { clientRequestId: `req_slack_summary_${"a".repeat(40)}` });
-
-const ids = (detail: CanonicalChatDetailResponse) => detail.queuedTurns?.map((turn) => turn.id);
 
 describe("what can be steered", () => {
   it.each(["accepted", "running", "waiting_for_approval", "waiting_for_input"])("takes a message while the run is %s", (status) => {
@@ -30,19 +26,15 @@ describe("what can be steered", () => {
 });
 
 describe("the queued messages shown", () => {
-  it("lists the person's messages in the order they will run", () => {
-    const detail = chatDetail({ queuedTurns: [queuedTurn("three", 3, "Then trains"), automation, queuedTurn("two", 1, "And a hotel")] });
+  it("lists the person's messages in the order they will run, one without words by what it carries", () => {
+    const wordless = queuedTurn("four", 4, "", { parts: [photo] });
+    const detail = chatDetail({ queuedTurns: [wordless, queuedTurn("three", 3, "Then trains"), automation, queuedTurn("two", 1, "And a hotel")] });
 
     expect(queuedMessages(detail)).toEqual([
       { id: "qturn_two", label: "And a hotel", text: "And a hotel", editable: true, steerable: true, hasAttachments: false },
       { id: "qturn_three", label: "Then trains", text: "Then trains", editable: true, steerable: true, hasAttachments: false },
+      { id: "qturn_four", label: "map.png", text: "", editable: true, steerable: true, hasAttachments: true },
     ]);
-  });
-
-  it("names a message without words by what it carries", () => {
-    const [message] = queuedMessages(chatDetail({ queuedTurns: [queuedTurn("two", 1, "", { parts: [photo] })] }));
-
-    expect(message).toMatchObject({ label: "map.png", text: "", hasAttachments: true });
   });
 
   it("does not offer Steer for a message that refers to another chat, nor any change to one with fixed context", () => {
@@ -58,34 +50,25 @@ describe("the queued messages shown", () => {
   });
 });
 
-describe("moving a queued message", () => {
+it("moves a message past its neighbour on screen, no further than the ends, and leaves the hidden ones where they are", () => {
   const turns = [queuedTurn("one", 1, "A"), automation, queuedTurn("three", 3, "B"), queuedTurn("four", 4, "C")];
+  const moved = (direction: "up" | "down") => swappedQueueOrder(turns, queueSwap(turns, "qturn_three", direction)!);
 
-  it("trades places with its neighbour on screen and leaves the hidden ones where they are", () => {
-    const moved = (direction: "up" | "down") => swappedQueueOrder(turns, queueSwap(turns, "qturn_three", direction)!);
-    expect(moved("up")).toEqual(["qturn_three", "qturn_auto", "qturn_one", "qturn_four"]);
-    expect(moved("down")).toEqual(["qturn_one", "qturn_auto", "qturn_four", "qturn_three"]);
-  });
-
-  it("goes no further than the ends", () => {
-    expect(queueSwap(turns, "qturn_one", "up")).toBeNull();
-    expect(queueSwap(turns, "qturn_four", "down")).toBeNull();
-    expect(queueSwap(turns, "qturn_gone", "up")).toBeNull();
-  });
+  expect(moved("up")).toEqual(["qturn_three", "qturn_auto", "qturn_one", "qturn_four"]);
+  expect(moved("down")).toEqual(["qturn_one", "qturn_auto", "qturn_four", "qturn_three"]);
+  expect(queueSwap(turns, "qturn_one", "up")).toBeNull();
+  expect(queueSwap(turns, "qturn_four", "down")).toBeNull();
+  expect(queueSwap(turns, "qturn_gone", "up")).toBeNull();
 });
 
-describe("editing a queued message", () => {
-  it("replaces the words and keeps everything else in its place", () => {
-    const parts = [{ type: "text", text: "Look" }, photo, { type: "text", text: "closely" }];
+it("replaces a message's words, keeps everything else in its place, and never leaves it empty", () => {
+  const edited = (parts: unknown[], words: string) => editedQueueParts(queuedTurn("two", 1, "", { parts }), words);
+  const [look, closely] = [{ type: "text", text: "Look" }, { type: "text", text: "closely" }];
 
-    expect(editedQueueParts(queuedTurn("two", 1, "", { parts }), "  Look again ")).toEqual([{ type: "text", text: "Look again" }, photo]);
-    expect(editedQueueParts(queuedTurn("two", 1, "", { parts: [photo] }), "What is this?")).toEqual([{ type: "text", text: "What is this?" }, photo]);
-  });
-
-  it("can take the words out only when something is left", () => {
-    expect(editedQueueParts(queuedTurn("two", 1, "", { parts: [{ type: "text", text: "Look" }, photo] }), " ")).toEqual([photo]);
-    expect(editedQueueParts(queuedTurn("two", 1, "Look"), " ")).toBeNull();
-  });
+  expect(edited([look, photo, closely], "  Look again ")).toEqual([{ type: "text", text: "Look again" }, photo]);
+  expect(edited([photo], "What is this?")).toEqual([{ type: "text", text: "What is this?" }, photo]);
+  expect(edited([look, photo], " ")).toEqual([photo]);
+  expect(edited([look], " ")).toBeNull();
 });
 
 it("finds a steered message only among what was added to that run since", () => {
@@ -98,14 +81,16 @@ it("finds a steered message only among what was added to that run since", () => 
   expect(hasSteeredMessage(detail, { target: { runId: "run_two", turnId: "cturn_two" }, parts, afterSeq: 1 })).toBe(false);
   expect(hasSteeredMessage(detail, { target, parts: [{ type: "text", text: "Only buses" }], afterSeq: 1 })).toBe(false);
 });
+
 describe("showing an accepted change before the chat is read again", () => {
   it("adds a queued message once, and not after it has started", () => {
-    const added = withQueuedTurn(chatDetail(), queuedTurn("two", 1, "A"));
-
-    expect(ids(added)).toEqual(["qturn_two"]);
-    expect(withQueuedTurn(added, queuedTurn("two", 1, "A"))).toBe(added);
+    const two = queuedTurn("two", 1, "A");
     const started = chatDetail({ turnRequestId: "req_two" });
-    expect(withQueuedTurn(started, queuedTurn("two", 1, "A"))).toBe(started);
+    const added = withQueuedTurn(chatDetail(), two);
+
+    expect(added.queuedTurns).toEqual([two]);
+    expect(withQueuedTurn(added, two)).toBe(added);
+    expect(withQueuedTurn(started, two)).toBe(started);
   });
 
   it("adds a steered message once and takes its queued row out, also when a newer chat arrived first", () => {

@@ -105,13 +105,13 @@ export function queueSwap(
 
 /**
  * The whole queue's order with only these two changed, so that an order made on another device is
- * kept. `done` when nothing is left to trade, `apart` when they are not neighbours any more.
+ * kept. `done` when nothing is left to trade, `changed` when they are not neighbours any more.
  */
-export function swappedQueueOrder(turns: readonly CanonicalChatQueuedTurn[], { first, second }: QueueSwap): string[] | "done" | "apart" {
+export function swappedQueueOrder(turns: readonly CanonicalChatQueuedTurn[], { first, second }: QueueSwap): string[] | "done" | "changed" {
   const shown = shownIds(turns);
   const [front, back] = [shown.indexOf(first), shown.indexOf(second)];
   if (front < 0 || back < front) return "done";
-  if (back !== front + 1) return "apart";
+  if (back !== front + 1) return "changed";
   return inOrder(turns).map(({ id }) => (id === first ? second : id === second ? first : id));
 }
 
@@ -174,12 +174,8 @@ export function withUpdatedQueuedTurn(detail: CanonicalChatDetailResponse, turn:
 }
 
 export function withoutQueuedTurn(detail: CanonicalChatDetailResponse, queuedTurnId: string): CanonicalChatDetailResponse {
-  if (!detail.queuedTurns?.some((turn) => turn.id === queuedTurnId)) return detail;
-  return {
-    ...detail,
-    queuedTurns: inOrder(detail.queuedTurns).filter((turn) => turn.id !== queuedTurnId)
-      .map((turn, index) => ({ ...turn, position: index + 1 })),
-  };
+  const others = inOrder(detail.queuedTurns).filter((turn) => turn.id !== queuedTurnId);
+  return { ...detail, queuedTurns: others.map((turn, index) => ({ ...turn, position: index + 1 })) };
 }
 
 /** The queue in this order. Unchanged when the order is not of exactly the messages in it. */
