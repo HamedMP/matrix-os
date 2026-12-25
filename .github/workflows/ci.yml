@@ -615,7 +615,7 @@ jobs:
     runs-on: ubuntu-latest
     # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
     # after the funded tests. The routine suites run in routine-postgres.
-    timeout-minutes: 30
+    timeout-minutes: 40
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
@@ -715,8 +715,9 @@ jobs:
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true') && needs.changes.outputs.mobile_only != 'true'
     runs-on: ubuntu-latest
     # Routine CLI, lifecycle and built-process suites, split from funded-postgres
-    # so both PostgreSQL lanes run at once (about 10 minutes each on hosted).
-    timeout-minutes: 25
+    # so both PostgreSQL lanes run at once.
+    # Usually takes 12 to 21 minutes; a slow runner hit 25 with every test passing.
+    timeout-minutes: 40
     services:
       postgres:
         # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
