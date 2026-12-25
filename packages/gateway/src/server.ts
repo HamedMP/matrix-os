@@ -143,8 +143,6 @@ import { resolveAgentCredentialProbe } from "./onboarding/agent-credential-probe
 import { createAgentCredentialRoutes } from "./onboarding/agent-credential-routes.js";
 import { createAgentCredentialStatusService } from "./onboarding/agent-credential-status.js";
 import type { CodingSetupStatus } from "./onboarding/coding-setup.js";
-import { createCompanyBrainReadinessService } from "./onboarding/company-brain-readiness.js";
-import { createCompanyBrainRoutes } from "./onboarding/company-brain-routes.js";
 import { createDraftActionReadinessService } from "./onboarding/draft-action-readiness.js";
 import { createDraftActionRoutes } from "./onboarding/draft-action-routes.js";
 import type { GeminiLiveConnection } from "./onboarding/gemini-live.js";
@@ -176,6 +174,7 @@ import { startBots, type BotServices } from "./startup/bots.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { resolveSlackPlatform } from "./startup/slack-platform.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
+import { startBrain } from "./startup/brain.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
 import type { ChatUsageRuntime } from "./chat-usage-routes.js";
 import { withBotProviderInstance } from "./bots/provider-instance.js";
@@ -675,7 +674,6 @@ export async function createGateway(config: GatewayConfig) {
     storagePath: join(homePath, "system", "integration-capabilities.json"),
   });
   const agentActionAuditService = createAgentActionAuditService();
-  const companyBrainService = createCompanyBrainReadinessService();
   const draftActionService = createDraftActionReadinessService();
   const unavailableCodingSetup: CodingSetupStatus = {
     githubConnected: false,
@@ -1264,7 +1262,7 @@ export async function createGateway(config: GatewayConfig) {
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,
   }));
   app.route("/api/admin", createAdminControlRoutes({ service: adminControlService }));
-  app.route("/api/company-brain", createCompanyBrainRoutes({ service: companyBrainService }));
+  const brain = await startBrain({ app, homePath, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds });
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
@@ -1912,6 +1910,7 @@ export async function createGateway(config: GatewayConfig) {
       await sharedBrowserRuntime?.close();
       await supervisedBrowserRuntime?.close();
       companyBotSetup?.close();
+      await brain.close();
       await canonicalChatRuntime?.agents.close();
       canonicalChatRuntime = null;
       await gatewayCollaboration?.shutdown();

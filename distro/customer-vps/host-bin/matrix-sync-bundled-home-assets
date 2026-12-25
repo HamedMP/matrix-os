@@ -60,6 +60,7 @@ const userOwnedFiles = new Set([
   "system/user.md",
 ]);
 const userOwnedPrefixes = [
+  "brain/",
   "system/conversations/",
   "system/layouts/",
   "system/logs/",
