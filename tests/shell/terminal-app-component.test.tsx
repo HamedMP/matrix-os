@@ -454,6 +454,23 @@ describe("TerminalApp workspace contract", () => {
     expect(headings()).toEqual(["agent-b", "agent-a"]);
   });
 
+  // Fault detected (review of #4089): ⌘Enter in ⌘P opened a plain tab, never a split.
+  it("opens a found terminal beside the focused pane when asked for a split", async () => {
+    render(<TerminalApp desktopParity />);
+    await settle();
+    const sessionId = `${WORKSPACE_ID}:${THIRD_TAB_ID}`;
+    const entry = { ref: { workspaceId: WORKSPACE_ID, tabId: THIRD_TAB_ID }, name: "found", cwd: "projects" };
+    act(() => {
+      screen.getByTestId("terminal-pane-grid").dispatchEvent(
+        new CustomEvent(TERMINAL_ADDRESS_OPEN_EVENT, { detail: { sessionId, entry, split: true }, bubbles: true }),
+      );
+    });
+    await settle();
+    const tree = (paneGridSpy.mock.lastCall?.[0] as { paneTree: { type: string; children?: Array<{ sessionId?: string }> } }).paneTree;
+    expect(tree.type).toBe("split");
+    expect(tree.children?.[1]?.sessionId).toBe(sessionId);
+  });
+
   it("keeps the first created Desktop shell visible before inventory polling catches up", async () => {
     let listed = false;
     let createdName = "";

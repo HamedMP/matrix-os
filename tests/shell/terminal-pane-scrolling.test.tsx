@@ -188,6 +188,7 @@ vi.mock("@xterm/xterm", () => ({
     }
 
     loadAddon = vi.fn();
+    onWriteParsed = vi.fn(() => ({ dispose: vi.fn() }));
     focus = vi.fn();
     refresh = vi.fn();
     write = vi.fn((data: string, callback?: () => void) => {
@@ -467,6 +468,7 @@ function createCachedTerminal() {
       rows: 24,
       focus: vi.fn(),
       loadAddon: vi.fn(),
+      onWriteParsed: vi.fn(() => ({ dispose: vi.fn() })),
       refresh: vi.fn(),
       write: vi.fn(),
       resize: vi.fn(),
