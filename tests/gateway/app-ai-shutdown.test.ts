@@ -125,6 +125,10 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   // App OS calls stop before the terminal services they use close.
   expect(shutdown.calls.indexOf("App OS.close")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("App OS.close")).toBeLessThan(shutdown.calls.indexOf("terminal agents.close"));
+  // So do their sockets, and before the writers they could hold.
+  for (const later of ["terminal.close", "Chat database.release", "HTTP.close"]) {
+    expect(shutdown.calls.indexOf("App OS.close")).toBeLessThan(shutdown.calls.indexOf(later));
+  }
   // The hourly push token sweep stops before the owner database closes.
   expect(shutdown.calls.indexOf("push.dispose")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("push.dispose")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
