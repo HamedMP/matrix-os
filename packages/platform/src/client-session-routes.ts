@@ -145,8 +145,9 @@ export function registerClientSessions(parent: Hono, config: AuthRoutesConfig, s
     if (!limit.check('user:' + user.owner)) return c.json({ error: 'rate_limited' }, 429);
     const result = await config.db.executor.updateTable('client_sessions')
       .where('clerk_user_id', '=', user.owner).where('id', '=', id.data).where('revoked_at', 'is', null)
-      .set({ revoked_at: Date.now(), revoked_reason: 'sign_out' }).executeTakeFirst();
-    if (!result.numUpdatedRows) return c.json({ error: 'not_found' }, 404);
+      .set({ revoked_at: Date.now(), revoked_reason: 'sign_out' })
+      .returning('id').executeTakeFirst();
+    if (!result) return c.json({ error: 'not_found' }, 404);
     return c.body(null, 204);
   });
   parent.route('/', app);
