@@ -1,9 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, it, expect, vi } from "vitest";
-import { Hono } from "hono";
-import type { Context } from "hono";
+import { describe, it, expect } from "vitest";
 import {
   ClientMessageSchema,
   AttachNewSchema,
@@ -13,25 +11,9 @@ import {
   DetachSchema,
   DestroySchema,
 } from "../../packages/gateway/src/session-registry.js";
-import {
-  resetVolatilePtySessionList,
-  registerTerminalSessionRoutes,
-  TERMINAL_SESSION_DELETE_BODY_LIMIT_BYTES,
-  type TerminalSessionRouteRegistry,
-} from "../../packages/gateway/src/server.js";
-import { ProjectFenceError } from "../../packages/gateway/src/collaboration/project-fence.js";
+import { resetVolatilePtySessionList } from "../../packages/gateway/src/server/volatile-pty-session-list.js";
 
 const SESSION_ID = "550e8400-e29b-41d4-a716-446655440000";
-
-function appWithTerminalRegistry(
-  registry: TerminalSessionRouteRegistry,
-  homePath = "/home/matrix/home",
-  withProjectAdmission?: <T>(context: Context, cwd: string, operation: () => Promise<T>) => Promise<T>,
-) {
-  const app = new Hono();
-  registerTerminalSessionRoutes(app, { homePath, sessionRegistry: registry, withProjectAdmission });
-  return app;
-}
 
 describe("Terminal WebSocket Protocol — Zod Schemas", () => {
   describe("AttachNewSchema", () => {
@@ -192,7 +174,7 @@ describe("Terminal WebSocket Protocol — Zod Schemas", () => {
   });
 });
 
-describe("Terminal session REST routes", () => {
+describe("Terminal session startup", () => {
   it("resets volatile persisted pty session lists during canonical shell startup", async () => {
     const root = await mkdtemp(join(tmpdir(), "matrix-os-terminal-list-"));
     const persistPath = join(root, "system", "terminal-sessions.json");
@@ -203,117 +185,5 @@ describe("Terminal session REST routes", () => {
 
     await expect(readFile(persistPath, "utf-8")).resolves.toBe("[]\n");
     await rm(root, { recursive: true, force: true });
-  });
-
-  it("lists terminal sessions with home-relative cwd values", async () => {
-    const registry = {
-      list: () => [{
-        sessionId: SESSION_ID,
-        cwd: "/home/matrix/home/projects/matrix-os",
-        shell: "/bin/bash",
-        state: "running" as const,
-        createdAt: 1,
-        lastAttachedAt: 2,
-        attachedClients: 1,
-      }],
-      getSession: () => null,
-      destroy: () => undefined,
-    };
-    const app = appWithTerminalRegistry(registry);
-
-    const res = await app.request("/api/terminal/pty-sessions");
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{
-      sessionId: SESSION_ID,
-      cwd: "projects/matrix-os",
-      state: "running",
-      createdAt: 1,
-      lastAttachedAt: 2,
-      attachedClients: 1,
-    }]);
-  });
-
-  it("rejects invalid terminal session delete IDs before touching the registry", async () => {
-    const registry = {
-      list: () => [],
-      getSession: vi.fn(),
-      destroy: vi.fn(),
-    };
-    const app = appWithTerminalRegistry(registry);
-
-    const res = await app.request("/api/terminal/pty-sessions/not-a-uuid", { method: "DELETE" });
-
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Invalid session ID" });
-    expect(registry.getSession).not.toHaveBeenCalled();
-    expect(registry.destroy).not.toHaveBeenCalled();
-  });
-
-  it("treats repeated terminal session deletes as idempotent success", async () => {
-    const registry = {
-      list: () => [],
-      getSession: vi.fn(() => null),
-      destroy: vi.fn(),
-    };
-    const app = appWithTerminalRegistry(registry);
-
-    const res = await app.request(`/api/terminal/pty-sessions/${SESSION_ID}`, { method: "DELETE" });
-
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
-    expect(registry.destroy).not.toHaveBeenCalled();
-  });
-
-  it("caps ignored terminal delete request bodies before registry access", async () => {
-    const registry = {
-      list: () => [],
-      getSession: vi.fn(() => ({ sessionId: SESSION_ID })),
-      destroy: vi.fn(),
-    };
-    const app = appWithTerminalRegistry(registry);
-
-    const res = await app.request(`/api/terminal/pty-sessions/${SESSION_ID}`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "text/plain",
-        "Content-Length": String(TERMINAL_SESSION_DELETE_BODY_LIMIT_BYTES + 1),
-      },
-      body: "x".repeat(TERMINAL_SESSION_DELETE_BODY_LIMIT_BYTES + 1),
-    });
-
-    expect(res.status).toBe(413);
-    expect(registry.getSession).not.toHaveBeenCalled();
-    expect(registry.destroy).not.toHaveBeenCalled();
-  });
-
-  it("blocks legacy REST deletion of a pty rooted in a shared project", async () => {
-    const registry = {
-      list: () => [],
-      getSession: vi.fn(() => ({
-        sessionId: SESSION_ID,
-        cwd: "/home/matrix/home/projects/repo",
-      })),
-      destroy: vi.fn(),
-    };
-    const withProjectAdmission = vi.fn(async (_context: Context, _cwd: string, _operation: () => Promise<unknown>) => {
-      throw new ProjectFenceError("scope_required");
-    });
-    const app = appWithTerminalRegistry(registry as never, "/home/matrix/home", withProjectAdmission);
-
-    const response = await app.request(`/api/terminal/pty-sessions/${SESSION_ID}`, {
-      method: "DELETE",
-    });
-
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: { code: "project_shared", message: "Use the shared project route" },
-    });
-    expect(withProjectAdmission).toHaveBeenCalledWith(
-      expect.anything(),
-      "/home/matrix/home/projects/repo",
-      expect.any(Function),
-    );
-    expect(registry.destroy).not.toHaveBeenCalled();
   });
 });

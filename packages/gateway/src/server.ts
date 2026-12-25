@@ -298,12 +298,6 @@ export {
   createAllowedOriginController,
 } from "./allowed-origins.js";
 export type { GatewayConfig, ServerMessage } from "./server/types.js";
-export {
-  registerTerminalSessionRoutes,
-  TERMINAL_SESSION_DELETE_BODY_LIMIT_BYTES,
-  type TerminalSessionRouteRegistry,
-} from "./terminal-session-routes.js";
-
 export { resetVolatilePtySessionList } from "./server/volatile-pty-session-list.js";
 
 const MAX_MAIN_WS_CLIENTS = 100;
