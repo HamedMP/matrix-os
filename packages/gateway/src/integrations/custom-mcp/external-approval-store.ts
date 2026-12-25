@@ -10,6 +10,8 @@
 import { createHash } from "node:crypto";
 import type { Kysely, Transaction } from "kysely";
 import type { PlatformDatabase } from "../../platform-db.js";
+import { lockDiscordGrantForSend } from "../google-workspace/store.js";
+import { isDirectDiscord } from "../google-workspace/types.js";
 import { INTEGRATION_APPROVAL_REVISION, isCurrentIntegrationPolicy, isCurrentServerPolicy } from "./approval-store.js";
 
 export const EXTERNAL_RUN_PREFIX = "ext.";
@@ -41,6 +43,11 @@ export interface PendingExternalApproval {
   toolName: string; createdAt: Date; expiresAt: Date;
 }
 
+interface IntegrationApproval {
+  userId: string; actorId: string; runId: string; approvalId: string; connectionId: string;
+  toolName: string; argsDigest: string;
+}
+
 export interface CustomMcpExternalApprovalStore {
   /** Owner-session decision only; refuses Chat-run approvals, which need a signed Chat proof. */
   decideExternalCustomMcpToolApproval(input: {
@@ -51,11 +58,9 @@ export interface CustomMcpExternalApprovalStore {
     userId: string; actorId: string; runId: string; approvalId: string; serverId: string;
     serverRevision: number; toolName: string; argsDigest: string;
   }): Promise<boolean>;
-  /** The same single-use consumption for a Connect Apps write; `toolName` is the registry action id. */
-  consumeExternalIntegrationToolApproval(input: {
-    userId: string; actorId: string; runId: string; approvalId: string; connectionId: string;
-    toolName: string; argsDigest: string;
-  }): Promise<boolean>;
+  /** Authorize permission checks only. A write still requires single-use consumption. */
+  verifyExternalIntegrationToolApproval(input: IntegrationApproval): Promise<boolean>;
+  consumeExternalIntegrationToolApproval(input: IntegrationApproval & { discordGrantRevision?: string }): Promise<boolean>;
   listPendingExternalCustomMcpToolApprovals(userId: string): Promise<PendingExternalApproval[]>;
 }
 
@@ -68,11 +73,15 @@ export function createCustomMcpExternalApprovalStore(
   /** Owner policy for the approval's subject, locked inside the caller's transaction. */
   async function currentPolicy(trx: Transaction<PlatformDatabase>, userId: string, approval: {
     server_id: string | null; integration_connection_id: string | null; server_revision: number; tool_name: string;
-  }): Promise<boolean> {
+  }, consumption?: { discordGrantRevision?: string }): Promise<boolean> {
     if (approval.integration_connection_id !== null) {
       const connection = await trx.selectFrom("connected_services").selectAll()
         .where("id", "=", approval.integration_connection_id).where("user_id", "=", userId).forUpdate().executeTakeFirst();
-      return approval.server_id === null && isCurrentIntegrationPolicy(connection, { userId, toolName: approval.tool_name });
+      if (approval.server_id !== null || !connection || !isCurrentIntegrationPolicy(connection, { userId, toolName: approval.tool_name })) return false;
+      if (!consumption) return true;
+      if (!isDirectDiscord(connection)) return consumption.discordGrantRevision === undefined;
+      if (!consumption.discordGrantRevision) return false;
+      return lockDiscordGrantForSend(trx, userId, connection.id, consumption.discordGrantRevision);
     }
     if (approval.server_id === null) return false;
     const server = await trx.selectFrom("custom_mcp_servers").selectAll()
@@ -80,9 +89,9 @@ export function createCustomMcpExternalApprovalStore(
     return isCurrentServerPolicy(server, { serverRevision: approval.server_revision, toolName: approval.tool_name });
   }
 
-  async function consume(input: {
+  async function authorize(operation: "verify" | "consume", input: {
     userId: string; actorId: string; runId: string; approvalId: string; toolName: string; argsDigest: string;
-  }, subject: { serverId: string | null; integrationConnectionId: string | null; serverRevision: number }): Promise<boolean> {
+  }, subject: { serverId: string | null; integrationConnectionId: string | null; serverRevision: number; discordGrantRevision?: string }): Promise<boolean> {
     if (!isExternalRun(input.runId) || input.runId.length > 256 || !input.actorId
       || input.actorId.length > 256 || !HEX_64.test(input.argsDigest)) return false;
     return db.transaction().execute(async (trx) => {
@@ -98,7 +107,8 @@ export function createCustomMcpExternalApprovalStore(
         || approval.server_id !== subject.serverId || approval.integration_connection_id !== subject.integrationConnectionId
         || approval.server_revision !== subject.serverRevision
         || approval.tool_name !== input.toolName || approval.args_digest !== input.argsDigest) return false;
-      if (!await currentPolicy(trx, input.userId, approval)) return false;
+      if (!await currentPolicy(trx, input.userId, approval, operation === "consume" ? subject : undefined)) return false;
+      if (operation === "verify") return true;
       const consumed = await trx.updateTable("custom_mcp_tool_approvals")
         .set({ status: "consumed", consumed_at: current })
         .where("id", "=", approval.id).where("status", "=", "approved").where("expires_at", ">", current)
@@ -133,12 +143,17 @@ export function createCustomMcpExternalApprovalStore(
     },
 
     async consumeExternalCustomMcpToolApproval(input) {
-      return consume(input, { serverId: input.serverId, integrationConnectionId: null, serverRevision: input.serverRevision });
+      return authorize("consume", input, { serverId: input.serverId, integrationConnectionId: null, serverRevision: input.serverRevision });
+    },
+
+    async verifyExternalIntegrationToolApproval(input) {
+      return authorize("verify", input, { serverId: null, integrationConnectionId: input.connectionId,
+        serverRevision: INTEGRATION_APPROVAL_REVISION });
     },
 
     async consumeExternalIntegrationToolApproval(input) {
-      return consume(input, { serverId: null, integrationConnectionId: input.connectionId,
-        serverRevision: INTEGRATION_APPROVAL_REVISION });
+      return authorize("consume", input, { serverId: null, integrationConnectionId: input.connectionId,
+        serverRevision: INTEGRATION_APPROVAL_REVISION, discordGrantRevision: input.discordGrantRevision });
     },
 
     async listPendingExternalCustomMcpToolApprovals(userId) {

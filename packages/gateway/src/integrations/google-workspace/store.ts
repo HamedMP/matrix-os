@@ -10,7 +10,7 @@ const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.l
 interface PendingConsent { owner: string; encrypted: string }
 interface WorkspaceGrant {
   subject: string; encrypted: string; revision: string;
-  status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean;
+  status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean; identityPending: boolean;
 }
 interface ConsentInput {
   linearRefs?: LinearGrantRefs;
@@ -22,6 +22,17 @@ async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
   const row = await tx.selectFrom("users").select("id").where("id", "=", owner).where("status", "=", "active")
     .forUpdate().executeTakeFirst();
   if (!row) throw new Error("Integration owner unavailable");
+}
+
+/** Called in the approval transaction. A concurrent refresh or disconnect
+ * can already hold the grant lock while waiting on connected_services. */
+export async function lockDiscordGrantForSend(tx: Transaction<PlatformDatabase>, owner: string, id: string, revision: string) {
+  const result = await sql`SELECT 1 FROM matrix_google_workspace_credentials
+    WHERE user_id=${owner} AND connection_id=${id} AND service='discord' AND revision=${revision}
+      AND NOT revoking AND NOT identity_pending
+      AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+    FOR UPDATE SKIP LOCKED`.execute(tx);
+  return result.rows.length === 1;
 }
 
 export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
@@ -61,6 +72,7 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           revoking BOOLEAN NOT NULL DEFAULT FALSE,
           UNIQUE(user_id, service, subject)
         )`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS identity_pending BOOLEAN NOT NULL DEFAULT FALSE`.execute(tx);
         const existing = await sql<{ definition: string }>`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
           WHERE conrelid = 'matrix_google_workspace_credentials'::regclass
             AND conname = 'matrix_google_workspace_credentials_service_check_v2' AND contype = 'c'
@@ -174,13 +186,24 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           }).returningAll().executeTakeFirstOrThrow();
         await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
           VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
-          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision`.execute(tx);
+          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision, identity_pending=FALSE`.execute(tx);
         if (input.service === "linear") await indexLinearGrant(tx, input.owner, id, input.linearRefs);
         return row;
       });
     },
+    // Settings can recover or disconnect an interrupted rotation. Never add
+    // these rows to the active inventory used for actions or tool discovery.
+    async listExpiredDiscord(owner: string) {
+      const result = await sql<ConnectedServicesTable & { refresh_pending: boolean }>`
+        SELECT c.*, (w.identity_pending AND NOT w.revoking) AS refresh_pending
+        FROM connected_services c JOIN matrix_google_workspace_credentials w
+          ON w.connection_id=c.id AND w.user_id=c.user_id AND w.service=c.service
+        WHERE c.user_id=${owner} AND c.service='discord' AND c.status='expired'
+        ORDER BY c.connected_at DESC`.execute(db);
+      return result.rows.filter(row => row.pipedream_account_id === workspaceAccountId(row.id, "discord"));
+    },
     async getGrant(owner: string, service: WorkspaceOAuthService, id: string) {
-      const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status,
+      const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status, w.identity_pending AS "identityPending",
         (w.linear_rotation_pending OR COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
         FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
           AND c.service=w.service AND c.user_id=w.user_id
@@ -203,19 +226,36 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL, linear_rotation_pending=FALSE
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}`.execute(db);
     },
+    async savePendingRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string) {
+      return db.transaction().execute(async tx => {
+        const result = await sql`UPDATE matrix_google_workspace_credentials
+          SET encrypted=${encrypted}, identity_pending=TRUE
+          WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+            AND NOT revoking AND refresh_lease_until > clock_timestamp() RETURNING connection_id`.execute(tx);
+        if (!result.rows.length) return false;
+        // The expired status blocks older runtimes from using unverified tokens.
+        const connection = await tx.updateTable("connected_services").set({ status: "expired" })
+          .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
+          .where("status", "!=", "revoked")
+          .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
+        if (!connection) throw new Error("Integration refresh unavailable");
+        return true;
+      });
+    },
     async refresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string, scopes: readonly string[],
       linearRefs?: LinearGrantRefs) {
       return db.transaction().execute(async tx => {
         const result = await sql`UPDATE matrix_google_workspace_credentials
-          SET encrypted=${encrypted}, revision=${randomUUID()}, refresh_lease_until=NULL
+          SET encrypted=${encrypted}, revision=${randomUUID()}, refresh_lease_until=NULL, identity_pending=FALSE
           WHERE connection_id=${id} AND user_id=${owner} AND service=${service}
             AND revision=${revision} AND NOT revoking AND NOT linear_rotation_pending
             AND (service<>'linear' OR refresh_lease_until > clock_timestamp()) RETURNING connection_id`.execute(tx);
         if (!result.rows.length) return false;
         const connection = await tx.updateTable("connected_services")
-          .set({ scopes: [...scopes], ...(service === "linear" ? { status: "active" as const } : {}) })
+          .set({ scopes: [...scopes], status: "active" })
           .$if(service === "linear", q => q.where("status", "=", "expired"))
           .where("id", "=", id).where("user_id", "=", owner).where("service", "=", service)
+          .where("status", "!=", "revoked")
           .where("pipedream_account_id", "=", workspaceAccountId(id, service)).returning("id").executeTakeFirst();
         if (!connection) throw new Error("Integration refresh unavailable");
         if (service === "linear") await indexLinearGrant(tx, owner, id, linearRefs);
@@ -224,8 +264,9 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
     },
     async markExpired(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
       await db.transaction().execute(async tx => {
-        const result = await sql`SELECT connection_id FROM matrix_google_workspace_credentials
-          WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking FOR UPDATE`.execute(tx);
+        const result = await sql`UPDATE matrix_google_workspace_credentials SET identity_pending=FALSE
+          WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}
+            AND NOT revoking RETURNING connection_id`.execute(tx);
         if (!result.rows.length) return;
         await tx.updateTable("connected_services").set({ status: "expired" }).where("id", "=", id).where("user_id", "=", owner)
           .where("pipedream_account_id", "=", workspaceAccountId(id, service)).where("status", "=", "active").execute();

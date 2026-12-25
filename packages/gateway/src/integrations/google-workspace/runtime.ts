@@ -1,12 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { GITHUB_CONNECT_AUTHORIZE_PATH, LINEAR_AUTHORIZE_PATH, SLACK_CONNECT_AUTHORIZE_PATH, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
+import { matrixOAuthAuthorizePath, nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
 import { timingSafeStringEquals } from "../../security/timing-safe.js";
 import type { createLinearOAuth } from "../linear/oauth.js";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
-import { GOOGLE_WORKSPACE_AUTHORIZE, GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type WorkspaceCredentials } from "./oauth.js";
+import { GoogleWorkspaceOAuthError, WorkspaceCredentialsSchema, type WorkspaceCredentials } from "./oauth.js";
 import type { GoogleWorkspaceStore } from "./store.js";
 import { WORKSPACE_OAUTH_SERVICES, workspaceAccountId, isWorkspaceOAuthService, workspaceOAuthFamily,
   type GoogleWorkspaceAction, type GoogleWorkspaceActionInput, type WorkspaceOAuthFamily, type WorkspaceOAuthService } from "./types.js";
@@ -28,6 +28,7 @@ export interface GoogleWorkspaceProvider {
       subject: string; email: string | null; displayName?: string; credentials: WorkspaceCredentials;
     }>;
     refresh(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials>;
+    validateRefreshed?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     revoke(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<void>;
     prepareRevocation?(credential: WorkspaceCredentials, signal?: AbortSignal): Promise<WorkspaceCredentials | null>;
     discardRotated?(credential: WorkspaceCredentials): Promise<void>;
@@ -36,7 +37,8 @@ export interface GoogleWorkspaceProvider {
 }
 
 export function createGoogleWorkspaceRuntime(options: {
-  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
+  store: GoogleWorkspaceStore; encryptionKey?: Buffer; linearEncryptionKey?: Buffer; slackEncryptionKey?: Buffer;
+  discordEncryptionKey?: Buffer; githubEncryptionKey?: Buffer; browserOrigin: string;
   providers: Partial<Record<WorkspaceOAuthService, GoogleWorkspaceProvider>>;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
@@ -46,7 +48,7 @@ export function createGoogleWorkspaceRuntime(options: {
   const { store, providers, encryptionKey, isEnabled, admit, now = Date.now } = options;
   const origin = new URL(options.browserOrigin);
   const keys = { "google-workspace": encryptionKey, linear: options.linearEncryptionKey, slack: options.slackEncryptionKey,
-    github: options.githubEncryptionKey };
+    discord: options.discordEncryptionKey, github: options.githubEncryptionKey };
   const configuredKeys = Object.values(keys).filter((key): key is Buffer => !!key);
   if (configuredKeys.some((key, index) => key.length !== 32 || configuredKeys.slice(0, index).some(other => timingSafeEqual(key, other)))
     || WORKSPACE_OAUTH_SERVICES.some(service => providers[service] && !keys[workspaceOAuthFamily(service)])
@@ -123,41 +125,59 @@ export function createGoogleWorkspaceRuntime(options: {
     if (!provider || !await isEnabled(owner, service)) throw new GoogleWorkspaceOAuthError("unavailable");
     return provider;
   }
-  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string) {
+  async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string, allowPendingIdentity = false) {
     const row = await store.getGrant(owner, service, id);
-    if (!row || row.status !== "active" || row.revoking) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (!row || row.revoking || (row.status !== "active" && !(allowPendingIdentity && row.status === "expired" && row.identityPending))) {
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
     if (row.refreshing) throw new GoogleWorkspaceOAuthError("unavailable");
     return row;
   }
   async function readGrant(owner: string, service: WorkspaceOAuthService, id: string, refresh = false, signal?: AbortSignal) {
     const provider = await requireEnabled(owner, service);
-    const row = await activeGrant(owner, service, id);
+    const row = await activeGrant(owner, service, id, true);
     const key = `grant:${id}`;
     const family = workspaceOAuthFamily(service);
     const credential = WorkspaceCredentialsSchema.parse(decrypt(family, row.encrypted, owner, key));
-    if ((service === "slack" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
+    if ((service === "slack" || service === "discord" || service === "github") && (!("subject" in credential) || credential.subject !== row.subject)) {
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
-    if (!refresh && (!("expiresAt" in credential) || credential.expiresAt > now() + 30_000)) return { credential, revision: row.revision, subject: row.subject, provider };
+    if (row.identityPending && !provider.oauth.validateRefreshed) throw new GoogleWorkspaceOAuthError("consent_required");
+    const fresh = !("expiresAt" in credential) || credential.expiresAt > now() + 30_000;
+    if (!row.identityPending && !refresh && fresh) return { credential, revision: row.revision, subject: row.subject, provider };
     signal?.throwIfAborted();
-    const rotating = service === "linear" || (service === "github" && "refreshToken" in credential);
+    const rotating = service === "linear" || service === "discord" || (service === "github" && "refreshToken" in credential);
     const refreshLinear = service === "linear" ? provider.oauth.refreshLinear : undefined;
     if (service === "linear" && !refreshLinear) throw new GoogleWorkspaceOAuthError("unavailable");
     if (service === "linear") await recoverIssue(owner, provider);
     const revision = rotating ? await store.beginRefresh(owner, service, id, row.revision) : row.revision;
     if (!revision) throw new GoogleWorkspaceOAuthError("unavailable");
+    if (provider.oauth.validateRefreshed && !rotating) throw new GoogleWorkspaceOAuthError("unavailable");
     let saved = false;
     let outcomeKnown = !refreshLinear;
     let updated: WorkspaceCredentials | undefined;
+    const resumeIdentityCheck = row.identityPending && fresh;
+    let pendingSaved = resumeIdentityCheck;
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
-      updated = refreshLinear ? await refreshLinear(credential, undefined, {
+      const caller = rotating ? undefined : signal;
+      updated = resumeIdentityCheck ? credential : refreshLinear ? await refreshLinear(credential, undefined, {
         declined: () => { outcomeKnown = true; },
         issued: async grant => {
           await store.recordLinearRotation(owner, id, revision, encrypt("linear", grant, owner, key), linearRefs(grant));
           outcomeKnown = true;
         },
-      }) : await provider.oauth.refresh(credential, rotating ? undefined : signal);
+      }) : await provider.oauth.refresh(credential, caller);
+      if (provider.oauth.validateRefreshed) {
+        if (!pendingSaved) {
+          if (!await store.savePendingRefresh(owner, service, id, revision, encrypt(family, updated, owner, key))) {
+            throw new GoogleWorkspaceOAuthError("unavailable");
+          }
+          pendingSaved = true;
+        }
+        await provider.oauth.validateRefreshed(updated, caller);
+        if ("expiresAt" in updated && updated.expiresAt <= now()) throw new GoogleWorkspaceOAuthError("unavailable");
+      }
       saved = await store.refresh(owner, service, id, revision, encrypt(family, updated, owner, key), updated.scopes,
         service === "linear" ? linearRefs(updated) : undefined);
       if (!saved && family !== "google-workspace") {
@@ -168,7 +188,7 @@ export function createGoogleWorkspaceRuntime(options: {
         await store.markExpired(owner, service, id, revision);
         throw new GoogleWorkspaceOAuthError("consent_required");
       }
-      if (updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
+      if (!pendingSaved && updated && updated.accessToken !== credential.accessToken) await provider.oauth.discardRotated?.(updated);
       throw error;
     } finally {
       if (rotating && outcomeKnown) await store.releaseRefresh(owner, service, id, revision);
@@ -203,11 +223,14 @@ export function createGoogleWorkspaceRuntime(options: {
   return {
     supports: (service: string): service is WorkspaceOAuthService => isWorkspaceOAuthService(service) && !!providers[service],
     eligible: async (owner: string, service: string) => isWorkspaceOAuthService(service) && !!providers[service] && await isEnabled(owner, service),
+    listExpiredDiscord: async (owner: string) => providers.discord ? store.listExpiredDiscord(owner) : [],
     async legacyRetired(owner: string, service: string) {
       return isWorkspaceOAuthService(service) && !!providers[service]
         && !!options.isLegacyRetired && await options.isLegacyRetired(owner, service) && await isEnabled(owner, service);
     },
     async start(owner: string, service: WorkspaceOAuthService, accountLabel?: string, redirectUri?: string) {
+      const authorizePath = matrixOAuthAuthorizePath(service);
+      if (!authorizePath) throw new GoogleWorkspaceOAuthError("unavailable");
       const provider = await requireEnabled(owner, service);
       if (service === "linear") await recoverIssue(owner, provider);
       if (redirectUri !== undefined && redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
@@ -219,9 +242,7 @@ export function createGoogleWorkspaceRuntime(options: {
       const payload = statePayload.parse({ service, verifier, label: accountLabel, redirectUri });
       await store.saveConsent({ owner, hash: stateHash, encrypted: encrypt(family, payload, owner, `state:${stateHash}`),
         now: new Date(timestamp), expiresAt: new Date(timestamp + 600_000) });
-      const authorizePaths = { "google-workspace": GOOGLE_WORKSPACE_AUTHORIZE, linear: LINEAR_AUTHORIZE_PATH,
-        slack: SLACK_CONNECT_AUTHORIZE_PATH, github: GITHUB_CONNECT_AUTHORIZE_PATH };
-      const url = new URL(authorizePaths[family], origin);
+      const url = new URL(authorizePath, origin);
       url.searchParams.set("state", state);
       return url.href;
     },
@@ -284,7 +305,7 @@ export function createGoogleWorkspaceRuntime(options: {
       return { connection, redirectUri: attempt.redirectUri };
     },
     async execute(owner: string, connection: Pick<ConnectedServicesTable, "id" | "user_id" | "service" | "pipedream_account_id">,
-      input: GoogleWorkspaceActionInput) {
+      input: Omit<GoogleWorkspaceActionInput, "beforeSend"> & { beforeSend?: (grantRevision: string) => Promise<void> }) {
       if (owner !== connection.user_id || !isWorkspaceOAuthService(connection.service)
         || connection.pipedream_account_id !== workspaceAccountId(connection.id, connection.service)) throw new GoogleWorkspaceOAuthError("consent_required");
       const service = connection.service;
@@ -294,10 +315,17 @@ export function createGoogleWorkspaceRuntime(options: {
       try {
         // A slow DB response can outlive the lease. Reserve the full provider deadline before dispatch.
         if (claim && performance.now() >= claim.deadline) throw new GoogleWorkspaceOAuthError("unavailable");
-        return await current.provider.action(current.credential, { ...input, beforeSend: async () => {
-          await input.beforeSend?.();
+        const checkGrant = async () => {
           await requireEnabled(owner, service);
           if ((await activeGrant(owner, service, connection.id)).revision !== current.revision) throw new GoogleWorkspaceOAuthError("consent_required");
+        };
+        return await current.provider.action(current.credential, { ...input, beforeSend: async () => {
+          await checkGrant();
+          if (input.beforeSend) {
+            await input.beforeSend(current.revision);
+            // Revocation can start after the approval commits but before its result arrives.
+            await checkGrant();
+          }
         } });
       } catch (error: unknown) {
         if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") {

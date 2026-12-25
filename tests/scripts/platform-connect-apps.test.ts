@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
-  loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadLinearConfig, loadSlackConnectConfig,
+  loadDiscordConnectConfig, loadGitHubConnectConfig, loadGoogleWorkspaceConfig, loadLinearConfig, loadSlackConnectConfig,
 } from '../../packages/platform/src/google-workspace-startup.js';
 
 const script = 'scripts/ci/platform-connect-apps-env.mjs';
@@ -53,7 +53,7 @@ describe('Connect Apps installation in Platform Cloud Run', () => {
     });
   });
 
-  it('delivers the nine installed clients to the production config loaders without exposing a secret as a plain env value', () => {
+  it('delivers all ten clients to the production config loaders without exposing a secret as a plain env value', () => {
     const plain = values(run('env-bindings', input).stdout, '|');
     const secrets = values(run('secret-bindings', input).stdout, ',');
     expect(Object.keys(plain)).toHaveLength(15);
@@ -70,7 +70,7 @@ describe('Connect Apps installation in Platform Cloud Run', () => {
       expect(Object.values(workspace!)).toContain(input['GOOGLE_' + name + '_OAUTH_CLIENT_ID']);
     }
     for (const [service, loader] of Object.entries({ linear: loadLinearConfig, slack: loadSlackConnectConfig,
-      github: loadGitHubConnectConfig })) {
+      github: loadGitHubConnectConfig, discord: loadDiscordConnectConfig })) {
       expect(loader(env)?.redirectUri).toBe(app + '/api/integrations/' + service + '/oauth/callback');
     }
   });

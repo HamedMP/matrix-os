@@ -24,6 +24,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   /** Exposes Matrix-owned Drive consent and dispatch where its provider client is installed. */
   linearOAuth: 'linear-matrix-oauth',
   linearPipedreamRetired: 'linear-pipedream-retired',
+  discordConnectOAuth: 'discord-connect-matrix-oauth',
+  discordConnectPipedreamRetired: 'discord-connect-pipedream-retired',
   slackConnectOAuth: 'slack-connect-matrix-oauth',
   slackConnectPipedreamRetired: 'slack-connect-pipedream-retired',
   gitHubConnectOAuth: 'github-connect-matrix-oauth',
