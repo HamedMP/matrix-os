@@ -34,6 +34,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           ON matrix_google_workspace_consent(user_id, created_at DESC)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS matrix_google_workspace_consent_expiry
           ON matrix_google_workspace_consent(expires_at)`.execute(tx);
+        // Subject leases survive a disconnect and relink while a create is still in flight.
+        await sql`CREATE TABLE IF NOT EXISTS matrix_google_contacts_creates (
+          subject_hash TEXT PRIMARY KEY, claim UUID NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
         await sql`CREATE TABLE IF NOT EXISTS matrix_google_workspace_credentials (
           connection_id UUID PRIMARY KEY REFERENCES connected_services(id) ON DELETE CASCADE,
           user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -91,9 +95,26 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       return rows.rows[0] ?? null;
     },
     async sweepConsent(now: Date) {
-      await sql`DELETE FROM matrix_google_workspace_consent WHERE state_hash IN (
-        SELECT state_hash FROM matrix_google_workspace_consent WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
-      )`.execute(db);
+      await db.transaction().execute(async tx => {
+        await sql`DELETE FROM matrix_google_workspace_consent WHERE state_hash IN (
+          SELECT state_hash FROM matrix_google_workspace_consent WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
+        )`.execute(tx);
+        await sql`DELETE FROM matrix_google_contacts_creates WHERE expires_at <= clock_timestamp()`.execute(tx);
+      });
+    },
+    async tryClaimContactCreate(subjectHash: string) {
+      const claim = randomUUID();
+      // Keep the 10s provider deadline inside the lease without holding a DB connection during IO.
+      const result = await sql`INSERT INTO matrix_google_contacts_creates (subject_hash, claim, expires_at)
+        VALUES (${subjectHash}, ${claim}, clock_timestamp() + interval '30 seconds')
+        ON CONFLICT (subject_hash) DO UPDATE SET claim=EXCLUDED.claim, expires_at=EXCLUDED.expires_at
+          WHERE matrix_google_contacts_creates.expires_at <= clock_timestamp()
+        RETURNING claim`.execute(db);
+      if (!result.rows.length) return null;
+      return async () => {
+        await sql`DELETE FROM matrix_google_contacts_creates
+          WHERE subject_hash=${subjectHash} AND claim=${claim}`.execute(db);
+      };
     },
     async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
       return db.transaction().execute(async tx => {

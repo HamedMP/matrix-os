@@ -161,6 +161,12 @@ it("connects the selected Contacts account and preserves its read, approval, and
     const pipedream = { revokeAccount, proxyGet, listAccounts, getAppInfo: vi.fn(async () => null) } as unknown as PipedreamConnectClient;
     const withLegacy = createIntegrationRoutes({ ...dependencies, pipedream });
     expect((await withLegacy.request("/read-call", post({ ...read, connectionId: legacy.id }))).status).toBe(409);
+    const scoped = await withLegacy.request(`/sync?service=${service}`, post());
+    expect(await scoped.json()).toMatchObject({ synced: 0, services: expect.arrayContaining([
+      expect.objectContaining({ id: direct.id, status: "active" }),
+      expect.objectContaining({ id: legacy.id, status: "reconnect_required" }),
+    ]) });
+    expect(listAccounts).not.toHaveBeenCalled();
     expect(await (await withLegacy.request("/sync", post())).json()).toMatchObject({ synced: 0 });
     expect(listAccounts).toHaveBeenCalledOnce();
     expect(proxyGet).not.toHaveBeenCalled();
