@@ -190,6 +190,12 @@ it("uses a Matrix Sheets grant across Settings, reads, Core writes, and installe
     expect(fetcher).toHaveBeenCalledTimes(callsBefore);
     expect(proxyPost).not.toHaveBeenCalled();
     expect((await withLegacy.request("/read-call", post({ ...read, connectionId: legacy.id }))).status).toBe(409);
+    const scoped = await withLegacy.request(`/sync?service=${service}`, post());
+    expect(await scoped.json()).toMatchObject({ synced: 0, services: expect.arrayContaining([
+      expect.objectContaining({ id: direct.id, status: "active" }),
+      expect.objectContaining({ id: legacy.id, status: "reconnect_required" }),
+    ]) });
+    expect(listAccounts).not.toHaveBeenCalled();
     expect(await (await withLegacy.request("/sync", post())).json()).toMatchObject({ synced: 0 });
     expect(listAccounts).toHaveBeenCalledOnce();
     expect(proxyGet).not.toHaveBeenCalled();
