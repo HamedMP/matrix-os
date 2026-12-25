@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import { DriveReadInput } from "./drive-validation.js";
 import { createReadCoalescer } from "./read-coalescer.js";
@@ -51,26 +52,44 @@ async function readBody(response: Response, maxBytes: number, signal: AbortSigna
   } finally { reader.releaseLock(); }
 }
 
-/** Fixed Drive endpoints only; Pipedream retains credentials and owner/account authorization. */
-export function createDriveContentReader(options: {
+type DriveInput = z.infer<typeof DriveReadInput>;
+type DriveRequest = (input: DriveInput, target: URL, signal: AbortSignal) => Promise<Response>;
+type LegacyOptions = {
   projectId: string; environment: "development" | "production"; getAccessToken: () => Promise<string>;
   fetcher?: (url: string, init: RequestInit) => Promise<Response>;
-}) {
+};
+
+function legacyRequester(options: LegacyOptions) {
   const projectId = z.string().min(1).max(160).regex(/^[A-Za-z0-9_-]+$/).parse(options.projectId);
   const environment = z.enum(["development", "production"]).parse(options.environment);
+  return async ({ externalUserId, accountId }: DriveInput, signal: AbortSignal) => {
+    const token = await deadline(options.getAccessToken, signal);
+    return (target: URL) => {
+      const url = new URL(`https://api.pipedream.com/v1/connect/${projectId}/proxy/${Buffer.from(target.href).toString("base64url")}`);
+      url.searchParams.set("external_user_id", externalUserId);
+      url.searchParams.set("account_id", accountId);
+      return (options.fetcher ?? fetch)(url.href, { method: "GET", redirect: "error", signal,
+        headers: { Authorization: `Bearer ${token}`, "x-pd-environment": environment } });
+    };
+  };
+}
+
+/** Fixed Drive endpoints with a bounded raw body and the selected account's request transport. */
+export function createDriveContentReader(options: LegacyOptions | { request: DriveRequest; signal?: AbortSignal }) {
+  const makeRequest = "request" in options
+    ? async (input: DriveInput, signal: AbortSignal) => (target: URL) => options.request(input, target, signal)
+    : legacyRequester(options);
   const coalesce = createReadCoalescer();
   return async (raw: unknown): Promise<DriveFileContent> => {
     const input = DriveReadInput.parse(raw);
     const { externalUserId, accountId, fileId } = input;
     return coalesce(JSON.stringify([externalUserId, accountId, fileId, input.mimeType, input.exportMimeType]), async () => {
-      const signal = AbortSignal.timeout(30_000);
+      const timeout = AbortSignal.timeout(30_000);
+      const signal = "signal" in options && options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
       try {
-        const token = await deadline(options.getAccessToken, signal);
+        const open = await makeRequest(input, signal);
         const request = async (target: URL): Promise<Response> => {
-          const url = new URL(`https://api.pipedream.com/v1/connect/${projectId}/proxy/${Buffer.from(target.href).toString("base64url")}`);
-          url.searchParams.set("external_user_id", externalUserId); url.searchParams.set("account_id", accountId);
-          const response = await deadline(() => (options.fetcher ?? fetch)(url.href, { method: "GET", redirect: "error", signal,
-            headers: { Authorization: `Bearer ${token}`, "x-pd-environment": environment } }), signal);
+          const response = await deadline(() => open(target), signal);
           if (!response.ok) {
             cancel(response.body);
             throw new DriveContentError(response.status === 403 ? "file_access_denied" : response.status === 404 ? "file_not_found" : response.status === 429 ? "rate_limited" : "read_failed");
@@ -112,4 +131,14 @@ export function createDriveContentReader(options: {
       }
     });
   };
+}
+
+/** Use only after the Drive upload schema has validated metadata and the bounded UTF-8 body. */
+export function buildDriveMultipart(params: Record<string, unknown>) {
+  const boundary = `matrix_${randomBytes(24).toString("hex")}`;
+  const metadata = JSON.stringify({ name: params.name, ...(params.folderId ? { parents: [params.folderId] } : {}) });
+  const content = String(params.content);
+  if (content.includes(boundary) || metadata.includes(boundary)) throw new Error("Drive upload unavailable");
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${params.mimeType ?? "text/plain"}\r\n\r\n${content}\r\n--${boundary}--\r\n`;
+  return { body, contentType: `multipart/related; boundary=${boundary}` };
 }
