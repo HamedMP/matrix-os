@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { ConnectedServicesTable, PlatformDatabase } from "../../platform-db.js";
+import { assertZoomConsentCurrent, revokeZoomConsent } from "../zoom-connect-apps/grant-fence.js";
 import { isGoogleWorkspaceService, WORKSPACE_OAUTH_SERVICES, workspaceAccountId, type WorkspaceOAuthService } from "./types.js";
 import { claimOutsideLinearExchange, indexLinearGrant, linearIssuance, linearRetirement,
   reserveLinearExchange, stageLinearRetirement, type LinearGrantRefs } from "../linear/retirement.js";
@@ -8,6 +9,7 @@ import { claimOutsideLinearExchange, indexLinearGrant, linearIssuance, linearRet
 const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.lit(service)));
 
 interface PendingConsent { owner: string; encrypted: string }
+interface ConsumedConsent extends PendingConsent { createdAt: Date }
 interface WorkspaceGrant {
   subject: string; encrypted: string; revision: string;
   status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean; identityPending: boolean;
@@ -16,7 +18,7 @@ interface WorkspaceGrant {
 interface ConsentInput {
   linearRefs?: LinearGrantRefs;
   owner: string; service: WorkspaceOAuthService; subject: string; email: string | null; label?: string; displayName?: string;
-  scopes: readonly string[]; encrypt(connectionId: string): string; linearExchange?: string;
+  scopes: readonly string[]; consentStartedAt?: Date; encrypt(connectionId: string): string; linearExchange?: string;
 }
 
 async function lockOwner(tx: Transaction<PlatformDatabase>, owner: string) {
@@ -113,6 +115,11 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS refresh_lease_until TIMESTAMPTZ`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
           DROP CONSTRAINT IF EXISTS matrix_workspace_oauth_service_check`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS authorization_started_at TIMESTAMPTZ`.execute(tx);
+        await sql`CREATE TABLE IF NOT EXISTS matrix_zoom_deauthorization (
+          subject_hash TEXT PRIMARY KEY, deauthorized_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL
+        )`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS matrix_zoom_deauthorization_expiry ON matrix_zoom_deauthorization(expires_at)`.execute(tx);
         // A provider can revoke a subject's entire app grant. Different owners must never share it.
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS matrix_google_workspace_subject_grant
           ON matrix_google_workspace_credentials(service, subject)`.execute(tx);
@@ -142,8 +149,8 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       return result.rows.length === 1;
     },
     async consumeConsent(hash: string, now: Date) {
-      const rows = await sql<PendingConsent>`DELETE FROM matrix_google_workspace_consent
-        WHERE state_hash=${hash} AND expires_at>${now} RETURNING user_id AS owner, encrypted`.execute(db);
+      const rows = await sql<ConsumedConsent>`DELETE FROM matrix_google_workspace_consent
+        WHERE state_hash=${hash} AND expires_at>${now} RETURNING user_id AS owner, encrypted, created_at AS "createdAt"`.execute(db);
       return rows.rows[0] ?? null;
     },
     async sweepConsent(now: Date) {
@@ -168,6 +175,14 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           WHERE subject_hash=${subjectHash} AND claim=${claim}`.execute(db);
       };
     },
+    async sweepZoomDeauthorizations(now: Date) {
+      await sql`DELETE FROM matrix_zoom_deauthorization WHERE subject_hash IN (
+        SELECT subject_hash FROM matrix_zoom_deauthorization WHERE expires_at <= ${now} ORDER BY expires_at LIMIT 500
+      )`.execute(db);
+    },
+    async deauthorizeZoom(subject: string, deauthorizedAt: Date) {
+      await revokeZoomConsent(db, subject, deauthorizedAt);
+    },
     async connect(input: ConsentInput): Promise<ConnectedServicesTable> {
       return db.transaction().execute(async tx => {
         await lockOwner(tx, input.owner);
@@ -177,6 +192,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
             WHERE user_id=${input.owner} AND revision=${input.linearExchange} AND issued IS NOT NULL AND expires_at > clock_timestamp()
             RETURNING user_id`.execute(tx);
           if (!lease.rows.length) throw new Error("Integration exchange expired");
+        }
+        if (input.service === "zoom") {
+          if (!input.consentStartedAt) throw new Error("Integration authorization unavailable");
+          await assertZoomConsentCurrent(tx, input.subject, input.consentStartedAt);
         }
         const current = await sql<{ id: string; revoking: boolean; refreshing: boolean }>`SELECT connection_id AS id, revoking,
           (linear_rotation_pending OR COALESCE(refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
@@ -196,9 +215,10 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           : await tx.insertInto("connected_services").values({ ...changes, account_label: input.label ?? input.displayName ?? input.email ?? input.subject,
             id, user_id: input.owner, service: input.service, pipedream_account_id: workspaceAccountId(id, input.service), last_used_at: null,
           }).returningAll().executeTakeFirstOrThrow();
-        await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
-          VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
-          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision, identity_pending=FALSE`.execute(tx);
+        await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision,authorization_started_at)
+          VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()},${input.consentStartedAt ?? null})
+          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision,
+            authorization_started_at=EXCLUDED.authorization_started_at, identity_pending=FALSE`.execute(tx);
         if (input.service === "linear") await indexLinearGrant(tx, input.owner, id, input.linearRefs);
         return row;
       });
