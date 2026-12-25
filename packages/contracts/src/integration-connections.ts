@@ -73,6 +73,8 @@ export const DISCORD_CONNECT_AUTHORIZE_PATH = "/api/integrations/discord/oauth/a
 export const DISCORD_CONNECT_CALLBACK_PATH = "/api/integrations/discord/oauth/callback";
 export const GITHUB_CONNECT_AUTHORIZE_PATH = "/api/integrations/github/oauth/authorize";
 export const GITHUB_CONNECT_CALLBACK_PATH = "/api/integrations/github/oauth/callback";
+export const JIRA_CONNECT_AUTHORIZE_PATH = "/api/integrations/jira/oauth/authorize";
+export const JIRA_CONNECT_CALLBACK_PATH = "/api/integrations/jira/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts", "google_slides"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -83,6 +85,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   slack: "matrix_slack_",
   github: "matrix_github_",
   discord: "matrix_discord_",
+  jira: "matrix_jira_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -100,6 +103,7 @@ const directAuthorizationPaths = {
   slack: SLACK_CONNECT_AUTHORIZE_PATH,
   github: GITHUB_CONNECT_AUTHORIZE_PATH,
   discord: DISCORD_CONNECT_AUTHORIZE_PATH,
+  jira: JIRA_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
