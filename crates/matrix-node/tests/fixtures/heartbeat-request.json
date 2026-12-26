@@ -1,0 +1,69 @@
+{
+  "agentVersion": "0.1.0",
+  "capacity": {
+    "agentFootprints": [
+      {
+        "nodeId": "node_01HZX8K2",
+        "rssBytes": 1610612736
+      },
+      {
+        "nodeId": "node_01HZX8K3",
+        "rssBytes": 805306368
+      }
+    ],
+    "cpu": {
+      "cores": 8,
+      "load1m": 0.5
+    },
+    "disk": {
+      "freeBytes": 107374182400,
+      "mount": "/"
+    },
+    "maxConcurrentAgents": 6,
+    "memory": {
+      "availableBytes": 10737418240,
+      "swapGrowthBytesPerMin": 0,
+      "swapTotalBytes": 4294967296,
+      "swapUsedBytes": 0,
+      "totalBytes": 17179869184
+    },
+    "power": {
+      "batteryPct": 81,
+      "lidInhibitActive": false,
+      "onAc": false
+    },
+    "pressure": {
+      "fullAvg10": 2.25,
+      "kind": "linux_psi",
+      "someAvg10": 12.5
+    },
+    "pressureState": {
+      "level": "pressured",
+      "reasons": [
+        "psi_full"
+      ]
+    },
+    "profile": "standard",
+    "sampledAt": "2026-12-08T18:00:05.123Z"
+  },
+  "reach": {
+    "ssh": {
+      "hostKeys": [
+        {
+          "algorithm": "ssh-ed25519",
+          "fingerprint": "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8"
+        }
+      ],
+      "listening": true
+    },
+    "tailscale": {
+      "dnsName": "old-thinkpad.tail1234.ts.net",
+      "ips": [
+        "100.101.102.103"
+      ],
+      "online": true
+    },
+    "user": "hamed"
+  },
+  "uptimeSec": 3600
+}

@@ -371,6 +371,44 @@ mod tests {
     }
 
     #[test]
+    fn the_start_request_matches_the_shared_fixture() {
+        let host = HostReport {
+            hostname: "old-thinkpad".into(),
+            os: "linux",
+            arch: "x86_64",
+            ram_bytes: 8_201_940_992,
+            disk_free_bytes: 120_034_123_776,
+            uid: 1000,
+            agent_version: "0.1.0",
+            wsl: false,
+        };
+        let request = StartRequest {
+            public_key: "6oW7m3Yw1Qx0b2n4c6d8e0f2g4h6i8j0k2l4m6n8o0A".into(),
+            host: &host,
+            footprint: "lightweight",
+            transport: Transport::Ssh,
+            pair_code: Some("K7M4-P9Q2".into()),
+        };
+        crate::fixtures::check("enroll-start-request.json", &serde_json::to_value(&request).unwrap());
+    }
+
+    #[test]
+    fn platform_replies_in_the_shared_fixtures_are_accepted() {
+        let start: StartResponse =
+            serde_json::from_value(crate::fixtures::read("enroll-start-response.json")).unwrap();
+        validate_start(&start, "https://app.matrix-os.com").unwrap();
+        let polls = crate::fixtures::read("enroll-poll-responses.json");
+        let parsed: Vec<PollResponse> = serde_json::from_value(polls).unwrap();
+        assert_eq!(parsed.len(), 5);
+        assert_eq!(
+            &parsed[..4],
+            [PollResponse::Pending, PollResponse::SlowDown, PollResponse::Expired, PollResponse::Denied]
+        );
+        let PollResponse::Ready(node) = &parsed[4] else { panic!("the last fixture is the ready reply") };
+        validate_ready(node).unwrap();
+    }
+
+    #[test]
     fn qr_renders_blocks_with_a_quiet_zone() {
         let qr = render_qr("https://app.matrix-os.com/connect?s=handle").unwrap();
         assert!(qr.lines().count() > 10);

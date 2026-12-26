@@ -7,11 +7,15 @@ on:
   pull_request:
     paths:
       - "crates/**"
+      - "packages/contracts/src/compute-nodes/**"
+      - "tests/contracts/compute-nodes.test.ts"
       - ".github/workflows/matrix-node.yml"
   push:
     branches: [main]
     paths:
       - "crates/**"
+      - "packages/contracts/src/compute-nodes/**"
+      - "tests/contracts/compute-nodes.test.ts"
       - ".github/workflows/matrix-node.yml"
 
 permissions:
@@ -58,6 +62,25 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  # The Rust tests write the wire fixtures; this checks the platform-side Zod
+  # contract against the same files, so neither side can drift alone.
+  contract:
+    name: Wire contract (Rust fixtures against Zod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run tests/contracts/compute-nodes.test.ts
 
   build:
     name: Build (${{ matrix.target }})
