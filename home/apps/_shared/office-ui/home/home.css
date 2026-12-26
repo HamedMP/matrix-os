@@ -1,0 +1,170 @@
+/* The Docs and Sheets home (Figma H.1/H.2). Tokens only (--app-*, --oui-*), so the
+ * dark frames (H.1d/H.2d) follow the Matrix theme bridge with no new colours. */
+.oui-home {
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; height: 100%; min-height: 0; overflow: auto;
+  padding: 24px clamp(16px, 2.4vw, 32px) 32px; background: var(--app-bg); color: var(--app-fg);
+}
+.oui-home__actions { display: flex; gap: 8px; align-items: center; }
+.oui-home__actions svg { flex: none; }
+
+.oui-home__nav { padding: 12px 10px; }
+.oui-home__nav ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.oui-home__nav-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--oui-radius-sm);
+  background: none; color: var(--app-muted-fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.oui-home__nav-item:hover { background: var(--oui-hover); color: var(--app-fg); }
+.oui-home__nav-item[aria-current="page"] { background: var(--oui-active); color: var(--app-fg); font-weight: 600; }
+.oui-home__nav-item:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__nav-label { flex: 1 1 auto; }
+.oui-home__nav-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--app-muted-fg); }
+
+/* Docs and Sheets navigation stays reachable beneath the Studio tab strip at narrow widths. */
+@media (max-width: 720px) {
+  :root[data-studio-v2] .oui-frame--office-home.has-left .oui-frame__body {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-studio-v2] .oui-frame--office-home .oui-frame__rail {
+    display: block; min-width: 0; padding: 0; overflow-x: auto;
+    border-right: 0; border-bottom: 1px solid var(--oui-line); background: var(--app-bg);
+  }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav { padding: 4px 12px; }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav ul { flex-direction: row; }
+  :root[data-studio-v2] .oui-frame--office-home .oui-home__nav-item { width: auto; white-space: nowrap; }
+}
+
+.oui-home__top { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(220px, 1fr); gap: 16px; }
+.oui-home__heading { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.oui-home__muted { margin: 0; font-size: 12px; color: var(--app-muted-fg); }
+.oui-home__eyebrow { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--app-muted-fg); }
+
+.oui-home__continue {
+  display: grid; grid-template-columns: minmax(140px, 220px) minmax(0, 1fr); gap: 16px; padding: 16px;
+  border: 1px solid var(--oui-line); border-radius: 14px; background: var(--app-card);
+}
+.oui-home__continue-thumb {
+  display: grid; place-items: center; min-height: 180px; border-radius: 10px; background: color-mix(in srgb, var(--app-fg) 3%, var(--app-card));
+}
+.oui-home__continue-thumb .oui-thumb { width: 64%; height: auto; }
+.oui-home__continue-body { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; min-width: 0; }
+.oui-home__continue-name { margin: 0; font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
+.oui-home__chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 4px; }
+.oui-home__chip { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 560; }
+.oui-home__chip--info { background: color-mix(in srgb, var(--app-primary) 12%, var(--app-card)); color: var(--oui-accent-ink); }
+.oui-home__chip--success { background: color-mix(in srgb, var(--app-success, var(--oui-accent)) 14%, var(--app-card)); color: var(--oui-accent-ink); }
+.oui-home__continue-actions { display: flex; gap: 12px; align-items: center; margin-top: 4px; }
+
+.oui-home__pinned { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.oui-home__pin-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.oui-home__pin-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 12px; border: 1px solid var(--oui-line);
+  border-radius: 8px; background: var(--app-card); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.oui-home__pin-row:hover:not(:disabled) { background: var(--oui-hover); }
+.oui-home__pin-row:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__pin-name { flex: 1 1 auto; min-width: 0; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.oui-home__section { display: flex; flex-direction: column; gap: 12px; }
+.oui-home__section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.oui-home__grid, .oui-home__templates {
+  margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px;
+}
+.oui-home__grid-placeholder { min-height: 204px; }
+.oui-home__card { position: relative; min-height: 204px; border: 1px solid var(--oui-line); border-radius: 10px; background: var(--app-card); }
+.oui-home__card--skeleton { background: color-mix(in srgb, var(--app-fg) 4%, var(--app-card)); }
+@media (prefers-reduced-motion: no-preference) {
+  .oui-home__card--skeleton { animation: oui-home-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes oui-home-pulse { 50% { opacity: .55; } }
+.oui-home__card-open {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; height: 100%; padding: 8px 8px 10px; border: 0; border-radius: 10px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.oui-home__card-open:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__card-open:disabled { cursor: default; }
+.oui-home__card[data-state="missing"] .oui-home__card-thumb { opacity: .45; }
+.oui-home__card-thumb {
+  display: grid; place-items: center; height: 138px; margin-bottom: 6px; border-radius: 8px;
+  background: color-mix(in srgb, var(--app-fg) 3%, var(--app-card));
+}
+.oui-home__card-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oui-home__card-line { font-size: 12px; color: var(--app-muted-fg); }
+.oui-home__card-pin {
+  position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--oui-line);
+  border-radius: 6px; background: var(--app-card); color: var(--app-muted-fg); cursor: pointer; opacity: 0;
+}
+.oui-home__card:hover .oui-home__card-pin, .oui-home__card-pin:focus-visible, .oui-home__card-pin[aria-pressed="true"] { opacity: 1; }
+.oui-home__card-pin:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__conflict { display: block; padding: 4px 8px 8px; font-size: 12px; color: var(--app-muted-fg); }
+.oui-home__pin-failure { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding: 4px 8px 8px; font-size: 12px; color: var(--app-muted-fg); }
+.oui-home__link { padding: 0; border: 0; background: none; color: var(--oui-accent-ink); font: inherit; text-decoration: underline; cursor: pointer; }
+
+@media (max-width: 860px) {
+  .oui-home__top { grid-template-columns: minmax(0, 1fr); }
+  .oui-home__continue { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Skeleton thumbnails: shapes only, coloured from tokens. */
+.oui-skeleton-thumb { display: block; width: 70%; max-height: 100%; height: auto; }
+.oui-skeleton-thumb--sheet { width: 82%; }
+.oui-skeleton-thumb__page { fill: var(--app-card); stroke: var(--oui-line); }
+.oui-skeleton-thumb__line { fill: color-mix(in srgb, var(--app-fg) 16%, var(--app-card)); }
+.oui-skeleton-thumb__line--title, .oui-skeleton-thumb__line--heading { fill: var(--oui-accent); }
+.oui-skeleton-thumb__cell { fill: color-mix(in srgb, var(--app-fg) 18%, var(--app-card)); }
+.oui-skeleton-thumb__header { fill: color-mix(in srgb, var(--oui-accent) 70%, var(--app-card)); }
+
+/* Empty states (H.5). */
+.oui-empty-home { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 24px; text-align: center; }
+.oui-empty-home__icon {
+  display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%;
+  background: color-mix(in srgb, var(--app-fg) 4%, var(--app-card)); color: var(--app-fg);
+}
+.oui-empty-home__headline { margin: 6px 0 0; font-size: 18px; font-weight: 650; }
+.oui-empty-home__description { max-width: 300px; margin: 0; font-size: 13px; line-height: 1.45; color: var(--app-muted-fg); }
+.oui-empty-home__hint { max-width: 300px; margin: 0; font-size: 12px; line-height: 1.45; color: var(--app-muted-fg); }
+.oui-empty-home__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.oui-empty-home__rabbit {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 40px; margin-top: 10px; padding: 0 16px; border: 1px solid var(--oui-line);
+  border-radius: 999px; background: var(--app-card); color: var(--app-fg); font: inherit; font-size: 13px; cursor: pointer;
+}
+.oui-empty-home__rabbit:hover:not(:disabled) { background: var(--oui-hover); }
+.oui-empty-home__rabbit:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+
+/* Remove from Recent, and its 5 s undo bar (an overlay, so the grid never shifts). */
+.oui-home__card-remove {
+  position: absolute; top: 12px; right: 44px; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--oui-line);
+  border-radius: 6px; background: var(--app-card); color: var(--app-muted-fg); cursor: pointer; opacity: 0;
+}
+.oui-home__card:hover .oui-home__card-remove, .oui-home__card-remove:focus-visible { opacity: 1; }
+.oui-home__card-remove:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__live { position: sticky; top: 0; z-index: 2; height: 0; }
+.oui-home__undo {
+  display: inline-flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; border: 1px solid var(--oui-line); border-radius: 10px;
+  background: var(--app-card); box-shadow: var(--oui-shadow); font-size: 13px;
+}
+
+/* Ask a rabbit (HOME-7). */
+.oui-rabbit-box { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--oui-line); border-radius: 14px; background: var(--app-card); }
+.oui-rabbit-box--off { flex-direction: row; align-items: center; gap: 12px; color: var(--app-muted-fg); }
+.oui-rabbit-box__row { display: flex; align-items: center; gap: 12px; }
+.oui-rabbit-box__avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--oui-accent) 16%, var(--app-card)); color: var(--oui-accent-ink); flex: none; }
+.oui-rabbit-box__input { flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 0 4px; border: 0; background: none; color: var(--app-fg); font: inherit; font-size: 14px; }
+.oui-rabbit-box__input:focus-visible { outline: none; box-shadow: var(--oui-focus); border-radius: 6px; }
+.oui-rabbit-box__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.oui-rabbit-box__chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 1px solid var(--oui-line); border-radius: 999px;
+  background: none; color: var(--app-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.oui-rabbit-box__chip:hover:not(:disabled) { background: var(--oui-hover); }
+.oui-rabbit-box__chip:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+
+/* Source chips (H.1/H.2): Matrix home is the listed source; the others are actions. */
+.oui-home__sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.oui-home__source {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border: 1px solid var(--oui-line); border-radius: 999px;
+  background: var(--app-card); color: var(--app-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.oui-home__source.is-active { background: var(--oui-active); cursor: default; }
+.oui-home__source:hover:not(.is-active) { background: var(--oui-hover); }
+.oui-home__source:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-home__more { align-self: flex-start; }
