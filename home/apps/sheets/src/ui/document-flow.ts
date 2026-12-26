@@ -22,8 +22,10 @@ import { useSessionBound } from "./session-bound";
 import { type SheetsTemplateId, buildTemplate, sheetsTemplate } from "./templates";
 
 export type DocumentAction =
-  | { kind: "open"; path: string }
-  | { kind: "new"; rows?: string[][]; template?: SheetsTemplateId }
+  /** `onOpened` runs only when this workbook opened, with its session (Resume binds to it); never for a blocked or superseded open. */
+  | { kind: "open"; path: string; onOpened?: (session: object) => void }
+  /** `onOpened` runs only when this new workbook opened (also after Discard), with its session; never for a blocked or superseded one. */
+  | { kind: "new"; rows?: string[][]; template?: SheetsTemplateId; onOpened?: (session: object) => void }
   | { kind: "local"; name: string; bytes: Uint8Array }
   | { kind: "close" };
 
@@ -116,6 +118,7 @@ export function useDocumentFlow(host: SessionHost, recents: RecentFiles, downloa
         const imported = session.setInputs(session.getState().activeSheetId, { row: 0, col: 0 }, action.rows, "Import CSV");
         if (!imported.ok) toast.show({ title: "The text could not be imported", description: imported.message, tone: "danger" });
       }
+      if (result.status === "opened" && (action.kind === "new" || action.kind === "open")) action.onOpened?.(result.session);
       return "opened";
     },
     [host, recents, toast, setPending],

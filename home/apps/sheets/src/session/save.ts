@@ -41,6 +41,10 @@ export interface SaveHost {
   /** True while proposed changes wait for review: a values-only format cannot store them. */
   reviewPending(): boolean;
   log(message: string, error: unknown): void;
+  /** A save (manual or autosave) wrote the workbook over its own path. */
+  savedInPlace?(path: string, writtenAt: string): void;
+  /** The workbook continues under a new path. */
+  pathBound?(path: string, writtenAt: string): void;
 }
 
 export interface SaveTarget {
@@ -210,10 +214,9 @@ export class SaveController {
     }
     // The document was closed or replaced while it was being serialised: these bytes are no longer wanted.
     if (this.stale(epoch)) return { status: "superseded" };
+    let written: Awaited<ReturnType<SessionFiles["write"]>>;
     try {
-      const written = await this.options.files.write(path, bytes, { ifVersion: this.version });
-      if (this.stale(epoch)) return { status: "superseded" };
-      this.version = written.version;
+      written = await this.options.files.write(path, bytes, { ifVersion: this.version });
     } catch (error: unknown) {
       if (this.stale(epoch)) return { status: "superseded" };
       if (isVersionConflict(error)) {
@@ -225,8 +228,11 @@ export class SaveController {
       }
       return this.fail(error, automatic);
     }
+    if (this.stale(epoch)) return { status: "superseded" };
+    this.version = written.version;
     this.savedSeq = seq;
     this.retries = 0;
+    // The status line uses this machine's clock; the write's own time goes to the home report.
     this.lastSavedAt = this.options.now();
     if (this.dirty) {
       // Edits arrived while the file was being written.
@@ -236,6 +242,7 @@ export class SaveController {
       this.saveState = "saved";
     }
     this.host.changed();
+    this.host.savedInPlace?.(path, written.modifiedAt);
     return { status: "saved", path };
   }
 
@@ -257,10 +264,11 @@ export class SaveController {
     const previous = this.saveState;
     this.saveState = "saving";
     this.host.changed();
+    let written: Awaited<ReturnType<SessionFiles["write"]>>;
     try {
       const bytes = await this.host.serialize(format, csv);
       if (this.stale(epoch)) return { status: "superseded" };
-      const written = await this.options.files.write(path, bytes, { ifVersion: null, createParents: true });
+      written = await this.options.files.write(path, bytes, { ifVersion: null, createParents: true });
       if (this.stale(epoch)) return { status: "superseded" };
       this.cancelTimer();
       this.path = written.path;
@@ -274,7 +282,6 @@ export class SaveController {
       this.saveState = "saved";
       if (this.dirty) this.noteEdit();
       this.host.changed();
-      return { status: "saved", path: written.path };
     } catch (error: unknown) {
       if (this.stale(epoch)) return { status: "superseded" };
       // The state the session was in stays: a failed copy does not resolve a conflict.
@@ -285,6 +292,8 @@ export class SaveController {
       this.host.log("save as failed", error);
       return { status: "error", code: mapped.code, message: mapped.message };
     }
+    this.host.pathBound?.(written.path, written.modifiedAt);
+    return { status: "saved", path: written.path };
   }
 
   /**

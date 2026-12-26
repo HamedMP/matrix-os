@@ -3,12 +3,14 @@
  * menu bar ribbon, grid with name box, sheet tabs, status bar, find and
  * replace and the right panel.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AiAccess, AppFrame, aiAccessMessage, useToast, watchLeave } from "../../../_shared/office-ui";
 import { SheetGrid, createSheetGridController } from "../grid";
-import type { SheetsAi } from "../agent";
+import type { SheetSelection, SheetsAi } from "../agent";
 import type { SheetSession } from "../session/session";
 import { useAssistantState } from "./agent";
+import { selectionFromGrid } from "./agent/selection";
+import { SheetsAskAbout } from "./agent/SheetsAskAbout";
 import { logFailure } from "./bridge";
 import { type Download, type Notify, downloadActiveSheetCsv, downloadWorkbook, saveCopyNow, saveDocument } from "./file-actions";
 import { FindReplace } from "./FindReplace";
@@ -23,6 +25,8 @@ import { activeStyle } from "./ribbon-commands";
 import { SaveBanner } from "./SaveBanner";
 import { SheetTabs } from "./SheetTabs";
 import { useTabLook } from "./tab-look";
+import type { ResumeRequest } from "./home-anchor";
+import { type LeaveReport, useContinueCell } from "./use-continue-cell";
 import type { TabLookStore } from "./sheet-tabs-model";
 import { StatusBar } from "./StatusBar";
 import { SheetsTitleBar } from "./TitleActions";
@@ -50,11 +54,19 @@ export interface WorkbenchProps {
   aiAccess?: AiAccess;
   files: WorkbenchFiles;
   download: Download;
+  /** "Ask about this" on a cell (spec 2788 ASK-1), on with `studio_v2_office`. */
+  askAbout?: boolean;
+  /** Ask a rabbit from the home (HOME-7): run this request once in the Assistant; changes arrive as a proposal. */
+  assistantStart?: { prompt: string } | null;
+  /** Resume from the home's Continue card (HOME-3): go to the cell once, optionally with the Assistant. */
+  resume?: ResumeRequest | null;
+  /** Reports the cell the owner leaves this workbook at (HOME-3); set only with the office home on. */
+  onLeave?: LeaveReport;
 }
 
 const DEFAULT_VIEW: ViewOptions = { formulaBar: true, gridlines: true };
 
-export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download }: WorkbenchProps) {
+export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false, assistantStart = null, resume = null, onLeave }: WorkbenchProps) {
   const toast = useToast();
   const state = useSessionState(session);
   const controller = useMemo(() => createSheetGridController(session), [session]);
@@ -129,11 +141,34 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
 
   const togglePanel = useCallback((id: PanelId): void => setPanel((current) => (current === id ? null : id)), []);
   const closePanel = useCallback(() => setPanel(null), []);
+  // The cell pinned in the Assistant by the inline Ask card's "Continue in Assistant" (ASK-4).
+  const [askContext, setAskContext] = useState<{ label: string; selection: SheetSelection } | null>(null);
+  const continueAsk = useCallback((context: { label: string; selection: SheetSelection }) => {
+    setAskContext(context);
+    setPanel("assistant");
+  }, []);
+  const gridHost = useRef<HTMLDivElement>(null);
+  const readGridHost = useCallback(() => gridHost.current, []);
   const openReview = useCallback(() => setPanel("review"), []);
   const { review, assistant } = useSheetPanels(session, controller, ai, openReview);
   const reviewState = useReviewState(review);
   const assistantBusy = useAssistantState(assistant).busy;
+  const started = useRef<{ prompt: string } | null>(null);
+  useEffect(() => {
+    if (assistantStart === null || started.current === assistantStart) return;
+    started.current = assistantStart;
+    setPanel("assistant");
+    const selection = selectionFromGrid(controller);
+    if (selection !== null) void assistant.ask(assistantStart.prompt, selection);
+  }, [assistantStart, assistant, controller]);
   const aiAvailable = ai !== null && aiAccess === "available";
+  // "Open the Assistant" on the Continue card opens the panel with the focus in it.
+  const [assistantFocus, setAssistantFocus] = useState(0);
+  const focusAssistant = useCallback(() => {
+    setPanel("assistant");
+    setAssistantFocus((count) => count + 1);
+  }, []);
+  useContinueCell(session, controller, onLeave, resume, focusAssistant);
 
   const fileCommands: FileCommands = useMemo(() => {
     // A file command runs only once the editor's text is stored: a refused formula keeps the editor open and stops it.
@@ -193,6 +228,9 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
             aiAvailable={aiAvailable}
             unavailableMessage={aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
             onClose={closePanel}
+            askContext={askContext}
+            onClearAskContext={() => setAskContext(null)}
+            focusKey={assistantFocus}
           />
         )
       }
@@ -212,9 +250,12 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
             onMessage={notify}
           />
         )}
-        <div className={`sheets-grid-host${view.gridlines ? "" : " is-gridless"}${view.formulaBar ? "" : " is-barless"}`}>
+        <div ref={gridHost} className={`sheets-grid-host${view.gridlines ? "" : " is-gridless"}${view.formulaBar ? "" : " is-barless"}`}>
           <SheetGrid session={session} controller={controller} showFormulaBar={view.formulaBar} label={`${state.name}, ${session.sheet(state.activeSheetId).name}`} />
           {view.formulaBar && <NameBox controller={controller} selection={selection} revision={revision} onFailure={(message) => notify(message, "warning")} />}
+          {askAbout && (
+            <SheetsAskAbout session={session} controller={controller} active={selection.active} ai={ai} aiAccess={aiAccess} assistant={assistant} gridHost={readGridHost} onContinue={continueAsk} />
+          )}
         </div>
         <SheetTabs session={session} activeSheetId={state.activeSheetId} revision={revision} look={look} onLookChange={setLook} onFailure={(message) => notify(message, "warning")} afterEdit={afterEdit} />
       </div>
