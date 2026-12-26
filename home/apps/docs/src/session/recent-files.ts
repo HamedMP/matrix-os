@@ -40,7 +40,17 @@ export interface RecentFilesOptions {
   limit?: number;
   now?: () => Date;
   log?: (message: string, error: unknown) => void;
+  /**
+   * The office home (spec 2788 §5 expand phase): every touch is also sent
+   * there, so the new home and this slot stay in step until the slot is
+   * retired. A mirror failure is logged and never fails the touch. `kind`: an
+   * open, a Save as (the owner saved it under this path), or a save in place.
+   */
+  mirror?: (path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown>;
 }
+
+/** What reached the office home: an open, a Save as to this path, or a save in place. */
+export type RecentMirrorKind = "open" | "saved-as" | "saved";
 
 interface StoredList {
   id: string;
@@ -80,6 +90,7 @@ export class RecentFilesStore {
   private readonly limit: number;
   private readonly now: () => Date;
   private readonly log: (message: string, error: unknown) => void;
+  private readonly mirror: ((path: string, kind: RecentMirrorKind, editedAt?: string) => Promise<unknown>) | undefined;
   /** Changes from this window run one after another, so they do not race each other. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -88,6 +99,7 @@ export class RecentFilesStore {
     this.limit = Math.min(MAX_RECENT_LIMIT, Math.max(1, Math.floor(options.limit ?? DEFAULT_RECENT_LIMIT)));
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? ((message, error) => console.warn(message, error));
+    this.mirror = options.mirror;
   }
 
   /** Newest first, one entry per path. Empty when the store cannot be read. */
@@ -101,10 +113,28 @@ export class RecentFilesStore {
     }
   }
 
-  /** Puts a document at the top of the list. */
-  touch(file: { path: string; name: string }): Promise<void> {
+  /** Like `list`, but a failed read rejects instead of answering empty (the one-time import needs the difference). */
+  async listStrict(): Promise<RecentFile[]> {
+    const stored = await this.read();
+    return stored === null ? [] : stored.entries.slice(0, this.limit);
+  }
+
+  /**
+   * The owner saved the document in place: the office home records the edit
+   * (time and who) without reordering; this slot is unchanged.
+   */
+  saved(path: string, editedAt: string): void {
+    if (!this.mirror || !isBridgePath(path)) return;
+    void this.mirror(path, "saved", editedAt).catch((error: unknown) => this.log("docs: could not update the office home", error));
+  }
+
+  /** Puts a document at the top of the list. Save As includes the write's timestamp. */
+  touch(file: { path: string; name: string }, { editedAt }: { editedAt?: string } = {}): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
     const name = file.name.slice(0, MAX_NAME_LENGTH) || file.path;
+    if (this.mirror) {
+      void this.mirror(file.path, editedAt === undefined ? "open" : "saved-as", editedAt).catch((error: unknown) => this.log("docs: could not update the office home", error));
+    }
     return this.enqueue(
       () =>
         this.change((entries) => {

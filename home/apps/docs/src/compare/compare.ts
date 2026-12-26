@@ -38,10 +38,30 @@ export interface KindCount {
 
 export type CompareFailure = "no_document" | "not_found" | "too_large" | "unreadable" | "unavailable" | "blocked" | "document_changed" | "document_edited";
 
+type CompareFailed = { status: "failed"; reason: CompareFailure; message: string };
+
 export type CompareFlowResult =
   /** `documentKey`: the session key of the comparison document the flow opened. */
   | { status: "compared"; name: string; documentKey: number; summary: CompareSummary; answer: SubstantiveAnswer; counts: KindCount[] }
-  | { status: "failed"; reason: CompareFailure; message: string };
+  | CompareFailed;
+
+/**
+ * A comparison built but not opened (spec 2788 OFF-2 preview): the panel shows its summary,
+ * and {@link applyComparison} opens it. `documentKey` and `editMark` are the original's, so a
+ * preview the owner has since left or edited is dropped instead of applied.
+ */
+export interface PreparedComparison {
+  status: "prepared";
+  name: string;
+  summary: CompareSummary;
+  answer: SubstantiveAnswer;
+  counts: KindCount[];
+  document: Awaited<ReturnType<typeof compareDocxDetailed>>["document"];
+  documentKey: number;
+  editMark: number;
+}
+
+export type ComparePrepareResult = PreparedComparison | CompareFailed;
 
 const FAILURE_MESSAGES: Record<CompareFailure, string> = {
   no_document: "Open a document first.",
@@ -54,7 +74,7 @@ const FAILURE_MESSAGES: Record<CompareFailure, string> = {
   document_edited: "The document changed while comparing. Compare again.",
 };
 
-function fail(reason: CompareFailure): CompareFlowResult {
+function fail(reason: CompareFailure): CompareFailed {
   return { status: "failed", reason, message: FAILURE_MESSAGES[reason] };
 }
 
@@ -119,8 +139,8 @@ export interface CompareDeps {
   log?: (message: string, error: unknown) => void;
 }
 
-/** Compares the open document with the `.docx` at a home-relative path. */
-export async function compareWithFile(deps: CompareDeps, path: string): Promise<CompareFlowResult> {
+/** Builds the comparison of the open document with the `.docx` at a home-relative path, without opening it. */
+export async function prepareComparisonWithFile(deps: CompareDeps, path: string): Promise<ComparePrepareResult> {
   if (deps.session.document === null) return fail("no_document");
   if (deps.files === undefined) return fail("unavailable");
   const documentKey = deps.documentKey ?? deps.session.getState().documentKey;
@@ -134,23 +154,27 @@ export async function compareWithFile(deps: CompareDeps, path: string): Promise<
     const code = (error as { name?: string; code?: string } | null)?.name === "BridgeFileError" ? (error as { code?: string }).code : null;
     return fail(code === "not_found" ? "not_found" : code === "too_large" ? "too_large" : "unavailable");
   }
-  return compareWithBytes({ ...deps, documentKey, editMark }, bytes, fileName(path));
+  return prepareComparison({ ...deps, documentKey, editMark }, bytes, fileName(path));
+}
+
+/** Compares the open document with the `.docx` at a home-relative path and opens the result. */
+export async function compareWithFile(deps: CompareDeps, path: string): Promise<CompareFlowResult> {
+  const prepared = await prepareComparisonWithFile(deps, path);
+  return prepared.status === "prepared" ? applyComparison(deps.session, prepared, { saveOriginal: true, log: deps.log }) : prepared;
 }
 
 function logDefault(message: string, detail: unknown): void {
   console.warn(message, detail);
 }
 
-/** Compares the open document with another version given as bytes. */
-export async function compareWithBytes(deps: CompareDeps, bytes: Uint8Array, otherName: string): Promise<CompareFlowResult> {
+/** Builds the comparison of the open document with another version given as bytes, without opening it. */
+export async function prepareComparison(deps: CompareDeps, bytes: Uint8Array, otherName: string): Promise<ComparePrepareResult> {
   const { session } = deps;
   const documentKey = deps.documentKey ?? session.getState().documentKey;
   const editMark = deps.editMark ?? session.editMark();
-  const changed = () => session.getState().documentKey !== documentKey;
-  // Checked after a document switch: another document's mark says nothing about this one.
-  const edited = () => session.editMark() !== editMark;
-  if (changed()) return fail("document_changed");
-  if (edited()) return fail("document_edited");
+  const prepared = { documentKey, editMark };
+  const stale = staleFailure(session, prepared);
+  if (stale) return stale;
   const original = session.document;
   if (original === null) return fail("no_document");
   if (bytes.byteLength > MAX_COMPARE_BYTES) return fail("too_large");
@@ -167,19 +191,51 @@ export async function compareWithBytes(deps: CompareDeps, bytes: Uint8Array, oth
     return fail("unavailable");
   }
   // The owner may have opened or closed a document, or edited this one, while the engine worked.
-  // Opening the comparison would save that edit to the original file without it being compared.
-  if (changed()) return fail("document_changed");
-  if (edited()) return fail("document_edited");
-  const name = comparisonName(session.getState().name, otherName);
+  const late = staleFailure(session, prepared);
+  if (late) return late;
+  return {
+    status: "prepared", name: comparisonName(session.getState().name, otherName), summary: result.summary,
+    answer: answerSubstantive(result.summary), counts: kindCounts(result.summary), document: result.document, ...prepared,
+  };
+}
+
+/** A document switch or an edit since `taken` makes a comparison stale. */
+function staleFailure(session: DocumentSession, taken: { documentKey: number; editMark: number }): CompareFailed | null {
+  if (session.getState().documentKey !== taken.documentKey) return fail("document_changed");
+  // Checked after a document switch: another document's mark says nothing about this one.
+  if (session.editMark() !== taken.editMark) return fail("document_edited");
+  return null;
+}
+
+/**
+ * Opens a prepared comparison as a new unsaved document. Opening it leaves the original, which
+ * saves the original's unsaved edits: with them, `saveOriginal` must be the owner's explicit
+ * choice, or nothing is written and the comparison does not open (spec 2788 OFF-2).
+ */
+export async function applyComparison(
+  session: DocumentSession,
+  prepared: PreparedComparison,
+  options: { saveOriginal: boolean; log?: ((message: string, error: unknown) => void) | undefined },
+): Promise<CompareFlowResult> {
+  const stale = staleFailure(session, prepared);
+  if (stale) return stale;
+  if (session.getState().dirty && !options.saveOriginal) return fail("blocked");
   let opened: OpenResult;
   try {
-    opened = await session.adopt(result.document, { name, dirty: true });
+    opened = await session.adopt(prepared.document, { name: prepared.name, dirty: true });
   } catch (error) {
-    log("docs compare: could not open the comparison", error instanceof Error ? error.name : error);
+    (options.log ?? logDefault)("docs compare: could not open the comparison", error instanceof Error ? error.name : error);
     return fail("unavailable");
   }
   if (opened.status !== "opened") return fail(opened.status === "blocked" ? "blocked" : "unavailable");
-  return { status: "compared", name, documentKey: session.getState().documentKey, summary: result.summary, answer: answerSubstantive(result.summary), counts: kindCounts(result.summary) };
+  const { name, summary, answer, counts } = prepared;
+  return { status: "compared", name, documentKey: session.getState().documentKey, summary, answer, counts };
+}
+
+/** Compares the open document with another version given as bytes and opens the result. */
+export async function compareWithBytes(deps: CompareDeps, bytes: Uint8Array, otherName: string): Promise<CompareFlowResult> {
+  const prepared = await prepareComparison(deps, bytes, otherName);
+  return prepared.status === "prepared" ? applyComparison(deps.session, prepared, { saveOriginal: true, log: deps.log }) : prepared;
 }
 
 /** Working name of the comparison document, e.g. `contract compared with contract-v2.docx`. */

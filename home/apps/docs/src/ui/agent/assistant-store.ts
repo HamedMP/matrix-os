@@ -51,6 +51,7 @@ import {
 } from "./card-revisions";
 import { joinCards, sharesRevisions } from "./card-join";
 import type { DocumentChange, DocumentSession } from "../../session/index";
+import { selectionText } from "../../agent/assistant";
 
 export const MAX_MESSAGES = 40;
 export const MAX_CARDS = 20;
@@ -105,8 +106,21 @@ export interface ReviewCursor {
   index: number;
 }
 
+/** Questions offered while a selection is pinned by "Ask about this" (spec 2788 ASK-1). */
+export const ASK_CONTEXT_SUGGESTIONS: readonly string[] = ["What does this mean?", "Is anything missing or risky here?", "Where else does the document cover this?"];
+
+/** A selection pinned in the panel by "Ask about this" (spec 2788 ASK-1): questions use it instead of the live selection. */
+export interface AskContext {
+  label: string;
+  selection: TextRange;
+  /** The pinned words when pinned; set by the store, so a later edit that moves them is noticed. */
+  quote?: string | null;
+}
+
 export interface AssistantState {
   mode: AssistantMode;
+  /** The pinned "Ask about this" selection, or null. */
+  askContext: AskContext | null;
   messages: Message[];
   statusLines: StatusLine[];
   cards: AssistantCard[];
@@ -127,7 +141,7 @@ export interface AssistantStoreOptions extends AssistantLinks {
   log?: (message: string, error: unknown) => void;
 }
 
-const INITIAL: AssistantState = { mode: "edit", messages: [], statusLines: [], cards: [], busy: false, review: null };
+const INITIAL: AssistantState = { mode: "edit", askContext: null, messages: [], statusLines: [], cards: [], busy: false, review: null };
 
 function droppedNote(dropped: readonly DroppedEdit[]): string[] {
   if (dropped.length === 0) return [];
@@ -215,7 +229,56 @@ export class AssistantStore {
 
   ask(question: string): Promise<void> {
     this.say("user", question);
-    return this.run("Answer", (signal, onProgress) => askDocument(this.deps(), { question, selection: this.links.getSelection(), signal, onProgress }));
+    const pinned = this.currentAskContext();
+    const selection = pinned?.selection ?? this.links.getSelection();
+    return this.run("Answer", (signal, onProgress) => askDocument(this.deps(), { question, selection, signal, onProgress }));
+  }
+
+  /** Pins (or clears) the "Ask about this" selection and switches to Ask. */
+  setAskContext(context: AskContext | null): void {
+    if (!context) { this.patch({ askContext: null }); return; }
+    const doc = this.options.session.document;
+    const quote = doc ? selectionText(doc, context.selection, this.options.log) : null;
+    this.patch({ askContext: { ...context, quote }, mode: "ask" });
+  }
+
+  /**
+   * The pinned selection if its words are still where they were pinned. Edits
+   * move text but not the stored offsets, so a pin whose words changed is
+   * dropped (with a note) rather than asking about different text.
+   */
+  private currentAskContext(): AskContext | null {
+    const context = this.state.askContext;
+    if (!context) return null;
+    const doc = this.options.session.document;
+    const now = doc ? selectionText(doc, context.selection, this.options.log) : null;
+    if (context.quote && now === context.quote) return context;
+    this.patch({ askContext: null });
+    this.say("agent", "The pinned text changed, so it was unpinned. Select it again to ask about it.");
+    return null;
+  }
+
+  /**
+   * One question about a selection for the inline card (ASK-4): answered
+   * with the panel's model and citations, without touching the conversation.
+   */
+  askOnce(question: string, selection: TextRange, signal: AbortSignal): Promise<AnswerResult> {
+    return askDocument(this.deps(), { question, selection, signal });
+  }
+
+  /** "Continue in Assistant": the inline card's exchange joins the conversation, with its selection pinned. */
+  adoptAnswer(question: string, context: AskContext, result: Extract<AnswerResult, { status: "answered" }>): void {
+    this.setAskContext(context);
+    this.recordAnswer(question, result);
+  }
+
+  /**
+   * An inline "Ask about this" exchange joins the conversation as soon as it is
+   * answered, so dismissing the card never loses it (Continue then only pins the selection).
+   */
+  recordAnswer(question: string, result: Extract<AnswerResult, { status: "answered" }>): void {
+    this.say("user", question);
+    this.present("Answer", this.options.session.getState().documentKey, result);
   }
 
   explain(): Promise<void> {
