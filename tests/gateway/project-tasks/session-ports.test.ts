@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   chatRunAgentStatus, checksRollup, createTaskSessionPorts, toTaskPullRequest, type TaskCommandRunner,
 } from "../../../packages/gateway/src/server/project-task-sessions.js";
+import { terminalNativeOrdinaryCommand } from "../../../packages/gateway/src/terminal/native-launch.js";
 
 const HOME = "/home/owner";
 const WS = `tws_${"b".repeat(32)}`;
@@ -142,6 +143,19 @@ describe("board session ports over the terminal runtime", () => {
     });
     await terminals.createTab({ workspaceId: WS, tabId: TAB, name: "Shell", cwd: `${HOME}/p`, env: { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" } });
     expect(createTab.mock.calls[1]?.[1]).toMatchObject({ command: ["env", "MATRIX_TASK_ID=task_1", "MATRIX_PROJECT_ID=proj_demo", "sh", "-lc", 'exec "${SHELL:-/bin/sh}" -l'] });
+  });
+
+  // Fault detected: task Codex tabs ran hooks in the shared daemon and reported to another pane.
+  it("launches a task Codex tab with the terminal Codex command", async () => {
+    const createTab = vi.fn(async (_workspace: string, input: { tabId?: string }) => ({ id: input.tabId! }));
+    const { terminals } = ports(vi.fn(), { createTab });
+    await terminals.createTab({
+      workspaceId: WS, tabId: TAB, name: "BD-1 Task", cwd: `${HOME}/p`,
+      env: { MATRIX_TASK_ID: "task_1", MATRIX_PROJECT_ID: "proj_demo" }, harness: "codex",
+    });
+    expect(createTab.mock.calls[0]?.[1]).toMatchObject({
+      command: ["env", "MATRIX_TASK_ID=task_1", "MATRIX_PROJECT_ID=proj_demo", ...terminalNativeOrdinaryCommand({ harness: "codex" })],
+    });
   });
 
   // Fault detected: a valid task title the terminal refuses as a tab name failed every terminal start.
