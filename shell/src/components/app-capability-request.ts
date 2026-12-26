@@ -1,4 +1,5 @@
 import { prepareAppAiRequest } from "./app-ai-request";
+import { OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_TIMEOUT_MS, prepareAppOfficeRequest, readAppOfficeResponse } from "../lib/os-bridge-office";
 import {
   APP_FILES_BRIDGE_PATH, APP_FILE_TIMEOUT_MS, AppFileErrorBodySchema, AppFileInputSchema, AppFileListReplySchema, AppFileMkdirReplySchema,
   AppFileReadReplySchema, AppFileStatReplySchema, AppFileWriteReplySchema, MAX_APP_FILE_REQUEST_BYTES, appFileReplyBytes, appFileRequestBytes,
@@ -24,6 +25,7 @@ export function prepareAppCapabilityRequest(app: string, init: RequestInit): Req
 export { MAX_APP_BRIDGE_REPLY_BYTES };
 export function appBridgeTimeoutMs(url: string): number {
   if (url === APP_FILES_BRIDGE_PATH) return APP_FILE_TIMEOUT_MS;
+  if (url === OFFICE_HOME_BRIDGE_PATH) return OFFICE_HOME_TIMEOUT_MS;
   const galleryInstall = /^\/api\/app-gallery\/[a-z][a-z0-9-]{0,47}\/install$/.test(url);
   return galleryInstall || url === "/api/bridge/ai" || url.startsWith("/api/bridge/ai/routes?") || url === "/api/bridge/capabilities" ? APP_CAPABILITY_TIMEOUT_MS : 10_000;
 }
@@ -38,6 +40,7 @@ function replyBytes(request?: {url:string;init:RequestInit}): number {
 /** Bound the body while reading, rather than buffering an unlimited JSON reply. */
 export async function readAppBridgeResponse(response: Response, request?: {url:string;init:RequestInit}): Promise<unknown> {
   if (request?.url === APP_FILES_BRIDGE_PATH) return readAppFileResponse(response, request.init);
+  if (request?.url === OFFICE_HOME_BRIDGE_PATH) return readAppOfficeResponse(response, request.init, readBoundedJson);
   return readBoundedJson(response, replyBytes(request));
 }
 
@@ -69,6 +72,7 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
 
 export function prepareAppBridgeFetch(app: string, url: string, init: RequestInit): { url: string; init: RequestInit } {
   if (url === APP_FILES_BRIDGE_PATH) return { url, init: prepareAppFileRequest(app, init) };
+  if (url === OFFICE_HOME_BRIDGE_PATH) return { url, init: prepareAppOfficeRequest(app, init) };
   if (url === "/api/bridge/ai") return { url, init: prepareAppAiRequest(app, init) };
   if (url === "/api/bridge/ai/routes") return { url: `${url}?app=${encodeURIComponent(AppIdentitySchema.parse(app))}`, init: { method: "GET" } };
   if (url === "/api/bridge/capabilities") return { url, init: prepareAppCapabilityRequest(app, init) };

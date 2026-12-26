@@ -16,7 +16,7 @@ import { readPrincipalRuntimeConfig } from "../request-principal.js";
 import { OfficeDeadline } from "./deadline.js";
 import type { OfficeEngine } from "./engine-pool.js";
 import { logOfficeFailure, officeErrorCodeFor } from "./errors.js";
-import { OfficeDocumentService } from "./service.js";
+import { OfficeDocumentService, type OfficeEditPublisher } from "./service.js";
 
 export interface OfficeDocumentRouteOptions {
   /** Owner home. Empty or missing means misconfiguration: every request answers 503. */
@@ -41,6 +41,8 @@ export interface OfficeDocumentRouteOptions {
    * asked for each of them. Required with `projectPathAdmission`; empty fails closed.
    */
   ownerIds?: readonly string[];
+  /** Called after an edit saved a file, outside its path lock; see `OfficeDocumentServiceOptions.onEdited`. */
+  onEdited?: OfficeEditPublisher;
 }
 
 export const OFFICE_DOCUMENT_MAX_IN_FLIGHT = 8;
@@ -80,6 +82,7 @@ export function createOfficeDocumentRoutes(options: OfficeDocumentRouteOptions):
         ...(options.maxFileBytes ? { maxFileBytes: options.maxFileBytes } : {}),
         ...(options.beforeCommit ? { beforeCommit: options.beforeCommit } : {}),
         ...(options.engine ? { engine: options.engine } : {}),
+        ...(options.onEdited ? { onEdited: options.onEdited } : {}),
         ...(options.projectPathAdmission
           ? { writeGuard: createProjectWriteGuard(options.projectPathAdmission, options.ownerIds ?? []) }
           : {}),
