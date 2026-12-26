@@ -18,13 +18,17 @@ pub mod heartbeat;
 pub mod hostinfo;
 pub mod http;
 pub mod identity;
+pub mod install;
 pub mod log;
 pub mod node;
 pub mod pairing;
 pub mod paths;
 pub mod privilege;
 pub mod reach;
+pub mod service;
+pub mod supervise;
 pub mod validate;
+pub mod version;
 
 /// The Rust target this binary was built for, set by `build.rs`.
 pub const TARGET: &str = env!("MATRIX_NODE_TARGET");
