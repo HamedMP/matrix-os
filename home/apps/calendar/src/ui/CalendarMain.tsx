@@ -25,6 +25,8 @@ export interface CalendarMainProps {
   onProposal(proposalId: string): void;
   onPickDay(dayKey: string): void;
   onNewEvent(): void;
+  /** Mark agent proposals whose start has passed as expired (spec 2788 CAL-2). */
+  expireProposals?: boolean;
   /** A time the agent answered with that has no proposal block; the time grid draws it. */
   marker?: { id: string; start: IsoInstant; end: IsoInstant } | null;
 }
@@ -76,6 +78,7 @@ export function CalendarMain(props: CalendarMainProps) {
           onOpenEvent={props.onOpenEvent}
           onChangeTime={props.onChangeTime}
           onProposal={props.onProposal}
+          expireProposals={props.expireProposals}
           onPickDay={props.onPickDay}
           marker={props.marker}
         />

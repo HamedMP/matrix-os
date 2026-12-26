@@ -284,17 +284,18 @@ describe("calendar store: optimistic writes", () => {
 
   it("keeps confirmed writes only while a read is out, and fails a read that outlived the kept ones", () => {
     const log = createWriteLog(2);
-    log.record("work/a", null);
+    const calendar = { id: "work", accountId: ACCOUNT.id };
+    log.record(calendar, "work/a", null);
     const first = log.beginRead();
-    log.record("work/b", null);
+    log.record(calendar, "work/b", null);
     const second = log.beginRead();
-    log.record("work/c", null);
+    log.record(calendar, "work/c", null);
     expect(log.endRead(second)?.map((write) => write.eventId)).toEqual(["work/c"]);
-    log.record("work/d", null);
+    log.record(calendar, "work/d", null);
     // "work/b" was dropped to stay within two, so the first read cannot be completed safely.
     expect(log.endRead(first)).toBeNull();
     // With no read out nothing is kept.
-    log.record("work/e", null);
+    log.record(calendar, "work/e", null);
     expect(log.endRead(log.beginRead())).toEqual([]);
   });
 
@@ -441,6 +442,19 @@ describe("calendar store: scheduling assistant and proposals", () => {
       ["assistant", "2026-11-23T10:00:00-05:00"],
       ["agent", "2026-11-25T15:00:00Z"],
     ]);
+  });
+
+  // Fault (Codex r9 P1 8): Undo of a decline lost the proposal when a newer batch had replaced the list.
+  it("brings a declined proposal back on Undo even after a newer batch replaced the list", async () => {
+    const { store } = setup();
+    await store.init();
+    const [declined] = store.receiveProposals([{ start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z", title: "Kickoff" }], "agent");
+    expect(store.reserveDecline(declined!)).toBe(true);
+    store.receiveProposals([{ start: "2026-11-25T15:00:00Z", end: "2026-11-25T16:00:00Z", title: "Review" }], "agent");
+    expect(store.getSnapshot().proposals.map((proposal) => proposal.title)).toEqual(["Review"]);
+    store.undoDecline(declined!.id);
+    expect(store.getSnapshot().proposals.map((proposal) => proposal.title).sort()).toEqual(["Kickoff", "Review"]);
+    expect(store.getSnapshot().proposalDeclines).toEqual([]);
   });
 
   it("notifies subscribers and stops after unsubscribe", async () => {

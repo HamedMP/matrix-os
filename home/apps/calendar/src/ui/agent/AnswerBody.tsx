@@ -24,6 +24,7 @@ interface AnswerBodyProps {
   proposals: readonly Proposal[];
   timeZone: string;
   activeId: string | null;
+  isProposalDisabled: (proposalId: string) => boolean;
   actions: AnswerActions;
 }
 
@@ -36,13 +37,14 @@ function EventChip({ event, timeZone, active, onClick }: { event: EventRef; time
   );
 }
 
-function SlotRow({ slot, timeZone, active, onHighlight, onOpen, openLabel }: {
+function SlotRow({ slot, timeZone, active, onHighlight, onOpen, openLabel, openDisabled }: {
   slot: SlotRef;
   timeZone: string;
   active: boolean;
   onHighlight: () => void;
   onOpen: () => void;
   openLabel: string;
+  openDisabled?: boolean;
 }) {
   const label = slotLabel(slot, timeZone);
   return (
@@ -50,12 +52,12 @@ function SlotRow({ slot, timeZone, active, onHighlight, onOpen, openLabel }: {
       <button type="button" className="oui-chip cal-agent__chip" aria-pressed={active} aria-label={`Show ${label} on the calendar`} onClick={onHighlight}>
         <span className="cal-agent__chip-time">{label}</span>
       </button>
-      <button type="button" className="oui-button cal-agent__open" aria-label={`${openLabel} for ${label}`} onClick={onOpen}>{openLabel}</button>
+      <button type="button" className="oui-button cal-agent__open" aria-label={`${openLabel} for ${label}`} onClick={onOpen} disabled={openDisabled}>{openLabel}</button>
     </li>
   );
 }
 
-export function AnswerBody({ answer, proposals, timeZone, activeId, actions }: AnswerBodyProps) {
+export function AnswerBody({ answer, proposals, timeZone, activeId, isProposalDisabled, actions }: AnswerBodyProps) {
   const slotHighlight = (slot: SlotRef) => actions.highlight({ type: "slot", id: slot.id, start: slot.start, end: slot.end });
   return (
     <div className="cal-agent__answer">
@@ -80,7 +82,7 @@ export function AnswerBody({ answer, proposals, timeZone, activeId, actions }: A
             const slot: SlotRef = { id: proposal.id, start: proposal.start, end: proposal.end };
             return (
               <SlotRow key={proposal.id} slot={slot} timeZone={timeZone} active={activeId === slot.id} openLabel="Open draft"
-                onHighlight={() => slotHighlight(slot)} onOpen={() => actions.openProposal(proposal)} />
+                onHighlight={() => slotHighlight(slot)} onOpen={() => actions.openProposal(proposal)} openDisabled={isProposalDisabled(proposal.id)} />
             );
           })}
         </ul>

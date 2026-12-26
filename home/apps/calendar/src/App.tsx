@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { OfficeHomeBridge } from "../../_shared/office-ui";
 import { CalendarApp } from "./ui/CalendarApp";
 import { createAppRuntime, startAppStore, type HostCalendarBridge } from "./ui/connect";
 
@@ -13,5 +14,5 @@ export default function App() {
   const [runtime] = useState(() => createAppRuntime(bridge));
   const { store, getFreeBusy } = runtime;
   useEffect(() => startAppStore(store, bridge), [store, bridge]);
-  return <CalendarApp store={store} getFreeBusy={getFreeBusy} />;
+  return <CalendarApp store={store} getFreeBusy={getFreeBusy} officeBridge={(bridge ?? undefined) as OfficeHomeBridge | undefined} />;
 }
