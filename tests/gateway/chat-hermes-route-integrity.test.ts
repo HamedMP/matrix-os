@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { fakeGateway, baseInput } from "./hermes-test-gateway.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
+
+const HOME = useDisposableHermesHome();
 
 describe("Hermes Codex subscription route integrity", () => {
   it.each([
@@ -8,7 +11,7 @@ describe("Hermes Codex subscription route integrity", () => {
     ["start", "copilot", "gpt-5.6-luna"], ["resume", "copilot", "gpt-5.6-luna"],
   ] as const)("fails closed before prompt submission when %s resolves to %s", async (method, provider, model) => {
     const gateway = fakeGateway({ effectiveRoute: {provider, model} });
-    const adapter = createHermesChatProviderAdapter({homePath:"/home/matrix/home",spawnFn:gateway.spawnFn,requestTimeoutMs:100});
+    const adapter = createHermesChatProviderAdapter({homePath:HOME,spawnFn:gateway.spawnFn,requestTimeoutMs:100});
     const events: any[]=[];
     const iterator = method === "resume" ? adapter.resume!({...baseInput,resumeState:{sessionId:"durable_session"}})
       : adapter.start(baseInput);
@@ -22,7 +25,7 @@ describe("Hermes Codex subscription route integrity", () => {
   });
   it("settles a pre-prompt transport failure without waiting for native route metadata", async () => {
     const gateway=fakeGateway({omitRouteInfo:true});
-    const adapter=createHermesChatProviderAdapter({homePath:"/home/matrix/home",spawnFn:gateway.spawnFn,requestTimeoutMs:1000});
+    const adapter=createHermesChatProviderAdapter({homePath:HOME,spawnFn:gateway.spawnFn,requestTimeoutMs:1000});
     let done=false;
     const finished=(async()=>{for await(const _event of adapter.start(baseInput)){} done=true;})();
     await vi.waitFor(()=>expect(gateway.requests.some(r=>r.method==="config.set" && r.params.key==="yolo")).toBe(true));
@@ -33,7 +36,7 @@ describe("Hermes Codex subscription route integrity", () => {
   });
   it("settles a native build failure before submitting a prompt", async () => {
     const gateway = fakeGateway({ omitRouteInfo: true });
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn, requestTimeoutMs: 1000 });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn, requestTimeoutMs: 1000 });
     const events: any[] = [];
     let done = false;
     const finished = (async () => { for await (const event of adapter.start(baseInput)) events.push(event); done = true; })();

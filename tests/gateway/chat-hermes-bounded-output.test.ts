@@ -1,13 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { fakeGateway, baseInput } from "./hermes-test-gateway.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
 import type { CanonicalProviderRunEvent } from "../../packages/gateway/src/chat/provider-adapter.js";
 
+const HOME = useDisposableHermesHome();
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 it.each(["segments", "single_segment", "single_delta", "single_interim"])("truncates a long Hermes %s preview and still consumes later activity and completion", async mode => {
   vi.useFakeTimers();
   const gateway = fakeGateway();
-  const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+  const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
   const events: CanonicalProviderRunEvent[] = [];
   const done = (async () => { for await (const event of adapter.start({ ...baseInput, signal: new AbortController().signal })) events.push(event); })();
   // Emit only after the real asynchronous runtime qualification and prompt setup.
