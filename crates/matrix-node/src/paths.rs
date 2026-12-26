@@ -37,6 +37,11 @@ impl NodePaths {
     pub fn node_file(&self) -> PathBuf {
         self.config_dir.join("node.json")
     }
+
+    /// The node's private Ed25519 key, `0600`.
+    pub fn identity_file(&self) -> PathBuf {
+        self.config_dir.join("identity.key")
+    }
 }
 
 fn pick(
