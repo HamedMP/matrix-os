@@ -123,6 +123,8 @@ export const QUICKBOOKS_CONNECT_CALLBACK_PATH = "/api/integrations/quickbooks/oa
 export const ZOOM_CONNECT_AUTHORIZE_PATH = "/api/integrations/zoom/oauth/authorize";
 export const ZOOM_CONNECT_CALLBACK_PATH = "/api/integrations/zoom/oauth/callback";
 export const ZOOM_DEAUTHORIZATION_PATH = "/api/integrations/webhook/zoom/deauthorized";
+export const X_CONNECT_AUTHORIZE_PATH = "/api/integrations/twitter/oauth/authorize";
+export const X_CONNECT_CALLBACK_PATH = "/api/integrations/twitter/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -148,6 +150,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   xero: "matrix_xero_",
   quickbooks: "matrix_quickbooks_",
   zoom: "matrix_zoom_",
+  twitter: "matrix_twitter_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -158,12 +161,64 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero_accounting_api", "quickbooks", "zoom"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [
+  ...GOOGLE_WORKSPACE_SERVICES,
+  "linear",
+  "slack",
+  "discord",
+  "github",
+  "notion",
+  "jira",
+  "dropbox",
+  "box",
+  "zendesk",
+  "asana",
+  "intercom",
+  "airtable",
+  "clickup",
+  "todoist",
+  "hubspot",
+  "stripe",
+  "xero_accounting_api",
+  "quickbooks",
+  "zoom",
+  "twitter",
+] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
   return WORKSPACE_OAUTH_SERVICES.some(id => id === service);
 }
+
+export const WORKSPACE_OAUTH_FAMILIES = [
+  "google-workspace",
+  "linear",
+  "slack",
+  "discord",
+  "github",
+  "notion",
+  "jira",
+  "dropbox",
+  "box",
+  "zendesk",
+  "asana",
+  "intercom",
+  "airtable",
+  "clickup",
+  "todoist",
+  "hubspot",
+  "stripe",
+  "xero",
+  "quickbooks",
+  "zoom",
+  "twitter",
+] as const;
+export type WorkspaceOAuthFamily = (typeof WORKSPACE_OAUTH_FAMILIES)[number];
+
+export const workspaceOAuthFamily = (service: WorkspaceOAuthService): WorkspaceOAuthFamily =>
+  isGoogleWorkspaceService(service) ? "google-workspace" : service === "xero_accounting_api" ? "xero" : service;
+export const workspaceAccountId = (id: string, service: WorkspaceOAuthService) =>
+  `${WORKSPACE_ACCOUNT_PREFIXES[workspaceOAuthFamily(service)]}${id}`;
 
 export const GMAIL_AUTHORIZE_PATH = "/auth/gmail";
 const directAuthorizationPaths = {
@@ -187,6 +242,7 @@ const directAuthorizationPaths = {
   xero_accounting_api: XERO_CONNECT_AUTHORIZE_PATH,
   quickbooks: QUICKBOOKS_CONNECT_AUTHORIZE_PATH,
   zoom: ZOOM_CONNECT_AUTHORIZE_PATH,
+  twitter: X_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
