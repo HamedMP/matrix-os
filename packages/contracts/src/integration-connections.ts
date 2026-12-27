@@ -17,6 +17,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   stripe: "https://stripe.com/favicon.ico",
   xero_accounting_api: "https://www.xero.com/content/dam/xero/pilot-images/admin/icons/favicon/apple-touch-icon.png",
   quickbooks: "https://quickbooks.intuit.com/cas/dam/IMAGE/A7mjJ5rpg/apple-touch-icon-196x196.png",
+  zoom: "https://www.zoom.com/favicon.ico",
   airtable: "https://static.airtable.com/images/favicon/favicon-32x32.png",
   asana: "https://asana.com/favicon.ico",
   box: "https://developer.box.com/mintlify-assets/_mintlify/favicons/box/ZCmC4_xrCUAVE-ZZ/_generated/favicon/apple-touch-icon.png",
@@ -119,6 +120,9 @@ export const XERO_CONNECT_AUTHORIZE_PATH = "/api/integrations/xero/oauth/authori
 export const XERO_CONNECT_CALLBACK_PATH = "/api/integrations/xero/oauth/callback";
 export const QUICKBOOKS_CONNECT_AUTHORIZE_PATH = "/api/integrations/quickbooks/oauth/authorize";
 export const QUICKBOOKS_CONNECT_CALLBACK_PATH = "/api/integrations/quickbooks/oauth/callback";
+export const ZOOM_CONNECT_AUTHORIZE_PATH = "/api/integrations/zoom/oauth/authorize";
+export const ZOOM_CONNECT_CALLBACK_PATH = "/api/integrations/zoom/oauth/callback";
+export const ZOOM_DEAUTHORIZATION_PATH = "/api/integrations/webhook/zoom/deauthorized";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
@@ -143,6 +147,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   stripe: "matrix_stripe_",
   xero: "matrix_xero_",
   quickbooks: "matrix_quickbooks_",
+  zoom: "matrix_zoom_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -153,7 +158,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero_accounting_api", "quickbooks"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom", "airtable", "clickup", "todoist", "hubspot", "stripe", "xero_accounting_api", "quickbooks", "zoom"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -181,6 +186,7 @@ const directAuthorizationPaths = {
   stripe: STRIPE_CONNECT_AUTHORIZE_PATH,
   xero_accounting_api: XERO_CONNECT_AUTHORIZE_PATH,
   quickbooks: QUICKBOOKS_CONNECT_AUTHORIZE_PATH,
+  zoom: ZOOM_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
