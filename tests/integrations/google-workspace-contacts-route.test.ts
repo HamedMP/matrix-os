@@ -40,9 +40,9 @@ it("connects the selected Contacts account and preserves its read, approval, and
   let enabled = false;
   let retired = false;
   let activeOwner = owner;
-  const configured = await createConfiguredGoogleWorkspace({ db, contactsClientId: clientId,
+  const configured = await createConfiguredGoogleWorkspace({ db, googleDrive: { contactsClientId: clientId,
     contactsClientSecret: "contacts-fixture-secret", redirectUri: origin + GOOGLE_WORKSPACE_CALLBACK,
-    encryptionKey: Buffer.alloc(32, 24).toString("base64url"),
+    encryptionKey: Buffer.alloc(32, 24).toString("base64url") },
     isEnabled: async (uid, app) => enabled && uid === owner && app === service,
     isLegacyRetired: async (uid, app) => retired && uid === owner && app === service,
     admit: async (_uid, work) => work() });

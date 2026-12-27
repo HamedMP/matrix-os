@@ -10,7 +10,7 @@ import { validateActionParams } from "./parameter-validation.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
 import type { GoogleWorkspaceRuntime } from "./google-workspace/runtime.js";
-import { filterRetiredWorkspaceConnections, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { selectWorkspaceConnection, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isWorkspaceAccountId } from "./google-workspace/types.js";
 import { getAction, getService } from "./registry.js";
 import { postHogRebindRequired, savedPostHogAction, savedPostHogParams, selectedPostHogRestAction, selectPostHogAgentRead, type PostHogRestAccountLookup } from "./posthog-saved-calls.js";
@@ -142,10 +142,10 @@ export function createIntegrationReadCallRoutes(options: {
     const connections = label && !workspaceConnectionId && RECONNECT_SERVICES.includes(service)
       ? await options.db.listConnectedServices(uid, { includeExpiredFor: [service] })
       : await options.db.listConnectedServices(uid);
-    const workspace = await filterRetiredWorkspaceConnections(options.googleWorkspace, uid, service,
+    const workspace = await selectWorkspaceConnection(options.googleWorkspace, uid, service,
       connections, label, workspaceConnectionId);
     if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
-    const selected = resolveIntegrationConnection(workspace.rows, service, label, workspaceConnectionId);
+    const selected = workspace.selection;
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
     if (selected.connection.status === "expired") return c.json(WORKSPACE_RECONNECT, 409);

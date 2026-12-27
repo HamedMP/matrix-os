@@ -5,12 +5,12 @@ import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { cleanupProxyRoutingTest, JWT_SECRET, setupProxyRoutingTest, stubOrchestrator } from './proxy-routing-test-utils.js';
 
-const launch = '/api/integrations/google-workspace/oauth/authorize';
-const callback = '/api/integrations/google-workspace/oauth/callback';
 const headers = { host: 'app.matrix-os.com' };
-const target = `${launch}?state=${'a'.repeat(43)}`;
 
-describe('Matrix Workspace launcher routing', () => {
+describe.each(['google-workspace', 'linear'])('Matrix %s launcher routing', family => {
+  const launch = `/api/integrations/${family}/oauth/authorize`;
+  const callback = `/api/integrations/${family}/oauth/callback`;
+  const target = `${launch}?state=${'a'.repeat(43)}`;
   let db: PlatformDB;
   beforeEach(async () => { db = await setupProxyRoutingTest(); });
   afterEach(async () => { await cleanupProxyRoutingTest(db); });
@@ -19,8 +19,8 @@ describe('Matrix Workspace launcher routing', () => {
     const authorize = vi.fn();
     const completed = vi.fn();
     const integrationRoutes = new Hono()
-      .get('/google-workspace/oauth/authorize', c => { authorize(); return c.json({ owner: c.get('platformUserId') }); })
-      .get('/google-workspace/oauth/callback', c => { completed(); return c.json({ checkedStoredProof: true }); });
+      .get(`/${family}/oauth/authorize`, c => { authorize(); return c.json({ owner: c.get('platformUserId') }); })
+      .get(`/${family}/oauth/callback`, c => { completed(); return c.json({ checkedStoredProof: true }); });
     const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: 'platform-secret', integrationRoutes,
       env: { MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED: 'false', NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_matrix' },
       clerkAuth: createClerkAuth({ verifyToken: async token => {

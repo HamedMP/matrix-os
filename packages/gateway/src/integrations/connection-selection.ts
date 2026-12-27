@@ -1,4 +1,4 @@
-import { isGoogleWorkspaceService } from "./google-workspace/types.js";
+import { isWorkspaceOAuthService } from "./google-workspace/types.js";
 
 export const AMBIGUOUS_CONNECTION_ERROR = "Integration account label is ambiguous";
 
@@ -13,7 +13,7 @@ export function resolveIntegrationConnection<T extends { service: string; accoun
 ): { kind: "found"; connection: T } | { kind: "missing" } | { kind: "ambiguous" } {
   // An owner can keep a legacy grant and a Matrix grant during consent migration.
   // A named Workspace connection remains usable even when they share a label.
-  if (connectionId && isGoogleWorkspaceService(service)) {
+  if (connectionId && isWorkspaceOAuthService(service)) {
     const connection = connections.find(item => item.id === connectionId && item.service === service
       && (label === undefined || item.account_label === label));
     if (connection) return { kind: "found", connection };

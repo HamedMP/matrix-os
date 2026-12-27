@@ -39,7 +39,7 @@ describe("Google Calendar installation", () => {
       .mockResolvedValueOnce(undefined).mockResolvedValueOnce(true);
     const createConfiguredGoogleWorkspace = vi.fn<GatewayGoogleWorkspaceModule["createConfiguredGoogleWorkspace"]>()
       .mockResolvedValue({ runtime: { execute: vi.fn(), revoke: vi.fn(), legacyRetired: vi.fn() }, close: vi.fn() });
-    await createPlatformGoogleWorkspace({ config: loadGoogleWorkspaceConfig(env)!, env, db: {} as PlatformDB,
+    await createPlatformGoogleWorkspace({ config: { googleDrive: loadGoogleWorkspaceConfig(env)! }, env, db: {} as PlatformDB,
       module: { createConfiguredGoogleWorkspace }, maintenance: false,
       users: { getUserById: async () => ({ clerk_id: "user_calendar" }) },
       flags: { configured: true, evaluate, onFlagChange: vi.fn(), shutdown: vi.fn() } });
