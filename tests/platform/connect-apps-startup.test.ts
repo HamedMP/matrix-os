@@ -8,7 +8,7 @@ import { bootstrapConnectApps } from "../../packages/platform/src/connect-apps-s
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
-it("boots Google Calendar, Jira, Dropbox, and Box without Pipedream and closes each installed runtime before their owned database", async () => {
+it("boots Google Calendar, Jira, Dropbox, Box, and Zendesk without Pipedream and closes each installed runtime before their owned database", async () => {
   const { dialect } = await createTestPGlite();
   const gatewayDb = createPlatformDb({ dialect });
   await gatewayDb.migrate();
@@ -62,6 +62,10 @@ it("boots Google Calendar, Jira, Dropbox, and Box without Pipedream and closes e
         BOX_CONNECT_OAUTH_CLIENT_SECRET: "box-fixture-secret",
         BOX_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/box/oauth/callback",
         BOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 16).toString("base64url"),
+        ZENDESK_CONNECT_OAUTH_CLIENT_ID: "zendesk-fixture",
+        ZENDESK_CONNECT_OAUTH_CLIENT_SECRET: "zendesk-fixture-secret",
+        ZENDESK_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/zendesk/oauth/callback",
+        ZENDESK_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 15).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -75,7 +79,7 @@ it("boots Google Calendar, Jira, Dropbox, and Box without Pipedream and closes e
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });
