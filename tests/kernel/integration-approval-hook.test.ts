@@ -9,6 +9,23 @@ import {
 } from "../../packages/kernel/src/hooks.js";
 
 describe("integration native approval hook", () => {
+  it("denies a misplaced Slack reply before SDK argument filtering or owner approval", async () => {
+    const request = vi.fn(async () => true);
+    const hook = createIntegrationApprovalHook("/tmp/missing", request);
+    const input = { hook_event_name: "PreToolUse", tool_name: "mcp__matrix-os-ipc__call_service", session_id: "s" };
+    const message = { channel: "C001", text: "Reply" };
+    const thread_ts = "123.456000";
+    const call = { service: "slack", action: "send_message", label: "Work", params: message };
+    for (const extra of [{ thread_ts }, { threadTs: thread_ts }, { thread_ts, params: { ...message, thread_ts: "321.123" } }]) {
+      const result = await hook({ ...input, tool_input: { ...call, ...extra } });
+      expect(result.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
+    }
+    expect(request).not.toHaveBeenCalled();
+    const reply = { ...call, params: { ...message, thread_ts } };
+    expect(await hook({ ...input, tool_input: reply })).toEqual({});
+    expect(request).toHaveBeenCalledExactlyOnceWith(input.tool_name, reply);
+  });
+
   const expandedWrites = [
     ["gmail", "create_draft"],
     ["google_sheets", "add_sheet"], ["google_sheets", "append_values"],

@@ -147,7 +147,7 @@ describe("integration requests", () => {
     jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service: "gmail" }) } as Response);
     await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", "gmail")).resolves.toBe(url);
   });
-  it.each([["google_calendar", "google-workspace"], ["google_drive", "google-workspace"], ["linear", "linear"]])(
+  it.each([["google_calendar", "google-workspace"], ["google_drive", "google-workspace"], ["linear", "linear"], ["slack", "slack"]])(
     "opens the trusted Matrix consent launcher for %s", async (service, family) => {
       const url = `https://app.matrix-os.com/api/integrations/${family}/oauth/authorize?state=${"a".repeat(43)}`;
       jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service }) } as Response);
@@ -164,10 +164,13 @@ describe("integration requests", () => {
     await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", requested))
       .rejects.toThrow("Could not start connection");
   });
-  it.each(["https://pipedream.com", "https://app.matrix-os.com.evil.example"])("rejects a Linear launcher on %s", async origin => {
-    const url = `${origin}/api/integrations/linear/oauth/authorize?state=${"a".repeat(43)}`;
-    jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service: "linear" }) } as Response);
-    await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", "linear"))
+  it.each([
+    ["https://pipedream.com", "linear"], ["https://app.matrix-os.com.evil.example", "linear"],
+    ["https://pipedream.com", "slack"], ["https://app.matrix-os.com.evil.example", "slack"],
+  ])("rejects a launcher on %s for %s", async (origin, service) => {
+    const url = `${origin}/api/integrations/${service}/oauth/authorize?state=${"a".repeat(43)}`;
+    jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service }) } as Response);
+    await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", service))
       .rejects.toThrow("Could not start connection");
   });
   it.each([
