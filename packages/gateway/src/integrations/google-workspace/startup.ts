@@ -1,25 +1,36 @@
 import type { NativeMobileTarget } from "@matrix-os/contracts";
 import type { PlatformDb } from "../../platform-db.js";
 import { parseCustomMcpEncryptionKey } from "../custom-mcp/crypto.js";
+import { createGoogleCalendarAction, GOOGLE_CALENDAR_SCOPES } from "./calendar.js";
 import { createGoogleDriveAction, GOOGLE_DRIVE_SCOPE } from "./drive.js";
 import { createGoogleWorkspaceOAuth } from "./oauth.js";
 import { createGoogleWorkspaceRuntime } from "./runtime.js";
 import type { GoogleWorkspaceService } from "./types.js";
 
 export async function createConfiguredGoogleWorkspace(options: {
-  db: PlatformDb; clientId: string; clientSecret: string; redirectUri: string; encryptionKey: string;
+  db: PlatformDb; clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
+  redirectUri: string; encryptionKey: string;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, redirectUri, isEnabled, isLegacyRetired, admit } = options;
+  const { db, redirectUri, isEnabled, isLegacyRetired, admit, clientId, clientSecret, calendarClientId, calendarClientSecret } = options;
   const store = db.googleWorkspaceStore;
   if (!store) throw new Error("Workspace integration storage unavailable");
   const runtime = createGoogleWorkspaceRuntime({ store, encryptionKey: parseCustomMcpEncryptionKey(options.encryptionKey),
     browserOrigin: new URL(redirectUri).origin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
-    providers: { google_drive: { oauth: createGoogleWorkspaceOAuth({ clientId: options.clientId,
-      clientSecret: options.clientSecret, redirectUri, scopes: [GOOGLE_DRIVE_SCOPE] }), action: createGoogleDriveAction() } },
+    providers: {
+      google_drive: clientId && clientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId, clientSecret, redirectUri, scopes: [GOOGLE_DRIVE_SCOPE] }),
+        action: createGoogleDriveAction(),
+      } : undefined,
+      google_calendar: calendarClientId && calendarClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: calendarClientId, clientSecret: calendarClientSecret,
+          redirectUri, scopes: GOOGLE_CALENDAR_SCOPES }),
+        action: createGoogleCalendarAction(),
+      } : undefined,
+    },
   });
   await store.migrate();
   let pending: Promise<void> | undefined;
