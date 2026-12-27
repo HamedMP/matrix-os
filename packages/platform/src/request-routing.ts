@@ -1,6 +1,7 @@
 import { postHogRestSignInReturn } from "./integration-public-path.js";
 import { BotInteractionIdSchema, CanonicalChatIdSchema, RoutineActionIdSchema } from "@matrix-os/contracts";
 import { slackLinkReturnTarget } from "./slack/link-return.js";
+import { googleWorkspaceOAuthSignInReturn } from "./integration-public-path.js";
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 
 export const PLATFORM_SHELL_ASSET_PREFIX = '/__platform-shell';
@@ -180,6 +181,8 @@ export function buildPostAuthRedirectPath(rawUrl: string): string {
     const normalizedPath = url.pathname.replace(/^\/{2,}/, '/');
     const postHogConsent = postHogRestSignInReturn('GET', rawUrl);
     if (postHogConsent) return postHogConsent;
+    const workspaceConsent = googleWorkspaceOAuthSignInReturn('GET', url.href);
+    if (workspaceConsent) return workspaceConsent;
     const routineChat = routineChatAuthReturnPath(rawUrl);
     if (routineChat) return routineChat;
     if (ROUTINE_CONFIRMATION_PATH.test(url.pathname)) return '/';

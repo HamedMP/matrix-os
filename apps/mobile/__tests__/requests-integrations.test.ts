@@ -147,6 +147,22 @@ describe("integration requests", () => {
     jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service: "gmail" }) } as Response);
     await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", "gmail")).resolves.toBe(url);
   });
+  it.each(["google_calendar", "google_drive"])("opens the trusted Matrix consent launcher for %s", async service => {
+    const url = `https://app.matrix-os.com/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}`;
+    jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service }) } as Response);
+    await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", service)).resolves.toBe(url);
+  });
+  it.each([
+    ["https://app.matrix-os.com.evil.example", "google_calendar", "google_calendar", ""],
+    ["https://app.matrix-os.com", "google_drive", "google_calendar", ""],
+    ["https://app.matrix-os.com", "gmail", "gmail", ""],
+    ["https://app.matrix-os.com", "google_calendar", "google_calendar", "&redirect=https://evil.example"],
+  ])("rejects a Workspace launcher outside the requested service or origin", async (origin, requested, service, suffix) => {
+    const url = `${origin}/api/integrations/google-workspace/oauth/authorize?state=${"a".repeat(43)}${suffix}`;
+    jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => ({ url, service }) } as Response);
+    await expect(createIntegrationConnectUrl("clerk-token", "https://app.matrix-os.com/vm/solar-vale", requested))
+      .rejects.toThrow("Could not start connection");
+  });
   it.each([
     `https://evil.example/auth/gmail?state=${'a'.repeat(43)}`,
     `https://app.matrix-os.com.evil.example/auth/gmail?state=${'a'.repeat(43)}`,

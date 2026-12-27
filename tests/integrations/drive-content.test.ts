@@ -33,6 +33,14 @@ describe("Drive file content", () => {
     expect(targets()[1].pathname).toBe("/drive/v3/files/file_123/export");
     expect(targets()[1].searchParams.get("mimeType")).toBe("text/markdown");
   });
+  it("can read file content using a request bound to the selected Matrix grant", async () => {
+    const request = vi.fn(async (_input: typeof identity, _target: URL, _signal: AbortSignal) => text("Owned content"));
+    const read = createDriveContentReader({ request });
+
+    expect(await read({ ...identity, mimeType: "text/markdown" })).toMatchObject({ content: "Owned content" });
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(identity),
+      new URL("https://www.googleapis.com/drive/v3/files/file_123?alt=media&supportsAllDrives=true"), expect.any(AbortSignal));
+  });
   it.each([
     ["application/vnd.google-apps.document", "text/plain"],
     ["application/vnd.google-apps.spreadsheet", "text/csv"],
