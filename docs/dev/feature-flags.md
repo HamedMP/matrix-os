@@ -165,6 +165,16 @@ first-party credential.
 
 See the [ClickUp rollout spec](../../specs/2747-matrix-clickup-connect/spec.md).
 
+### Todoist Connect Apps into Matrix OAuth
+
+`todoist-connect-matrix-oauth` enables Todoist consent and direct actions for
+owners after installing the dedicated OAuth client.
+`todoist-connect-pipedream-retired` blocks legacy actions, sync, and webhook
+imports after those owners reconnect. Both flags default off. Owners can still
+disconnect legacy grants during rollout.
+
+See the [Todoist rollout spec](../../specs/2748-matrix-todoist-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

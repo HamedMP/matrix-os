@@ -38,6 +38,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   jiraConnectPipedreamRetired: 'jira-connect-pipedream-retired',
   clickupConnectOAuth: 'clickup-connect-matrix-oauth',
   clickupConnectPipedreamRetired: 'clickup-connect-pipedream-retired',
+  todoistConnectOAuth: 'todoist-connect-matrix-oauth',
+  todoistConnectPipedreamRetired: 'todoist-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',

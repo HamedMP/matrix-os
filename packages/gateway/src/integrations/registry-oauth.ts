@@ -46,6 +46,26 @@ const boxFields = { type: "string", minLength: 1, maxLength: 512,
   pattern: "^[A-Za-z0-9_]+(?:[.,][A-Za-z0-9_]+)*$", description: "Comma-separated Box metadata fields" } satisfies ActionParam;
 const boxFieldsSchema = z.string().min(1).max(512).regex(new RegExp(boxFields.pattern)).optional();
 
+const todoistProjects = read("Read a page of projects", `${todoist}/projects`, [], { limitKey: "limit", cursorKey: "cursor" });
+const todoistProjectId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional();
+export const TODOIST_ACTIONS: Record<string, ServiceAction> = {
+  ...TODOIST_DEPTH_ACTIONS,
+  list_projects: todoistProjects,
+  list_tasks: {
+    description: "Read a page of tasks, optionally in one project",
+    risk: "read",
+    params: { limit: LIMIT, cursor: CURSOR, projectId: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" } },
+    paramsSchema: z.strictObject({ limit: limitSchema.optional(), cursor: cursorSchema.optional(), projectId: todoistProjectId }),
+    directApi: {
+      method: "GET", url: `${todoist}/tasks`,
+      mapParams: p => ({
+        limit: String(p.limit ?? 25),
+        ...(p.cursor === undefined ? {} : { cursor: String(p.cursor) }),
+        ...(p.projectId === undefined ? {} : { project_id: String(p.projectId) }),
+      }),
+    },
+  },
+};
 
 // OAuth slugs checked against Pipedream's public catalog on 2026-10-06.
 // Only reviewed actions are exposed; write actions still require Matrix approval.
@@ -64,11 +84,7 @@ export const OAUTH_SERVICE_REGISTRY: Record<string, ServiceDefinition> = {
     list_workspaces: read("List authorized workspaces", "https://api.clickup.com/api/v2/team"),
     get_task: read("Read a task by ID", p => `https://api.clickup.com/api/v2/task/${segment(p, "taskId")}`, ["taskId"]),
   }),
-  todoist: service("todoist", "Todoist", "productivity", {
-    ...TODOIST_DEPTH_ACTIONS,
-    list_projects: read("Read a page of projects", `${todoist}/projects`, [], { limitKey: "limit", cursorKey: "cursor" }),
-    list_tasks: read("Read a page of tasks", `${todoist}/tasks`, [], { limitKey: "limit", cursorKey: "cursor" }),
-  }),
+  todoist: service("todoist", "Todoist", "productivity", TODOIST_ACTIONS),
   dropbox: service("dropbox", "Dropbox", "files", {
     list_files: {
       description: "List root files and folders; continue with the returned cursor", risk: "read", params: {}, paramsSchema: z.object({}).strict(),
