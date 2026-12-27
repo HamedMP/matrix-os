@@ -110,6 +110,17 @@ Owners can still disconnect the legacy grant. Both switches default off. Verify
 Notifications against the exact OAuth app before enabling retirement. See the
 [GitHub rollout spec](../../specs/2740-matrix-github-connect/spec.md).
 
+### Jira Connect Apps into Matrix OAuth
+
+`jira-connect-matrix-oauth` controls first-party Jira consent and actions for
+owners after installing the dedicated OAuth client. After reconnection,
+`jira-connect-pipedream-retired` blocks legacy actions, sync, and webhook import
+for the same owners. Both flags default off. Owners can explicitly disconnect
+legacy grants during rollout. Matrix disconnect removes the stored first-party
+credentials. The Atlassian grant is managed in [Connected Apps](https://id.atlassian.com/manage-profile/apps).
+
+See the [Jira rollout spec](../../specs/2744-matrix-jira-connect/spec.md).
+
 ### Matrix AI Bedrock rollout (ENG-297)
 
 `funded-ai-bedrock-upstream` controls which owners are in the rollout. PostgreSQL

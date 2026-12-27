@@ -27,6 +27,7 @@ describe("OAuth marketplace expansion", () => {
       else if (service.id === "posthog_oauth") expect(service.logoUrl).toBe("https://posthog.com/favicon.ico");
       else if (service.id === "figma") expect(service.logoUrl).toBe("https://www.figma.com/favicon.ico");
       else if (service.id === "discord") expect(service.logoUrl).toBe("https://discord.com/assets/favicon.ico");
+      else if (service.id === "jira") expect(service.logoUrl).toBe("https://dac-static.atlassian.com/_static/JiraV2.svg");
       else if (service.id === "bokio") expect(service.logoUrl).toBe("https://www.bokio.se/assets/images/icons/favicon.ico");
       else if (service.id === "gmail") expect(service.logoUrl)
         .toBe("https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png");
