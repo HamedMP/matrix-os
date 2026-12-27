@@ -13,7 +13,7 @@ import { nativeMobileTargetPolicy, type NativeMobileTarget } from '@matrix-os/co
 import type { LegacyGmailRetirement } from '../legacy-gmail-retirement.js';
 
 export interface NativeGmailLifecycle {
-  start(input: { userId: string; externalUserId: string; label?: string; redirectUri?: string }): Promise<{ url: string }>;
+  start(input: { userId: string; externalUserId: string; label?: string; redirectUri?: string }): Promise<{ url: string; browserOrigin: string }>;
   authorization(state: string, owner: { userId: string }): Promise<{ url: string; browserProof: string }>;
   complete(state: string, code: string, browserProof: string): Promise<{ connectionId: string; accountLabel: string; redirectUri?: string }>;
   cancel(state: string, browserProof: string): Promise<void>;

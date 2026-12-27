@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+import { loadNativeGmailConfig } from '../../packages/gateway/src/integrations/native-gmail/config.js';
 
 const workflow = parse(readFileSync('.github/workflows/platform-cloud-run.yml', 'utf8'));
 const steps = workflow.jobs.deploy.steps as { name: string; run?: string; if?: string }[];
@@ -11,7 +12,7 @@ const baseEnv: Record<string, string> = {
   ...Object.fromEntries(Object.entries(workflow.jobs.deploy.env).map(([key, value]) =>
     [key, typeof value === 'string' ? /\|\| '([^']*)'/.exec(value)?.[1] ?? 'fixture' : String(value)])),
   GITHUB_SHA: 'a'.repeat(40), GITHUB_RUN_ID: '1', GITHUB_REPOSITORY: 'HamedMP/matrix-os',
-  DEPLOY_ENVIRONMENT: 'staging', PLATFORM_PUBLIC_URL: 'https://app.example.com',
+  DEPLOY_ENVIRONMENT: 'staging', PLATFORM_PUBLIC_URL: 'https://public.example.com', MATRIX_APP_URL: 'https://app.example.com',
   MATRIX_API_ORIGIN: 'https://api.example.com', CUSTOM_MCP_ENABLED: 'false', MATRIX_PUBLIC_SITES_ENABLED: 'false',
   WHATSAPP_ENABLED: 'false', WHATSAPP_ENCRYPTION_KEY_VERSION: '1', WHATSAPP_BUSINESS_PHONE_NUMBER: '', WHATSAPP_ADMISSION_MODE: 'allowlist',
   GOLDEN_SNAPSHOT_BUILDS_ENABLED: 'false', MATRIX_CARD_TRIALS_ENABLED: 'true',
@@ -59,6 +60,43 @@ describe('Native Gmail Cloud Run deployment', () => {
     expect(workflow.jobs.deploy.env).not.toHaveProperty('GMAIL_CREDENTIAL_ENCRYPTION_KEY');
     expect(validate().status).toBe(0);
   });
+
+  it.each(['PLATFORM_PUBLIC_URL', 'MATRIX_API_ORIGIN', 'MATRIX_APP_URL'])('requires a declared %s even with Gmail off', name => {
+    expect(workflow.jobs.deploy.env[name]).toBe(`\${{ vars.${name} }}`);
+    expect(validate({ [name]: '' }).status).not.toBe(0);
+  });
+
+  it.each([
+    { enabled: 'true', host: 'https://app.example.com' },
+    { enabled: 'true', host: 'https://api.example.com:8443' },
+    { enabled: 'false', host: 'https://retired.example.com' },
+  ])('loads the emitted Gmail settings for $host with consent enabled=$enabled', ({ enabled, host }) => {
+    const redirectUri = `${host}/api/integrations/gmail/oauth/callback`;
+    const settings = { ...enabledEnv, GMAIL_OAUTH_ENABLED: enabled, GMAIL_OAUTH_CALLBACK_URL: redirectUri,
+      MATRIX_APP_URL: 'https://app.example.com/', MATRIX_API_ORIGIN: 'https://api.example.com:8443/' };
+    const validation = validate(settings);
+    expect(validation.status, validation.stderr).toBe(0);
+    const bindingsText = bindings(deploy(settings), '--set-env-vars');
+    const env = Object.fromEntries(bindingsText.slice(3).split('|').map(binding => {
+      const equals = binding.indexOf('=');
+      return [binding.slice(0, equals), binding.slice(equals + 1)];
+    }));
+    expect(env).toMatchObject({ GMAIL_OAUTH_ENABLED: enabled, GMAIL_OAUTH_CALLBACK_URL: redirectUri,
+      NEXT_PUBLIC_MATRIX_APP_URL: settings.MATRIX_APP_URL, MATRIX_API_ORIGIN: settings.MATRIX_API_ORIGIN,
+      PLATFORM_PUBLIC_URL: baseEnv.PLATFORM_PUBLIC_URL });
+    const loaded = loadNativeGmailConfig({ ...env, GMAIL_OAUTH_CLIENT_SECRET: 'fixture-secret',
+      GMAIL_CREDENTIAL_ENCRYPTION_KEY: '12'.repeat(32) });
+    expect(loaded?.redirectUri).toBe(redirectUri);
+    expect(loaded?.browserOrigin).toBe(enabled === 'true' ? 'https://app.example.com' : undefined);
+    expect(loaded?.pilotClerkIds).toEqual(enabled === 'true' ? enabledEnv.GMAIL_OAUTH_INTERNAL_CLERK_IDS.split(',') : []);
+  });
+
+  it.each(['http://app.example.com', 'https://user@app.example.com', 'https://app.example.com/wrong',
+    'https://app.example.com?query', 'https://app.example.com#fragment', 'https://ap\tp.example.com'])(
+    'rejects invalid browser origin %j even for an API callback', origin => {
+      expect(validate({ ...enabledEnv, MATRIX_APP_URL: origin, PLATFORM_PUBLIC_URL: baseEnv.MATRIX_API_ORIGIN,
+        GMAIL_OAUTH_CALLBACK_URL: 'https://api.example.com/api/integrations/gmail/oauth/callback' }).status).not.toBe(0);
+    });
 
   it.each(['true', 'false'])('retains configured credentials for cleanup when the feature switch is %s', enabled => {
     const configuredEnv = { ...enabledEnv, GMAIL_OAUTH_ENABLED: enabled };
@@ -118,7 +156,11 @@ describe('Native Gmail Cloud Run deployment', () => {
     { GMAIL_OAUTH_CLIENT_ID: 'client\nINJECTED=true' },
     { GMAIL_OAUTH_CLIENT_ID: 'x'.repeat(513) },
     { GMAIL_OAUTH_CALLBACK_URL: 'http://app.example.com/api/integrations/gmail/oauth/callback' },
-    { GMAIL_OAUTH_CALLBACK_URL: 'https://api.example.com/api/integrations/gmail/oauth/callback' },
+    // The API host is a supported callback. The public platform URL alone is not trusted by the runtime.
+    { GMAIL_OAUTH_CALLBACK_URL: 'https://public.example.com/api/integrations/gmail/oauth/callback' },
+    { GMAIL_OAUTH_CALLBACK_URL: 'https://unknown.example.com/api/integrations/gmail/oauth/callback' },
+    { GMAIL_OAUTH_CALLBACK_URL: 'https://api.example.com/../api/integrations/gmail/oauth/callback' },
+    { GMAIL_OAUTH_CALLBACK_URL: 'https://api.example.com:8443/api/integrations/gmail/oauth/callback' },
     { GMAIL_OAUTH_CALLBACK_URL: `${callback}?audience=other` },
     { GMAIL_OAUTH_CALLBACK_URL: `${callback}#fragment` },
     { GMAIL_OAUTH_CALLBACK_URL: 'https://owner@app.example.com/api/integrations/gmail/oauth/callback' },
@@ -133,7 +175,11 @@ describe('Native Gmail Cloud Run deployment', () => {
 
   it('rejects delimiters in public origins or disabled Gmail inputs', () => {
     expect(validate({ GMAIL_OAUTH_CALLBACK_URL: 'invalid|INJECTED=true' }).status).not.toBe(0);
-    expect(validate({ PLATFORM_PUBLIC_URL: 'https://app.example.com|INJECTED=true' }).status).not.toBe(0);
+    for (const name of ['MATRIX_APP_URL', 'MATRIX_API_ORIGIN', 'PLATFORM_PUBLIC_URL']) {
+      for (const delimiter of ['|', '\n', '\r']) {
+        expect(validate({ [name]: `https://app.example.com${delimiter}INJECTED=true` }).status).not.toBe(0);
+      }
+    }
   });
 
   it.each([
@@ -142,6 +188,8 @@ describe('Native Gmail Cloud Run deployment', () => {
     { ...enabledEnv, GMAIL_OAUTH_ENABLED: 'false', GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION: 'latest' },
     { ...enabledEnv, GMAIL_OAUTH_ENABLED: 'false', GMAIL_OAUTH_CLIENT_SECRET_VERSION: '0' },
     { ...enabledEnv, GMAIL_OAUTH_ENABLED: 'false', GMAIL_OAUTH_CALLBACK_URL: `${callback}?wrong=1` },
+    { ...enabledEnv, GMAIL_OAUTH_ENABLED: 'false', GMAIL_OAUTH_CALLBACK_URL: 'http://retired.example.com/api/integrations/gmail/oauth/callback' },
+    { ...enabledEnv, GMAIL_OAUTH_ENABLED: 'false', GMAIL_OAUTH_CALLBACK_URL: 'https://retired.example.com/../api/integrations/gmail/oauth/callback' },
   ])('fails closed on partial or invalid retained cleanup configuration: %j', overrides => {
     expect(validate(overrides).status).not.toBe(0);
   });

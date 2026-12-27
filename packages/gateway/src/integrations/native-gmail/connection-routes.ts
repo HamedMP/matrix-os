@@ -1,3 +1,4 @@
+import { GMAIL_AUTHORIZE_PATH } from '@matrix-os/contracts';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
@@ -56,14 +57,13 @@ export function createNativeGmailConnectionRoutes(options: {
       const user = await options.db.getUserById(userId);
       if (!user) return c.json({ error: 'Connection unavailable' }, 503);
       const externalUserId = user.pipedream_external_id ?? userId;
-      const { url } = await options.oauth.start({ userId, externalUserId,
+      const { url, browserOrigin } = await options.oauth.start({ userId, externalUserId,
         ...(parsed.data.label ? { label: parsed.data.label } : {}),
         ...(parsed.data.redirectUri ? { redirectUri: parsed.data.redirectUri } : {}) });
-      const authorization = new URL(url);
-      const state = authorization.searchParams.get('state');
-      const callback = authorization.searchParams.get('redirect_uri');
-      if (!state || !callback) throw new Error('Consent unavailable');
-      const launch = new URL('/auth/gmail', new URL(callback).origin);
+      const state = new URL(url).searchParams.get('state');
+      if (!state) throw new Error('Consent unavailable');
+      // The host-only proof belongs to the browser app, even when Google calls the API host.
+      const launch = new URL(GMAIL_AUTHORIZE_PATH, browserOrigin);
       launch.searchParams.set('state', state);
       return c.json({ url: launch.href, service: 'gmail' });
     } catch (error) { logNativeGmailFailure('connection_start', error); return c.json({ error: 'Connection unavailable' }, 502); }

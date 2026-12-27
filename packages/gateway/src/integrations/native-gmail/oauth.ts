@@ -3,6 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod/v4";
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { decryptCustomMcpCredential, encryptCustomMcpCredential } from "../custom-mcp/crypto.js";
+import { gmailHttpsOrigin } from "./config.js";
 import { gmailOAuthRequest, NativeGmailOAuthError } from "./oauth-request.js";
 import { GMAIL_SCOPE, type NativeGmailBinding, type NativeGmailConnection,
   type NativeGmailCredentials, type NativeGmailStore } from "./types.js";
@@ -23,6 +24,7 @@ class RefreshLeaseBusy extends Error {}
 
 export interface NativeGmailOAuthOptions {
   nativeMobileTarget?: NativeMobileTarget;
+  browserOrigin?: string;
   store: NativeGmailStore; clientId: string; clientSecret: string; redirectUri: string; encryptionKey: Buffer;
   fetcher?: typeof fetch; now?: () => number;
   admit?: (userId: string, persist: () => Promise<void>) => Promise<void>;
@@ -32,9 +34,11 @@ export interface NativeGmailOAuthOptions {
 /** OAuth holds no plaintext credentials or replay state between operations. */
 export class NativeGmailOAuthManager {
   private readonly returnUri: string;
+  private readonly browserOrigin: string;
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
   constructor(private readonly options: NativeGmailOAuthOptions) {
+    this.browserOrigin = gmailHttpsOrigin(options.browserOrigin);
     this.returnUri = nativeMobileTargetPolicy(options.nativeMobileTarget).integrationRedirectUri;
     if (options.encryptionKey.length !== 32 || !options.clientId || !options.clientSecret) throw new NativeGmailOAuthError();
     const callback = new URL(options.redirectUri);
@@ -43,7 +47,7 @@ export class NativeGmailOAuthManager {
     this.now = options.now ?? Date.now;
   }
 
-  async start(input: { userId: string; externalUserId: string; label?: string; redirectUri?: string }): Promise<{ url: string }> {
+  async start(input: { userId: string; externalUserId: string; label?: string; redirectUri?: string }): Promise<{ url: string; browserOrigin: string }> {
     if (!input.userId || !input.externalUserId || (input.redirectUri !== undefined && input.redirectUri !== this.returnUri)) throw new NativeGmailOAuthError();
     await this.assertEligible(input.userId);
     const labelValue = input.label === undefined ? undefined : z.string().trim().min(1).max(100).safeParse(input.label);
@@ -57,7 +61,7 @@ export class NativeGmailOAuthManager {
     await this.options.store.startState({ hash: stateHash, userId: input.userId, externalUserId: input.externalUserId,
       label, redirectUri: input.redirectUri, encryptedVerifier: encryptCustomMcpCredential({ verifier },
         this.options.encryptionKey, stateBinding(input.userId, stateHash)), now, expiresAt: new Date(now.getTime() + 600_000) });
-    return { url: this.authorizationUrl(state, verifier) };
+    return { url: this.authorizationUrl(state, verifier), browserOrigin: this.browserOrigin };
   }
 
   async authorization(state: string, owner: { userId: string }): Promise<{ url: string; browserProof: string }> {

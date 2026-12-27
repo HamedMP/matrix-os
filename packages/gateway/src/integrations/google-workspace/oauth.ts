@@ -22,10 +22,18 @@ const providerError = z.object({ error: z.string().max(64) });
 const RefreshableWorkspaceCredentialsSchema = z.strictObject({ clientId: opaqueToken.max(512), accessToken: opaqueToken,
   refreshToken: opaqueToken, expiresAt: z.number().int().positive(), scopes: z.array(z.string().max(256)).max(16) });
 export type GoogleWorkspaceCredentials = z.infer<typeof RefreshableWorkspaceCredentialsSchema>;
-export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, z.strictObject({
+const SlackWorkspaceCredentialsSchema = z.strictObject({
   clientId: opaqueToken.max(512), accessToken: opaqueToken, scopes: z.array(z.string().max(256)).max(16),
   subject: z.string().regex(/^T[A-Z0-9]{1,63}:[UW][A-Z0-9]{1,63}$/),
-})]);
+});
+const GitHubWorkspaceCredentialsSchema = SlackWorkspaceCredentialsSchema.extend({
+  subject: z.string().regex(/^[1-9][0-9]{0,15}$/),
+});
+const RotatingGitHubWorkspaceCredentialsSchema = GitHubWorkspaceCredentialsSchema.extend({
+  refreshToken: opaqueToken, expiresAt: z.number().int().positive(), refreshExpiresAt: z.number().int().positive(),
+});
+export const WorkspaceCredentialsSchema = z.union([RefreshableWorkspaceCredentialsSchema, SlackWorkspaceCredentialsSchema,
+  GitHubWorkspaceCredentialsSchema, RotatingGitHubWorkspaceCredentialsSchema]);
 export type WorkspaceCredentials = z.infer<typeof WorkspaceCredentialsSchema>;
 
 export class GoogleWorkspaceOAuthError extends Error {

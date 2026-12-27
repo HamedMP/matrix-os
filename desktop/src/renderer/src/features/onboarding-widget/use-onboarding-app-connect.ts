@@ -1,8 +1,9 @@
-import type { OnboardingWidgetEvent } from "@matrix-os/contracts";
+import { isMatrixOAuthAuthorizePath, isMatrixOAuthAuthorizeUrl, type OnboardingWidgetEvent } from "@matrix-os/contracts";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type OnboardingAppConnect } from "@matrix-os/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../../lib/api";
 import { invoke } from "../../lib/operator";
+import { useConnection } from "../../stores/connection";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useIntegrations } from "../integrations/integrations-store";
 
@@ -46,13 +47,23 @@ export function useOnboardingAppConnect(api: ApiClient | null, dispatch: (event:
       const url = await useIntegrations.getState().startConnect(serviceId, api);
       if (!isCurrent()) return;
       if (!url) { fail(); return; }
+      const path = new URL(url).pathname;
+      const matrixConsent = isMatrixOAuthAuthorizePath(path);
+      if (matrixConsent) {
+        const preview = await invoke("app:get-preview", {});
+        if (!isCurrent()) return;
+        if (!isMatrixOAuthAuthorizeUrl(url, serviceId, preview?.browserOrigin ?? useConnection.getState().platformHost)) {
+          fail();
+          return;
+        }
+      }
       await invoke("shell:open-external", { url });
       if (!isCurrent()) return;
       // Each attempt stops only its own poll: a newer attempt owns cancelPollRef by then.
       const cancelPoll = startConnectPoll({
         tick: async () => {
           if (!isCurrent()) { cancelPoll(); return; }
-          const result = await useIntegrations.getState().syncNow(api);
+          const result = await useIntegrations.getState().syncNow(api, serviceId, matrixConsent ? "inventory" : undefined);
           if (!isCurrent() || result === "superseded") cancelPoll();
         },
         isDone: () => hasNewActiveConnection(useIntegrations.getState().connections, serviceId, previouslyActive),
