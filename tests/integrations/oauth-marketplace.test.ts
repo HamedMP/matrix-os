@@ -35,6 +35,7 @@ describe("OAuth marketplace expansion", () => {
       google_drive: "https://www.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png",
       google_sheets: "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
       google_slides: "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
+      intercom: "https://www.intercom.com/intercom-marketing-site/favicons/favicon-32x32.png",
       jira: "https://dac-static.atlassian.com/_static/JiraV2.svg",
       linear: "https://linear.app/static/apple-touch-icon.png?v=2",
       notion: "https://www.notion.com/front-static/favicon.ico",

@@ -23,6 +23,7 @@ export const INTEGRATION_VENDOR_LOGOS: Readonly<Record<string, string>> = {
   google_drive: "https://www.gstatic.com/images/branding/product/2x/drive_2020q4_48dp.png",
   google_sheets: "https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png",
   google_slides: "https://www.gstatic.com/images/branding/product/2x/slides_2020q4_48dp.png",
+  intercom: "https://www.intercom.com/intercom-marketing-site/favicons/favicon-32x32.png",
   jira: "https://dac-static.atlassian.com/_static/JiraV2.svg",
   linear: "https://linear.app/static/apple-touch-icon.png?v=2",
   notion: "https://www.notion.com/front-static/favicon.ico",
@@ -93,6 +94,8 @@ export const DROPBOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/dropbox/oauth/a
 export const DROPBOX_CONNECT_CALLBACK_PATH = "/api/integrations/dropbox/oauth/callback";
 export const ZENDESK_CONNECT_AUTHORIZE_PATH = "/api/integrations/zendesk/oauth/authorize";
 export const ZENDESK_CONNECT_CALLBACK_PATH = "/api/integrations/zendesk/oauth/callback";
+export const INTERCOM_CONNECT_AUTHORIZE_PATH = "/api/integrations/intercom/oauth/authorize";
+export const INTERCOM_CONNECT_CALLBACK_PATH = "/api/integrations/intercom/oauth/callback";
 export const BOX_CONNECT_AUTHORIZE_PATH = "/api/integrations/box/oauth/authorize";
 export const BOX_CONNECT_CALLBACK_PATH = "/api/integrations/box/oauth/callback";
 export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides", "google_contacts"] as const;
@@ -111,6 +114,7 @@ export const WORKSPACE_ACCOUNT_PREFIXES = {
   box: "matrix_box_",
   zendesk: "matrix_zendesk_",
   asana: "matrix_asana_",
+  intercom: "matrix_intercom_",
 } as const;
 const workspacePrefixes = Object.values(WORKSPACE_ACCOUNT_PREFIXES);
 export function isWorkspaceAccountId(id: string): boolean {
@@ -121,7 +125,7 @@ export function isGoogleWorkspaceService(service: string): service is GoogleWork
   return GOOGLE_WORKSPACE_SERVICES.some(id => id === service);
 }
 
-export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana"] as const;
+export const WORKSPACE_OAUTH_SERVICES = [...GOOGLE_WORKSPACE_SERVICES, "linear", "slack", "discord", "github", "notion", "jira", "dropbox", "box", "zendesk", "asana", "intercom"] as const;
 export type WorkspaceOAuthService = (typeof WORKSPACE_OAUTH_SERVICES)[number];
 
 export function isWorkspaceOAuthService(service: string): service is WorkspaceOAuthService {
@@ -141,6 +145,7 @@ const directAuthorizationPaths = {
   box: BOX_CONNECT_AUTHORIZE_PATH,
   zendesk: ZENDESK_CONNECT_AUTHORIZE_PATH,
   asana: ASANA_CONNECT_AUTHORIZE_PATH,
+  intercom: INTERCOM_CONNECT_AUTHORIZE_PATH,
 } as const;
 
 export function matrixOAuthAuthorizePath(service: string): string | null {
