@@ -6,6 +6,8 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createAppCapabilityRoutes } from "../../../packages/gateway/src/app-capabilities/routes";
 import { createBotIntegrationClient } from "../../../packages/gateway/src/bots/integration-client";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index";
+import { getService } from "../../../packages/gateway/src/integrations/registry.js";
+import { prepareAppBridgeFetch, readAppBridgeResponse } from "../../../shell/src/components/app-capability-request.js";
 let home: string;
 let owner: string;
 const calls: Array<{ owner: string; path: string; body?: Record<string, unknown> }> = [];
@@ -294,4 +296,73 @@ it("preserves Gmail history recovery without claiming a current app snapshot", a
   const response=await request({kind:"integrations.call",service:"gmail",action:"list_history",params:{startHistoryId:"9007199254740993"}});
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({code:"gmail_history_expired",resync_required:true});
+});
+
+// A blank presentation can include substantial master and layout metadata.
+function presentation() {
+  return {
+    presentationId: "deck_1", title: "Weekly review", slides: [], masters: [{ objectId: "master_1" }],
+    layouts: Array.from({ length: 12 }, (_, i) => ({
+      objectId: `layout_${i}`, layoutProperties: { masterObjectId: "master_1" },
+      pageElements: Array.from({ length: 12 }, (_, j) => ({
+        objectId: `body_${i}_${j}`, shape: {
+          shapeType: "TEXT_BOX", placeholder: { type: "BODY", index: j },
+          text: { textElements: Array.from({ length: 9 }, (_, level) => ({
+            textRun: { content: "Click to edit master text styles\n", style: {
+              fontFamily: "Arial", fontSize: { magnitude: 28 - level, unit: "PT" },
+              foregroundColor: { opaqueColor: { themeColor: "DARK1" } }, bold: false, italic: false,
+            } },
+          })) },
+        },
+      })),
+    })),
+  };
+}
+
+async function createPresentation(data: ReturnType<typeof presentation>) {
+  const service = "google_slides";
+  const action = "create_presentation";
+  const input = { kind: "integrations.call", service, action, params: { title: data.title } };
+  const result = { service, action, data };
+  await writeFile(join(home, "system/app-capabilities.json"), JSON.stringify({
+    apps: { "slides-test": { services: { [service]: [action] } } },
+  }));
+  transport
+    .mockImplementationOnce(async () => Response.json([getService(service)]))
+    .mockImplementationOnce(async () => Response.json([{ id: "slides_1", service, account_label: "Work", status: "active" }]))
+    .mockImplementationOnce(async () => Response.json(result));
+  const bound = prepareAppBridgeFetch("slides-test", "/api/bridge/capabilities", { method: "POST", body: JSON.stringify(input) });
+  const response = await request(input, "slides-test");
+  expect(transport.mock.calls.filter(([, call]) => call.path === "/call")).toEqual([
+    [owner, expect.objectContaining({ body: expect.objectContaining({ service, action, connectionId: "slides_1" }) })],
+  ]);
+  return { response, bound, result };
+}
+
+it("delivers a newly created Slides deck through the app write route and web host without a retry", async () => {
+  const { response, bound, result } = await createPresentation(presentation());
+  const size = Buffer.byteLength(JSON.stringify(result));
+  expect(size).toBeGreaterThan(256 * 1024);
+  expect(size).toBeLessThan(1024 * 1024);
+  expect(response.status).toBe(200);
+  expect(await readAppBridgeResponse(response, bound)).toEqual(result);
+});
+
+it("reports uncertainty when a created deck exceeds the limit without leaking a partial reply or retrying", async () => {
+  const data = { ...presentation(), notesMaster: { objectId: "notes", placeholderText: "x".repeat(1024 * 1024) } };
+  const { response } = await createPresentation(data);
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({ error: "Integration result is uncertain. Check the service before retrying." });
+});
+
+it("keeps other Slides writes and ordinary bot calls at their original reply budget", async () => {
+  const data = presentation();
+  const submit = vi.fn(async () => Response.json({ data }));
+  const client = createBotIntegrationClient(submit);
+  const write = { service: "google_slides", label: "Work", read: false };
+  await expect(client.callAppAction(owner, { ...write, action: "add_slide", params: { presentationId: data.presentationId, slideId: "new_slide" } }))
+    .rejects.toMatchObject({ effectUnknown: true });
+  await expect(client.call(owner, { ...write, action: "create_presentation", params: { title: data.title } }))
+    .rejects.toMatchObject({ effectUnknown: true });
+  expect(submit).toHaveBeenCalledTimes(2);
 });
