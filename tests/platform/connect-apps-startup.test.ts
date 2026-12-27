@@ -74,6 +74,10 @@ it("boots the configured provider consent routes without Pipedream and closes ea
         INTERCOM_CONNECT_OAUTH_CLIENT_SECRET: "intercom-fixture-secret",
         INTERCOM_CONNECT_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/intercom/oauth/callback",
         INTERCOM_CONNECT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 13).toString("base64url"),
+        AIRTABLE_OAUTH_CLIENT_ID: "airtable-fixture",
+        AIRTABLE_OAUTH_CLIENT_SECRET: "airtable-fixture-secret",
+        AIRTABLE_OAUTH_CALLBACK_URL: "https://app.matrix-os.com/api/integrations/airtable/oauth/callback",
+        AIRTABLE_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 12).toString("base64url"),
       },
       platformDatabaseUrl: "postgres://fixture/platform",
       backgroundWorkersEnabled: false,
@@ -87,7 +91,7 @@ it("boots the configured provider consent routes without Pipedream and closes ea
     const app = new Hono<{ Variables: { platformUserId: string } }>();
     app.use("*", async (c, next) => { c.set("platformUserId", owner.clerk_id); await next(); });
     app.route("/", connectors.integrationRoutes!);
-    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"]]) {
+    for (const [service, family] of [["google_calendar", "google-workspace"], ["jira", "jira"], ["dropbox", "dropbox"], ["box", "box"], ["zendesk", "zendesk"], ["asana", "asana"], ["intercom", "intercom"], ["airtable", "airtable"]]) {
       const response = await app.request("/connect", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service }),
       });
