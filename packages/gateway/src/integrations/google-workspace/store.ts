@@ -10,7 +10,7 @@ const workspaceServices = sql.join(WORKSPACE_OAUTH_SERVICES.map(service => sql.l
 interface PendingConsent { owner: string; encrypted: string }
 interface WorkspaceGrant {
   subject: string; encrypted: string; revision: string;
-  status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean;
+  status: ConnectedServicesTable["status"]; revoking: boolean; refreshing: boolean; lostRotation: boolean;
 }
 interface ConsentInput {
   linearRefs?: LinearGrantRefs;
@@ -92,6 +92,11 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           ADD COLUMN IF NOT EXISTS linear_pending_revocations TEXT[] NOT NULL DEFAULT '{}'`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS revoke_lease_until TIMESTAMPTZ`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS refresh_lease_until TIMESTAMPTZ`.execute(tx);
+        await sql`ALTER TABLE matrix_google_workspace_credentials ADD COLUMN IF NOT EXISTS linear_rotation_until TIMESTAMPTZ`.execute(tx);
+        // Older writers set a 30-second lease at dispatch. Never restart their recovery clock at migration.
+        await sql`UPDATE matrix_google_workspace_credentials
+          SET linear_rotation_until=COALESCE(refresh_lease_until + interval '29 minutes 30 seconds', '-infinity'::timestamptz)
+          WHERE service='linear' AND linear_rotation_pending AND linear_rotation_until IS NULL`.execute(tx);
         await sql`ALTER TABLE matrix_google_workspace_credentials
           DROP CONSTRAINT IF EXISTS matrix_workspace_oauth_service_check`.execute(tx);
         // Google revokes a subject's entire project grant. Different owners must never share it.
@@ -174,13 +179,15 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
           }).returningAll().executeTakeFirstOrThrow();
         await sql`INSERT INTO matrix_google_workspace_credentials (connection_id,user_id,service,subject,encrypted,revision)
           VALUES (${id},${input.owner},${input.service},${input.subject},${input.encrypt(id)},${randomUUID()})
-          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision`.execute(tx);
+          ON CONFLICT (connection_id) DO UPDATE SET encrypted=EXCLUDED.encrypted, revision=EXCLUDED.revision,
+            linear_rotation_until=NULL`.execute(tx);
         if (input.service === "linear") await indexLinearGrant(tx, input.owner, id, input.linearRefs);
         return row;
       });
     },
     async getGrant(owner: string, service: WorkspaceOAuthService, id: string) {
       const result = await sql<WorkspaceGrant>`SELECT w.subject, w.encrypted, w.revision, w.revoking, c.status,
+        (NOT w.linear_rotation_pending AND w.linear_rotation_until IS NOT NULL) AS "lostRotation",
         (w.linear_rotation_pending OR COALESCE(w.refresh_lease_until > clock_timestamp(), FALSE)) AS refreshing
         FROM matrix_google_workspace_credentials w JOIN connected_services c ON c.id=w.connection_id
           AND c.service=w.service AND c.user_id=w.user_id
@@ -192,15 +199,16 @@ export function createGoogleWorkspaceStore(db: Kysely<PlatformDatabase>) {
       const claimRevision = randomUUID();
       const claim = (executor: Kysely<PlatformDatabase>) => sql`UPDATE matrix_google_workspace_credentials
         SET revision=${claimRevision}, refresh_lease_until=clock_timestamp() + interval '30 seconds',
-          linear_rotation_pending=(service='linear')
+          linear_rotation_pending=(service='linear'),
+          linear_rotation_until=CASE WHEN service='linear' THEN clock_timestamp() + interval '30 minutes' END
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision} AND NOT revoking
-          AND NOT linear_rotation_pending
+          AND NOT linear_rotation_pending AND linear_rotation_until IS NULL
           AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp()) RETURNING connection_id`.execute(executor);
       const result = service === "linear" ? await claimOutsideLinearExchange(db, owner, claim) : await claim(db);
       return result?.rows.length === 1 ? claimRevision : null;
     },
     async releaseRefresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string) {
-      await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL, linear_rotation_pending=FALSE
+      await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL, linear_rotation_pending=FALSE, linear_rotation_until=NULL
         WHERE connection_id=${id} AND user_id=${owner} AND service=${service} AND revision=${revision}`.execute(db);
     },
     async refresh(owner: string, service: WorkspaceOAuthService, id: string, revision: string, encrypted: string, scopes: readonly string[],

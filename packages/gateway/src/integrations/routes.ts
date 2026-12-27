@@ -736,11 +736,13 @@ export function createIntegrationRoutes(opts: IntegrationRoutesOpts): Hono {
 
     if (isWorkspaceAccountId(result.pipedream_account_id)) {
       try {
-        if (!googleWorkspace || !isWorkspaceOAuthService(result.service) || !await googleWorkspace.revoke(uid, result.service, id)) {
+        let unconfirmed = false;
+        if (!googleWorkspace || !isWorkspaceOAuthService(result.service)
+          || !await googleWorkspace.revoke(uid, result.service, id, () => { unconfirmed = true; })) {
           return c.json({ error: "Integration unavailable" }, 503);
         }
         emit({ type: "integration:disconnected", service: result.service, id });
-        return c.json({ ok: true });
+        return c.json(unconfirmed ? { ok: true, providerRevocation: "unconfirmed" } : { ok: true });
       } catch (error: unknown) {
         console.warn("[integrations] Workspace disconnect failed", error instanceof Error ? error.name : "UnknownError");
         return c.json({ error: "Failed to revoke with provider" }, 502);

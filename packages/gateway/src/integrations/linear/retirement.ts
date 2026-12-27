@@ -6,6 +6,24 @@ import { workspaceAccountId } from "../google-workspace/types.js";
 const maxPending = 8;
 type ExchangeGrant = { id: string; encrypted: string; blocked: boolean };
 
+// Only an explicit disconnect or fresh consent may release an overdue fence.
+// Retain the last known encrypted pair for cleanup and the old deadline as a
+// marker that revoking it cannot prove revocation of a lost replacement.
+async function releaseOverdueRotations(tx: Kysely<PlatformDatabase>, owner: string, disconnectId?: string) {
+  const target = disconnectId !== undefined ? sql`AND connection_id=${disconnectId}` : sql``;
+  await sql`WITH released AS (
+    UPDATE matrix_google_workspace_credentials
+    SET revision=gen_random_uuid(), linear_rotation_pending=FALSE, refresh_lease_until=NULL, revoking=${disconnectId !== undefined}
+    WHERE user_id=${owner} AND service='linear' ${target} AND linear_rotation_pending
+      AND linear_rotation_until <= clock_timestamp()
+      AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+      AND (revoke_lease_until IS NULL OR revoke_lease_until <= clock_timestamp())
+    RETURNING connection_id
+  ) UPDATE connected_services c SET status='expired' FROM released r
+    WHERE c.id=r.connection_id AND c.user_id=${owner} AND c.service='linear' AND c.status='active'
+      AND c.pipedream_account_id=${workspaceAccountId("", "linear")} || c.id::text`.execute(tx);
+}
+
 // Linear identifies the workspace only after token exchange. Reserve space for
 // any possible replacement while the caller holds the short owner row lock.
 export async function reserveLinearExchange(tx: Transaction<PlatformDatabase>, owner: string,
@@ -17,6 +35,7 @@ export async function reserveLinearExchange(tx: Transaction<PlatformDatabase>, o
     WHERE matrix_linear_exchange_leases.expires_at <= clock_timestamp() AND matrix_linear_exchange_leases.issued IS NULL
     RETURNING user_id`.execute(tx);
   if (!claimed.rows.length) throw new Error("Integration exchange pending");
+  await releaseOverdueRotations(tx, owner);
 
   let cursor: string | undefined;
   for (;;) {
@@ -170,14 +189,58 @@ export function linearIssuance(db: Kysely<PlatformDatabase>) {
         cursor = next;
       }
     },
-    async recordLinearRotation(owner: string, id: string, revision: string, encrypted: string, refs: LinearGrantRefs) {
+    async claimLinearRecovery(owner: string, target?: { id: string; disconnect: boolean }) {
+      const revision = randomUUID();
+      return claimOutsideLinearExchange(db, owner, async tx => {
+        // A consent callback does not know the workspace yet. Bound recovery
+        // to one idle rotation and let exchange admission recheck every row.
+        const disconnect = target?.disconnect ?? false;
+        if (target?.disconnect) await releaseOverdueRotations(tx, owner, target.id);
+        const id = target?.id ?? (await sql<{ id: string }>`SELECT connection_id AS id
+          FROM matrix_google_workspace_credentials WHERE user_id=${owner} AND service='linear'
+            AND linear_rotation_pending AND NOT revoking AND linear_rotation_until > clock_timestamp()
+            AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+          ORDER BY linear_rotation_until, connection_id LIMIT 1`.execute(tx)).rows[0]?.id;
+        if (!id) return null;
+        const { rows: [row] } = await sql<{ encrypted: string }>`UPDATE matrix_google_workspace_credentials w
+          SET revision=${revision}, refresh_lease_until=clock_timestamp() + interval '30 seconds', revoking=${disconnect}
+          WHERE user_id=${owner} AND connection_id=${id} AND service='linear' AND linear_rotation_pending
+            AND (NOT revoking OR ${disconnect}) AND linear_rotation_until > clock_timestamp()
+            AND (refresh_lease_until IS NULL OR refresh_lease_until <= clock_timestamp())
+            AND EXISTS (SELECT 1 FROM connected_services c WHERE c.id=w.connection_id AND c.user_id=w.user_id
+              AND c.service=w.service AND c.status IN ('active','expired')
+              AND c.pipedream_account_id=${workspaceAccountId(id, "linear")})
+          RETURNING encrypted`.execute(tx);
+        if (!row) return null;
+        await expireFencedLinearGrant(tx, owner, id);
+        return { id, encrypted: row.encrypted, revision };
+      });
+    },
+    async pauseLinearRotation(owner: string, id: string, revision: string) {
+      // Finish the network attempt, retaining the original recovery window.
+      await db.transaction().execute(async tx => {
+        const result = await sql`UPDATE matrix_google_workspace_credentials SET refresh_lease_until=NULL
+          WHERE user_id=${owner} AND connection_id=${id} AND service='linear' AND revision=${revision}
+            AND linear_rotation_pending RETURNING connection_id`.execute(tx);
+        if (result.rows.length) await expireFencedLinearGrant(tx, owner, id);
+      });
+    },
+    async canRetryLinearRotation(owner: string, id: string, revision: string) {
+      const result = await sql`SELECT 1 FROM matrix_google_workspace_credentials
+        WHERE user_id=${owner} AND connection_id=${id} AND service='linear' AND revision=${revision}
+          AND linear_rotation_pending AND linear_rotation_until > clock_timestamp() + interval '10 seconds'
+          AND refresh_lease_until > clock_timestamp() + interval '10 seconds'`.execute(db);
+      return result.rows.length === 1;
+    },
+    async recordLinearRotation(owner: string, id: string, revision: string, encrypted: string, refs: LinearGrantRefs,
+      disconnect = false) {
       // A new pair replaces the old one even if final validation or promotion fails.
       // Retain only revoke authority until the same lease promotes a validated pair.
       const save = () => db.transaction().execute(async tx => {
         const result = await sql`UPDATE matrix_google_workspace_credentials
-          SET encrypted=${encrypted}, linear_rotation_pending=FALSE
+          SET encrypted=${encrypted}, linear_rotation_pending=FALSE, linear_rotation_until=NULL
           WHERE connection_id=${id} AND user_id=${owner} AND service='linear' AND revision=${revision}
-            AND NOT revoking AND refresh_lease_until IS NOT NULL AND (linear_rotation_pending OR encrypted=${encrypted})
+            AND revoking=${disconnect} AND refresh_lease_until IS NOT NULL AND (linear_rotation_pending OR encrypted=${encrypted})
           RETURNING connection_id`.execute(tx);
         if (!result.rows.length) throw new Error("Integration rotation unavailable");
         const connection = await tx.updateTable("connected_services").set({ status: "expired", scopes: [] })

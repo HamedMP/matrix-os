@@ -39,11 +39,11 @@ describe("Direct Linear through Connect Apps", () => {
   });
   afterEach(async () => { await db.destroy(); });
 
-  function fixture(pipedream?: PipedreamConnectClient, clientId = "fixture-client") {
+  function fixture(pipedream?: PipedreamConnectClient, clientId = "fixture-client", clientSecret = "fixture-secret") {
     const runtime = createGoogleWorkspaceRuntime({ store: db.googleWorkspaceStore!, linearEncryptionKey: Buffer.alloc(32, 54),
       browserOrigin: origin, isEnabled: async (_id, service) => enabled && service === "linear",
       isLegacyRetired: async (id, service) => retired && id === owner && service === "linear",
-      providers: { linear: { oauth: createLinearOAuth({ clientId, clientSecret: "fixture-secret",
+      providers: { linear: { oauth: createLinearOAuth({ clientId, clientSecret,
         redirectUri: origin + LINEAR_CALLBACK_PATH, fetcher }), action: createLinearAction({ fetcher }) } },
     });
     const routes = createIntegrationRoutes({ db, webhookSecret: "", resolveUserId: async () => actor, googleWorkspace: runtime, pipedream });
@@ -655,13 +655,20 @@ describe("Direct Linear through Connect Apps", () => {
       await restarted.runtime.indexEarlierLinearGrants();
       const calls = fetcher.mock.calls.length;
       await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
-      await expect(restarted.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
-      await expectBlockedBeforeExchange(restarted.runtime);
-      expect((await restarted.send("/" + saved.id, "DELETE")).ok).toBe(false);
       expect(fetcher).toHaveBeenCalledTimes(calls);
-      expect(await db.getConnectedService(saved.id)).not.toBeNull();
+      expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/oauth/token"))).toHaveLength(2);
+      await db.raw("DROP TRIGGER rotation_storage ON matrix_google_workspace_credentials", []);
+      fetcher.mockImplementationOnce(async (_, init) => {
+        expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe("refresh-token");
+        return Response.json({ access_token: "rotated-access", refresh_token: "rotated-refresh",
+          token_type: "Bearer", expires_in: 86400, scope: "read" });
+      });
+      expect((await restarted.send("/" + saved.id + "/refresh", "POST")).status).toBe(200);
+      expect(await db.getConnectedService(saved.id)).toMatchObject({ status: "active", scopes: ["read"] });
+      expect((await restarted.send("/" + saved.id, "DELETE")).status).toBe(200);
+      expect(grants.size).toBe(0);
     }
-    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/oauth/token"))).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/oauth/token"))).toHaveLength(failure === "once" ? 2 : 3);
   });
 
   it("leaves a rejected refresh retryable for owner cleanup without inventing a grant", async () => {
@@ -675,6 +682,44 @@ describe("Direct Linear through Connect Apps", () => {
     expect(grants.size).toBe(0);
   });
 
+  it.each([400, 401, 429])("releases a rejected %i refresh and retries only after the caller fixes it", async status => {
+    const saved = await connect(fixture());
+    const seen: string[] = [];
+    fetcher.mockImplementation(async (_, init) => {
+      const form = new URLSearchParams(String(init?.body));
+      seen.push(form.get("client_secret")!);
+      expect(form.get("refresh_token")).toBe("refresh-token");
+      return form.get("client_secret") === "wrong"
+        ? Response.json({ error: status === 429 ? "rate_limited" : "invalid_client" }, { status })
+        : Response.json({ access_token: "new", refresh_token: "next", expires_in: 3600, token_type: "Bearer" });
+    });
+    await expect(fixture(undefined, undefined, "wrong").runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    expect(seen).toEqual(["wrong"]);
+    await fixture().runtime.refresh(owner, "linear", saved.id);
+    expect(seen).toEqual(["wrong", "fixture-secret"]);
+    const live = liveRefreshTokens("next");
+    expect(await fixture().runtime.revoke(owner, "linear", saved.id)).toBe(true);
+    expect(live.size).toBe(0);
+  });
+
+  it("recovers a lost 504 reply with the original token and disconnects the replacement", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const live = liveRefreshTokens("replacement");
+    const submitted: string[] = [];
+    for (const response of [new Response(null, { status: 504 }), Response.json({
+      access_token: "recovered", refresh_token: "replacement", token_type: "Bearer", expires_in: 86400, scope: "read",
+    })]) fetcher.mockImplementationOnce(async (_, init) => {
+      submitted.push(new URLSearchParams(String(init?.body)).get("refresh_token")!);
+      return response;
+    });
+    await platform.runtime.refresh(owner, "linear", saved.id);
+    expect(submitted).toEqual(["refresh-token", "refresh-token"]);
+    expect(await db.getConnectedService(saved.id)).toMatchObject({ status: "active", scopes: ["read"] });
+    expect((await fixture().send("/" + saved.id, "DELETE")).status).toBe(200);
+    expect(live.size).toBe(0);
+  });
+
   it("does not report disconnection when a gateway times out after Linear rotated the grant", async () => {
     const platform = fixture();
     const saved = await connect(platform);
@@ -683,7 +728,8 @@ describe("Direct Linear through Connect Apps", () => {
       const body = new URLSearchParams(String(options?.body));
       if (String(url).endsWith("/oauth/token")) {
         expect(body.get("grant_type")).toBe("refresh_token");
-        expect(live.delete(body.get("refresh_token")!)).toBe(true);
+        expect(body.get("refresh_token")).toBe("refresh-token");
+        live.delete("refresh-token");
         live.add("unknown-refresh");
         return new Response(null, { status: 504 });
       }
@@ -699,8 +745,91 @@ describe("Direct Linear through Connect Apps", () => {
     expect(live.has("unknown-refresh")).toBe(true);
     await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
     await expectBlockedBeforeExchange(restarted.runtime);
-    expect(fetcher).toHaveBeenCalledTimes(calls);
+    expect(fetcher).toHaveBeenCalledTimes(calls + 1);
     expect((await db.getConnectedService(saved.id))?.status).toBe("expired");
+    fetcher.mockResolvedValueOnce(Response.json({ access_token: "recovered", refresh_token: "unknown-refresh",
+      token_type: "Bearer", expires_in: 86400, scope: "read" }));
+    expect((await restarted.send("/" + saved.id, "DELETE")).status).toBe(200);
+    expect(live.size).toBe(0);
+  });
+
+  it("recovers before consent and retires the recovered grant, never the original", async () => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    const live = liveRefreshTokens("recovered", "replacement");
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 504 }))
+      .mockResolvedValueOnce(Response.json({ error: "invalid_client" }, { status: 401 }));
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    expect((await db.getConnectedService(saved.id))?.status).toBe("expired");
+    fetcher.mockImplementationOnce(async (_, init) => {
+      expect(new URLSearchParams(String(init?.body)).get("refresh_token")).toBe("refresh-token");
+      return Response.json({ access_token: "recovered-access", refresh_token: "recovered",
+        token_type: "Bearer", expires_in: 86400, scope: "read" });
+    });
+    expect(await reconnect(fixture(), "new-access", "replacement")).toMatchObject({ id: saved.id, status: "active" });
+    expect([...live]).toEqual(["replacement"]);
+    expect((await platform.send("/" + saved.id, "DELETE")).status).toBe(200);
+    expect(live.size).toBe(0);
+  });
+
+  it("allows only one recovery, even if the grace period expires while the provider replies", async () => {
+    const { runtime } = fixture();
+    const saved = await connect(fixture());
+    const live = liveRefreshTokens("recovered");
+    const entered = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<Response>();
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 504 }))
+      .mockResolvedValueOnce(new Response(null, { status: 504 }))
+      .mockImplementationOnce(async () => { entered.resolve(); return reply.promise; });
+    await expect(runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    const first = runtime.refresh(owner, "linear", saved.id);
+    await entered.promise;
+    try {
+      const calls = fetcher.mock.calls.length;
+      await expect(fixture().runtime.refresh(other, "linear", saved.id)).rejects.toThrow();
+      await expect(fixture().runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+      await db.raw("UPDATE matrix_google_workspace_credentials SET linear_rotation_until=clock_timestamp() WHERE connection_id=$1", [saved.id]);
+      expect(await fixture().runtime.revoke(owner, "linear", saved.id)).toBe(false);
+      await expectBlockedBeforeExchange(runtime);
+      expect(fetcher).toHaveBeenCalledTimes(calls);
+    } finally {
+      reply.resolve(Response.json({ access_token: "fresh", refresh_token: "recovered", token_type: "Bearer", expires_in: 3600 }));
+      await first;
+    }
+    expect(await fixture().runtime.revoke(owner, "linear", saved.id)).toBe(true);
+    expect(live.size).toBe(0);
+  });
+
+  it.each(["disconnect", "reconnect", "new workspace"])("allows %s after a lost rotation expires without replay", async mode => {
+    const platform = fixture();
+    const saved = await connect(platform);
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 504 }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await expect(platform.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    await db.raw("UPDATE matrix_google_workspace_credentials SET linear_rotation_until=clock_timestamp()-interval '1 second' WHERE connection_id=$1", [saved.id]);
+    const calls = fetcher.mock.calls.length;
+    const restarted = fixture();
+    await expect(restarted.runtime.refresh(owner, "linear", saved.id)).rejects.toThrow();
+    await expect(restarted.runtime.execute(owner, saved, { actionId: "viewer" })).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(calls);
+    const revoked: string[] = [];
+    fetcher.mockImplementation(async (url, init) => {
+      expect(String(url)).toBe("https://api.linear.app/oauth/revoke");
+      revoked.push(new URLSearchParams(String(init?.body)).get("token")!);
+      return Response.json({ error: "invalid_token" }, { status: 400 });
+    });
+    if (mode !== "disconnect") {
+      await connect(restarted, false, mode === "new workspace" ? "other-project" : "workspace", undefined,
+        { access_token: "new-access", refresh_token: "new-refresh" });
+      const accounts = await db.listConnectedServices(owner, { includeExpiredFor: ["linear"] });
+      expect(accounts.filter(row => row.status === "active")).toHaveLength(1);
+      expect(accounts).toHaveLength(mode === "new workspace" ? 2 : 1);
+    }
+    const response = await restarted.send("/" + saved.id, "DELETE");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(mode === "reconnect" ? { ok: true } : { ok: true, providerRevocation: "unconfirmed" });
+    expect(revoked).toEqual(mode === "reconnect" ? ["refresh-token", "new-refresh"] : ["refresh-token"]);
+    expect(await db.getConnectedService(saved.id)).toBeNull();
   });
 
   it("keeps separate workspace grants and serializes refresh token rotation with revocation", async () => {

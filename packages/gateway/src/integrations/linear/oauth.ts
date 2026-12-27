@@ -23,7 +23,8 @@ const tokenReply = z.object({
 const providerError = z.object({ error: z.string().max(64) });
 
 interface RotationCheckpoint {
-  declined(): void;
+  declined?(): void;
+  canRetry?(): Promise<boolean>;
   issued(grant: GoogleWorkspaceCredentials): Promise<void>;
 }
 
@@ -44,13 +45,16 @@ export function createLinearOAuth(options: {
     remember?: (grant: GoogleWorkspaceCredentials) => Promise<void>, declined?: () => void) {
     const response = await post(tokenEndpoint, { ...fields, client_id: clientId, client_secret: clientSecret }, signal);
     if (!response.ok) {
-      if (response.status === 400) {
+      if (response.status === 400 || response.status === 401) {
         const error = providerError.safeParse(await readGoogleWorkspaceJson(response, responseCap, signal));
         if (error.success && error.data.error === "invalid_grant") {
           declined?.();
           throw new GoogleWorkspaceOAuthError("invalid_grant");
         }
+        if (error.success && ["invalid_client", "unauthorized_client", "invalid_request",
+          "unsupported_grant_type", "invalid_scope"].includes(error.data.error)) declined?.();
       } else {
+        if (response.status === 429) declined?.();
         discardGoogleWorkspaceBody(response.body);
       }
       throw new GoogleWorkspaceOAuthError();
@@ -93,7 +97,7 @@ export function createLinearOAuth(options: {
 
   function refresh(previous: GoogleWorkspaceCredentials, caller?: AbortSignal, checkpoint?: RotationCheckpoint) {
     if (!("refreshToken" in previous) || previous.clientId !== clientId) {
-      checkpoint?.declined();
+      checkpoint?.declined?.();
       throw new GoogleWorkspaceOAuthError("consent_required");
     }
     return getToken({ grant_type: "refresh_token", refresh_token: previous.refreshToken }, linearDeadline(caller),
@@ -114,7 +118,22 @@ export function createLinearOAuth(options: {
       return exchangeLinear(code, verifier, caller);
     },
     refresh,
-    refreshLinear: refresh,
+    async refreshLinear(previous: Parameters<typeof refresh>[0], caller: AbortSignal | undefined,
+      checkpoint: RotationCheckpoint) {
+      // Only an ambiguous token request may be replayed. A received pair must
+      // go through the durable receipt even if validation or storage fails.
+      let ambiguous = true;
+      try {
+        return await refresh(previous, caller, {
+          declined() { ambiguous = false; checkpoint.declined?.(); },
+          issued(grant) { ambiguous = false; return checkpoint.issued(grant); },
+        });
+      } catch (error: unknown) {
+        if (!ambiguous || !await checkpoint.canRetry?.()) throw error;
+        // A later refusal cannot resolve the original request.
+        return refresh(previous, caller, { issued: checkpoint.issued });
+      }
+    },
     async revoke(credentials: GoogleWorkspaceCredentials, caller?: AbortSignal) {
       if (credentials.clientId !== clientId) throw new GoogleWorkspaceOAuthError("consent_required");
       const signal = linearDeadline(caller);

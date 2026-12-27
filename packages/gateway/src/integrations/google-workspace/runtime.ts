@@ -93,6 +93,37 @@ export function createGoogleWorkspaceRuntime(options: {
       await provider.oauth.revoke(read(cipher), deadline);
     }, cipher => linearRefs(read(cipher)), disconnectId);
   }
+  async function recoverRotation(owner: string, provider: GoogleWorkspaceProvider, target?: { id: string; disconnect: boolean }) {
+    const claim = await store.claimLinearRecovery(owner, target);
+    if (!claim) return false;
+    const { id, revision } = claim;
+    const disconnect = target?.disconnect ?? false;
+    const key = `grant:${id}`;
+    let recorded = false;
+    try {
+      const refresh = provider.oauth.refreshLinear;
+      if (!refresh) throw new GoogleWorkspaceOAuthError("unavailable");
+      const credential = linearGrant(owner, id, claim.encrypted);
+      if (!await store.canRetryLinearRotation(owner, id, revision)) throw new GoogleWorkspaceOAuthError("unavailable");
+      const updated = await refresh(credential, undefined, {
+        issued: async grant => {
+          await store.recordLinearRotation(owner, id, revision, encrypt("linear", grant, owner, key), linearRefs(grant), disconnect);
+          recorded = true;
+        },
+      });
+      // Disconnect and deletion only need the sealed pair. Never reactivate it.
+      if (!disconnect && !await store.refresh(owner, "linear", id, revision, encrypt("linear", updated, owner, key),
+        updated.scopes, linearRefs(updated))) throw new GoogleWorkspaceOAuthError("unavailable");
+      return true;
+    } catch (error: unknown) {
+      // A sealed pair without read scope is still sufficient for revocation.
+      if (disconnect && recorded && error instanceof GoogleWorkspaceOAuthError) return true;
+      throw error;
+    } finally {
+      if (recorded) await store.releaseRefresh(owner, "linear", id, revision);
+      else await store.pauseLinearRotation(owner, id, revision);
+    }
+  }
   async function retireLinear(owner: string, id: string, provider: GoogleWorkspaceProvider, signal: AbortSignal,
     disconnect = false) {
     const revoked: string[] = []; // Scoped to one bounded retirement batch.
@@ -117,7 +148,7 @@ export function createGoogleWorkspaceRuntime(options: {
   }
   async function activeGrant(owner: string, service: WorkspaceOAuthService, id: string) {
     const row = await store.getGrant(owner, service, id);
-    if (!row || row.status !== "active" || row.revoking) throw new GoogleWorkspaceOAuthError("consent_required");
+    if (!row || row.status !== "active" || row.revoking || row.lostRotation) throw new GoogleWorkspaceOAuthError("consent_required");
     if (row.refreshing) throw new GoogleWorkspaceOAuthError("unavailable");
     return row;
   }
@@ -140,6 +171,7 @@ export function createGoogleWorkspaceRuntime(options: {
     try {
       // A caller disconnect must not interrupt a refresh that rotates the stored token.
       const updated = refreshLinear ? await refreshLinear(credential, undefined, {
+        canRetry: () => store.canRetryLinearRotation(owner, id, revision),
         declined: () => { outcomeKnown = true; },
         issued: async grant => {
           await store.recordLinearRotation(owner, id, revision, encrypt("linear", grant, owner, key), linearRefs(grant));
@@ -159,8 +191,8 @@ export function createGoogleWorkspaceRuntime(options: {
       throw error;
     } finally {
       if (rotating && outcomeKnown) await store.releaseRefresh(owner, service, id, revision);
-      // A transport error can hide a completed rotation. Preserve the durable fence.
-      if (!outcomeKnown) await store.markExpired(owner, service, id, revision);
+      // Admit recovery without permitting dispatch of the previous credential.
+      if (!outcomeKnown) await store.pauseLinearRotation(owner, id, revision);
     }
     const current = await activeGrant(owner, service, id);
     const currentCredential = WorkspaceCredentialsSchema.parse(decrypt(family, current.encrypted, owner, key));
@@ -229,7 +261,10 @@ export function createGoogleWorkspaceRuntime(options: {
       if (attempt.redirectUri !== undefined && attempt.redirectUri !== nativeReturn) throw new GoogleWorkspaceOAuthError("consent_required");
       const provider = await requireEnabled(row.owner, attempt.service);
       const admitted = <T>(work: () => Promise<T>) => admit ? admit(row.owner, work) : work();
-      if (attempt.service === "linear") await recoverIssue(row.owner, provider);
+      if (attempt.service === "linear") {
+        await recoverIssue(row.owner, provider);
+        await recoverRotation(row.owner, provider);
+      }
       // Leave time for the 10s provider deadline and the commit inside the 30s lease.
       const latestStart = performance.now() + 15_000;
       const lease = attempt.service === "linear" ? await admitted(() => store.reserveLinearExchange(row.owner,
@@ -292,6 +327,11 @@ export function createGoogleWorkspaceRuntime(options: {
       }
     },
     async refresh(owner: string, service: WorkspaceOAuthService, id: string, signal?: AbortSignal) {
+      if (service === "linear") {
+        signal?.throwIfAborted();
+        const provider = await requireEnabled(owner, service);
+        if (await recoverRotation(owner, provider, { id, disconnect: false })) return;
+      }
       await readGrant(owner, service, id, true, signal);
     },
     async indexEarlierLinearGrants() {
@@ -301,19 +341,22 @@ export function createGoogleWorkspaceRuntime(options: {
       if (!providers.linear) throw new GoogleWorkspaceOAuthError("unavailable");
       await recoverIssue(owner, providers.linear);
     },
-    async revoke(owner: string, service: WorkspaceOAuthService, id: string) {
-      const signal = AbortSignal.timeout(10_000);
+    async revoke(owner: string, service: WorkspaceOAuthService, id: string, onUnconfirmed?: () => void) {
       if (service === "linear" && providers.linear) {
         await recoverIssue(owner, providers.linear, undefined, id);
-        await retireLinear(owner, id, providers.linear, signal, true);
+        await recoverRotation(owner, providers.linear, { id, disconnect: true });
       }
+      const signal = AbortSignal.timeout(10_000);
+      if (service === "linear" && providers.linear) await retireLinear(owner, id, providers.linear, signal, true);
       const provider = providers[service];
       const row = await store.getGrant(owner, service, id);
       if (!provider || !row) return false;
       const revision = await store.beginRevoke(owner, service, id, row.revision);
       if (!revision) return false;
       await provider.oauth.revoke(WorkspaceCredentialsSchema.parse(decrypt(workspaceOAuthFamily(service), row.encrypted, owner, `grant:${id}`)), signal);
-      return store.remove(owner, service, id, revision);
+      const removed = await store.remove(owner, service, id, revision);
+      if (removed && service === "linear" && row.lostRotation) onUnconfirmed?.();
+      return removed;
     },
   };
 }
