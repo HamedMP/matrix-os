@@ -87,6 +87,41 @@ describe("IntegrationsSection websocket lifecycle", () => {
 
 describe("Connect Apps partial loading", () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it.each(["retry", "disconnect"])("lets the owner %s pending Discord verification from a fresh inventory", async action => {
+    buildAuthenticatedWebSocketUrl.mockReturnValue(new Promise(() => {}));
+    const id = "7d3f6f1e-2b3c-4a5d-8e9f-0a1b2c3d4e5f";
+    const row = { id, service: "discord", account_label: "Work", account_email: null, status: "expired",
+      refresh_pending: true, connected_at: "2026-11-12T00:00:00.000Z" };
+    const mutations: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://gateway.test").pathname;
+      if (path.startsWith("/api/integrations") && init?.method && init.method !== "GET") mutations.push(`${init.method} ${path}`);
+      if (path === "/api/integrations/available") return Response.json([{ id: "discord", category: "communication", name: "Discord" }]);
+      if (path === "/api/integrations") return Response.json([row]);
+      if (path === `/api/integrations/${id}/refresh`) {
+        row.status = "active";
+        row.refresh_pending = false;
+        return Response.json({ id, service: "discord", status: "active" });
+      }
+      if (path === "/api/mcp-servers") return Response.json([]);
+      if (path.endsWith("/external-approvals")) return Response.json({ approvals: [] });
+      return Response.json({});
+    }));
+    render(<IntegrationsSection />);
+    const retry = await screen.findByRole("button", { name: "Retry verification for Work" });
+    if (action === "disconnect") {
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(screen.queryByText("expired")).toBeNull());
+      expect(mutations).toEqual([`DELETE /api/integrations/${id}`]);
+      return;
+    }
+    fireEvent.click(retry);
+    expect(await screen.findByText("active")).toBeTruthy();
+    expect(mutations).toEqual([`POST /api/integrations/${id}/refresh`]);
+    expect(screen.queryByRole("button", { name: "Retry verification for Work" })).toBeNull();
+  });
+
   it("explains unavailable app connections while MCP discovery and owner approvals remain usable", async () => {
     buildAuthenticatedWebSocketUrl.mockReturnValue(new Promise(() => {}));
     let available = false;
@@ -238,6 +273,7 @@ describe("Connect Apps consent window", () => {
     connectResponse.resolve({ ok: true, json: async () => ({ url: "https://pipedream.com/connect/test" }) } as Response);
     await waitFor(() => expect(popup.location.href).toBe("https://pipedream.com/connect/test"));
     expect(popup.opener).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop waiting" })).toBeNull();
   });
   it("completes Matrix Calendar consent by polling the owner inventory instead of legacy sync", async () => {
     buildAuthenticatedWebSocketUrl.mockReturnValue(new Promise(() => {}));

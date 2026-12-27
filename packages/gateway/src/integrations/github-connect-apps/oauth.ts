@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { GITHUB_CONNECT_CALLBACK_PATH } from "@matrix-os/contracts";
 import { z } from "zod/v4";
-import { GoogleWorkspaceOAuthError, type WorkspaceCredentials } from "../google-workspace/oauth.js";
+import { GitHubConnectCredentialsSchema, GoogleWorkspaceOAuthError, type WorkspaceCredentials } from "../google-workspace/oauth.js";
 import { discardGoogleWorkspaceBody, readGoogleWorkspaceJson } from "../google-workspace/provider-response.js";
 import { GITHUB_API_HEADERS, GITHUB_API_ORIGIN, GITHUB_CONNECT_SCOPES, githubAccessToken, githubConnectDeadline, githubConnectFetch } from "./transport.js";
 
@@ -11,7 +11,6 @@ const responseCap = 64 * 1024;
 const appId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const appSecret = z.string().min(1).max(512).regex(/^[^\s\x00-\x1f\x7f]+$/);
 const immutableId = z.number().int().positive();
-const subjectId = z.string().regex(/^[1-9][0-9]{0,15}$/);
 const oauthError = z.object({ error: z.string().max(128) });
 const tokenReply = z.object({ access_token: githubAccessToken, token_type: z.string().regex(/^bearer$/i),
   scope: z.string().max(1024), expires_in: z.number().int().positive().max(604_800).optional(),
@@ -29,7 +28,7 @@ function validateScopes(scopes: readonly string[]) {
   return [...new Set(scopes)];
 }
 
-type GitHubCredential = Extract<WorkspaceCredentials, { subject: string }>;
+type GitHubCredential = z.infer<typeof GitHubConnectCredentialsSchema>;
 
 export function createGitHubConnectOAuth(options: {
   clientId: string; clientSecret: string; redirectUri: string; fetcher?: typeof fetch; now?: () => number;
@@ -43,9 +42,12 @@ export function createGitHubConnectOAuth(options: {
   const appHeaders = { ...GITHUB_API_HEADERS, "Content-Type": "application/json", Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}` };
 
   function credentialForApp(value: WorkspaceCredentials): GitHubCredential {
-    if (value.clientId !== clientId || !githubAccessToken.safeParse(value.accessToken).success
-      || !("subject" in value) || !subjectId.safeParse(value.subject).success) throw new GoogleWorkspaceOAuthError("consent_required");
-    return value;
+    const credential = GitHubConnectCredentialsSchema.safeParse(value);
+    if (!credential.success || credential.data.clientId !== clientId
+      || !githubAccessToken.safeParse(credential.data.accessToken).success) {
+      throw new GoogleWorkspaceOAuthError("consent_required");
+    }
+    return credential.data;
   }
 
   function appTokenRequest(kind: "token" | "grant", method: "POST" | "DELETE", accessToken: string, signal: AbortSignal) {

@@ -17,6 +17,7 @@ describe("integration bridge route extraction", () => {
     ["linear", "list_issues", workspaceAccountId(id, "linear")],
     ["slack", "list_channels", workspaceAccountId(id, "slack")],
     ["github", "get_notifications", workspaceAccountId(id, "github")],
+    ["discord", "list_servers", workspaceAccountId(id, "discord")],
   ])("does not send a Matrix-owned %s connection to the legacy development bridge", async (service, action, accountId) => {
     const platformDb = {
       listConnectedServices: async () => [{

@@ -57,7 +57,7 @@ export interface CoreToolBroker {
 
 export type CoreApprovalReader = Pick<CustomMcpApprovalStore, "readCustomMcpToolApproval">
   & Partial<Pick<CustomMcpApprovalStore, "registerCustomMcpRunLease" | "reserveIntegrationToolApproval">>
-  & Partial<Pick<CustomMcpExternalApprovalStore, "consumeExternalIntegrationToolApproval">>;
+  & Partial<Pick<CustomMcpExternalApprovalStore, "verifyExternalIntegrationToolApproval" | "consumeExternalIntegrationToolApproval">>;
 
 /**
  * The org term of `org policy ∩ user policy ∩ run scope` (spec 2691 layer 5),
@@ -481,23 +481,39 @@ export class CoreToolService {
     return { approvalId, status: approval.status, expiresAt: approval.expiresAt.toISOString(), service, tool: approval.toolName };
   }
 
-  /** Connect Apps execution: consume an external approval first, then the registry action under the Core deadline. */
+  /** Verify approvals before provider access. Discord consumes after channel permission checks. */
   private async executeApp(caller: CoreCaller, target: AppTarget, toolName: string, input: {
     arguments?: Record<string, unknown>; externalApprovalId?: string; signal?: AbortSignal;
   }, record: (outcome: CoreUsageOutcome) => void): Promise<unknown> {
     const deadline = AbortSignal.timeout(CORE_CALL_TIMEOUT_MS);
     const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
     try {
+      let beforeSend: ((grantRevision: string) => Promise<void>) | undefined;
       if (input.externalApprovalId) {
-        const consume = this.options.approvals?.consumeExternalIntegrationToolApproval;
-        const consumed = consume && caller.runId ? await consume.call(this.options.approvals, {
+        const approvals = this.options.approvals;
+        if (!caller.runId || !approvals?.consumeExternalIntegrationToolApproval) {
+          throw new CustomMcpBrokerError("forbidden", APPROVAL_REQUIRED_MESSAGE);
+        }
+        const approval = {
           userId: caller.userId, actorId: caller.actorId, runId: caller.runId, approvalId: input.externalApprovalId,
           connectionId: target.id, toolName, argsDigest: appArgumentsDigest(input.arguments),
-        }) : false;
-        if (!consumed) throw new CustomMcpBrokerError("forbidden", APPROVAL_REQUIRED_MESSAGE);
+        };
+        const consume = async (discordGrantRevision?: string) => {
+          signal.throwIfAborted();
+          if ((target.app.approvalBeforeSend && !discordGrantRevision)
+            || !await approvals.consumeExternalIntegrationToolApproval?.({ ...approval, discordGrantRevision })) {
+            throw new CustomMcpBrokerError("forbidden", APPROVAL_REQUIRED_MESSAGE);
+          }
+        };
+        if (target.app.approvalBeforeSend) {
+          if (!await approvals.verifyExternalIntegrationToolApproval?.(approval)) {
+            throw new CustomMcpBrokerError("forbidden", APPROVAL_REQUIRED_MESSAGE);
+          }
+          beforeSend = consume;
+        } else await consume();
       }
       const result = await this.options.apps!.call({ userId: caller.userId, connectionId: target.id, action: toolName,
-        ...(input.arguments ? { arguments: input.arguments } : {}), signal });
+        ...(input.arguments ? { arguments: input.arguments } : {}), signal, ...(beforeSend ? { beforeSend } : {}) });
       record("ok");
       return result;
     } catch (error: unknown) {

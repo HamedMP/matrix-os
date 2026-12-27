@@ -1,8 +1,9 @@
 "use client";
 
-import { isMatrixOAuthAuthorizePath, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
+import { canRetryDiscordRefresh, isExpiredDiscordConnection, isGoogleWorkspaceService, isMatrixOAuthAuthorizePath, parseIntegrationConnectResponse, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, isMatrixOAuthAuthorizeUrl } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { Button } from "@/components/ui/button";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import {
@@ -34,7 +35,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [appsUnavailable, setAppsUnavailable] = useState<"service" | "preview" | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState<{ service: string; stopWaiting?: () => void } | null>(null);
+  const connecting = signIn?.service ?? null;
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState<string | null>(null);
@@ -48,6 +50,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   const gmailChoice = useGmailConnectionChoice(loadGmailOptions);
   const connectInFlight = useRef(false);
   const connectGeneration = useRef(0);
+  const pendingConsent = useRef<{ service: string; finish: () => void } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -92,7 +95,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         // never triggered a sync and the UI showed "no integrations" despite
         // Pipedream holding an account. Fire on: (a) empty list, OR (b) any
         // row missing an email.
-        const hasMissingEmail = connections.some((c) => !c.account_email);
+        const hasMissingEmail = connections.some((c) => !c.account_email && !isExpiredDiscordConnection(c));
         const shouldSync = connections.length === 0 || hasMissingEmail;
         if (backgroundSync && shouldSync) {
           fetch(`${GATEWAY}/api/integrations/sync`, {
@@ -207,6 +210,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
     const isCurrent = () => connectGeneration.current === generation;
     const settleConnect = (message?: string, list?: ConnectedService[]) => {
       if (!isCurrent()) return;
+      pendingConsent.current = null;
       connectGeneration.current += 1;
       connectInFlight.current = false;
       if (pollRef.current) clearInterval(pollRef.current);
@@ -215,11 +219,12 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       pollTimeoutRef.current = null;
       if (list) setConnected(list);
       if (message) setError(message);
-      setConnecting(null);
+      setSignIn(null);
     };
+    pendingConsent.current = { service: serviceId, finish: settleConnect };
     const previousConnections = connected.map(connection => ({ ...connection }));
     let popup: Window | null = null;
-    setConnecting(serviceId);
+    setSignIn({ service: serviceId });
     setError(null);
     try {
       popup = window.open("about:blank", "_blank", "width=600,height=700");
@@ -268,6 +273,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
       if (!popup) throw new Error("Consent window blocked");
       popup.opener = null;
       popup.location.href = consentUrl.href;
+      // Closing the consent window may send no callback. Only release this attempt's local wait.
+      const canStop = isGoogleWorkspaceService(serviceId) || ["gmail", "linear", "slack", "github", "discord"].includes(serviceId);
+      if (workspace && !attemptId && canStop) setSignIn({ service: serviceId, stopWaiting: () => settleConnect() });
 
       // Clear any existing poll before starting a new one
       if (pollRef.current) {
@@ -345,6 +353,7 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   // react-doctor-disable-next-line react-doctor/exhaustive-deps -- unmount-only teardown must clear whichever poll interval/timeout is live at cleanup time; pollRef/pollTimeoutRef are reassigned by handleConnect, so snapshotting them at mount would always capture the initial null and never clear an active poll.
   useEffect(() => {
     return () => {
+      pendingConsent.current = null;
       connectGeneration.current += 1;
       if (pollRef.current) {
         clearInterval(pollRef.current);
@@ -358,6 +367,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   }, []);
 
   const handleDisconnect = async (id: string) => {
+    const attempt = pendingConsent.current;
+    const sameService = connected.some(row => row.id === id && row.service === attempt?.service);
     setDisconnecting(id);
     setConfirmDisconnect(null);
     setError(null);
@@ -368,6 +379,8 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
+        // A delayed poll can still carry the deleted grant. End only the matching attempt.
+        if (attempt && sameService) attempt.finish();
         setConnected((prev) => prev.filter((c) => c.id !== id));
       } else {
         setError("Failed to disconnect service");
@@ -431,6 +444,14 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
     setError(null);
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler bailout on the try/finally needed to clear `checkingStatus` on every path; the code is correct and the finalizer must run whether the status check resolves, rejects, or throws.
     try {
+      if (connected.some(row => row.id === id && canRetryDiscordRefresh(row))) {
+        const result = await fetch(`${GATEWAY}/api/integrations/${id}/refresh`, {
+          method: "POST", signal: AbortSignal.timeout(30_000),
+        });
+        await loadData(false);
+        if (!result.ok) setError("Could not verify this account. Try again or reconnect.");
+        return;
+      }
       const res = await fetch(`${GATEWAY}/api/integrations/${id}/status`, {
         signal: AbortSignal.timeout(10_000),
       });
@@ -475,10 +496,21 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
         </button> : null}
       </div>
 
+      {signIn?.stopWaiting ? (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-card px-4 py-3 shadow-sm">
+          <p role="status" className="text-sm text-muted-foreground">
+            Waiting for sign-in. If you canceled, close that window and stop waiting to try again.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={signIn.stopWaiting}>
+            Stop waiting
+          </Button>
+        </div>
+      ) : null}
+
       <GithubDeveloperIntegration active={active} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal}>
         {developer => {
           const services = withGithubDeveloperCatalogEntry(available);
-          const connectedIds = connected.map(connection => connection.service).filter(id => id !== GITHUB_DEVELOPER_SERVICE_ID);
+          const connectedIds = connected.filter(row => !isExpiredDiscordConnection(row)).map(connection => connection.service).filter(id => id !== GITHUB_DEVELOPER_SERVICE_ID);
           if (developer.ready) connectedIds.push(GITHUB_DEVELOPER_SERVICE_ID);
           return (
             <>

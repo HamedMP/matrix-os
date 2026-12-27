@@ -75,6 +75,7 @@ describe.each(["shell", "desktop"] as const)("%s onboarding consent routing", su
     ["linear", "linear"],
     ["slack", "slack"],
     ["github", "github"],
+    ["discord", "discord"],
   ])("confirms %s through owner inventory without starting legacy sync", async (service, family) => {
     const path = service === "gmail" ? "/auth/gmail" : `${inventory}/${family}/oauth/authorize`;
     const url = `${browser}${path}?state=${"a".repeat(43)}`;
