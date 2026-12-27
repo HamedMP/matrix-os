@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
+import { isWorkspaceProviderAccount, loadClickUpConnectConfig, loadTodoistConnectConfig, loadHubSpotConnectConfig, loadStripeConnectConfig, loadXeroConnectConfig, loadAsanaConnectConfig, loadBoxConnectConfig, loadDiscordConnectConfig, loadDropboxConnectConfig, loadGitHubConnectConfig, loadIntercomConnectConfig, loadJiraConnectConfig, loadPlatformWorkspaceConfig, loadSlackConnectConfig } from '../../packages/platform/src/google-workspace-startup.js';
 import { workspaceAccountId, WORKSPACE_OAUTH_SERVICES } from '../../packages/gateway/src/integrations/google-workspace/types.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
@@ -15,7 +15,7 @@ it.each(WORKSPACE_OAUTH_SERVICES)('keeps the %s gateway account in the direct cl
   expect(isWorkspaceProviderAccount('apn_' + id)).toBe(false);
 });
 
-describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe'])('Matrix %s launcher routing', family => {
+describe.each(['google-workspace', 'linear', 'slack', 'discord', 'github', 'notion', 'jira', 'dropbox', 'box', 'zendesk', 'asana', 'intercom', 'airtable', 'clickup', 'todoist', 'hubspot', 'stripe', 'xero'])('Matrix %s launcher routing', family => {
   const launch = `/api/integrations/${family}/oauth/authorize`;
   const callback = `/api/integrations/${family}/oauth/callback`;
   const target = `${launch}?state=${'a'.repeat(43)}`;
@@ -215,4 +215,15 @@ it('loads Stripe Apps OAuth with a dedicated developer restricted key and exact 
   expect(() => loadStripeConnectConfig({ ...stripe, STRIPE_CONNECT_OAUTH_DEVELOPER_KEY: ['sk', 'test', 'fixtureBillingKey'].join('_') })).toThrow();
   expect(() => loadStripeConnectConfig({ ...stripe, STRIPE_CONNECT_OAUTH_CALLBACK_URL: stripe.STRIPE_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
   expect(() => loadStripeConnectConfig({ ...stripe, MCP_CREDENTIAL_ENCRYPTION_KEY: stripe.STRIPE_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
+});
+
+it('requires a separate Xero client and exact Matrix HTTPS callback', () => {
+  const xero = { XERO_CONNECT_OAUTH_CLIENT_ID: 'matrix-xero-app', XERO_CONNECT_OAUTH_CLIENT_SECRET: 'xero-fixture-secret',
+    XERO_CONNECT_CREDENTIAL_ENCRYPTION_KEY: 'c'.repeat(43),
+    XERO_CONNECT_OAUTH_CALLBACK_URL: 'https://app.matrix-os.com/api/integrations/xero/oauth/callback' };
+  expect(loadXeroConnectConfig({})).toBeUndefined();
+  expect(loadXeroConnectConfig(xero)).toMatchObject({ clientId: xero.XERO_CONNECT_OAUTH_CLIENT_ID });
+  expect(() => loadXeroConnectConfig({ ...xero, XERO_CONNECT_OAUTH_CLIENT_SECRET: undefined })).toThrow();
+  expect(() => loadXeroConnectConfig({ ...xero, XERO_CONNECT_OAUTH_CALLBACK_URL: xero.XERO_CONNECT_OAUTH_CALLBACK_URL + '?' })).toThrow();
+  expect(() => loadXeroConnectConfig({ ...xero, DROPBOX_CONNECT_CREDENTIAL_ENCRYPTION_KEY: xero.XERO_CONNECT_CREDENTIAL_ENCRYPTION_KEY })).toThrow();
 });
