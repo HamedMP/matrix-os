@@ -34,6 +34,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   zendeskConnectPipedreamRetired: 'zendesk-connect-pipedream-retired',
   jiraConnectOAuth: 'jira-connect-matrix-oauth',
   jiraConnectPipedreamRetired: 'jira-connect-pipedream-retired',
+  asanaConnectOAuth: 'asana-connect-matrix-oauth',
+  asanaConnectPipedreamRetired: 'asana-connect-pipedream-retired',
   slackConnectOAuth: 'slack-connect-matrix-oauth',
   slackConnectPipedreamRetired: 'slack-connect-pipedream-retired',
   gitHubConnectOAuth: 'github-connect-matrix-oauth',
