@@ -82,7 +82,10 @@ describe("platform Matrix Core MCP composition", () => {
 
     const source = await readFile("packages/platform/src/platform-startup.ts", "utf8");
     expect(source).toContain("../../gateway/dist/integrations/custom-mcp/core-connected-apps.js");
-    expect(source).toMatch(/coreConnectedAppDeps = \{\s*db: trustedPlatformDb,\s*pipedream: legacyPipedream,\s*googleWorkspace,\s*isLegacyGmailRetired,?\s*\}/);
+    const connectApps = await readFile("packages/platform/src/connect-apps-startup.ts", "utf8");
+    expect(connectApps).toMatch(/coreConnectedAppDeps = legacyPipedream \|\| googleWorkspace \? \{\s*db: trustedPlatformDb,\s*pipedream: legacyPipedream,\s*googleWorkspace,\s*isLegacyGmailRetired,?\s*\} : undefined/);
+    expect(connectApps).toMatch(/return \{[^}]*\bcoreConnectedAppDeps\b/);
+    expect(source).toMatch(/const \{[^}]*\bcoreConnectedAppDeps\b[^}]*\} = await bootstrapConnectApps\(/);
     expect(source).toMatch(/connectedApps: \{ module: connectedAppsModule, \.\.\.coreConnectedAppDeps \}/);
     expect(source).toMatch(/ownerApprovals: customDb,\s*coreServiceSlugs: coreMcp\.serviceSlugs,/);
   });

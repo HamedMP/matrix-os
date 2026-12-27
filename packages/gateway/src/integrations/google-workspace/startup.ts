@@ -18,6 +18,8 @@ import { createGitHubConnectOAuth } from "../github-connect-apps/oauth.js";
 import { createGitHubConnectAction } from "../github-connect-apps/transport.js";
 import { createDiscordConnectOAuth } from "../discord-connect-apps/oauth.js";
 import { createDiscordConnectAction } from "../discord-connect-apps/transport.js";
+import { createNotionOAuth } from "../notion/oauth.js";
+import { createNotionAction } from "../notion/transport.js";
 
 import { createJiraConnectOAuth } from "../jira-connect-apps/oauth.js";
 import { createJiraConnectAction } from "../jira-connect-apps/transport.js";
@@ -33,18 +35,18 @@ interface GoogleProviderConfig {
 
 export async function createConfiguredGoogleWorkspace(options: {
   db: PlatformDb; googleDrive?: GoogleProviderConfig; linear?: ProviderConfig; slack?: ProviderConfig; github?: ProviderConfig;
-  discord?: ProviderConfig & { botToken: string }; jira?: ProviderConfig;
+  discord?: ProviderConfig & { botToken: string }; jira?: ProviderConfig; notion?: ProviderConfig;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: WorkspaceOAuthService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, googleDrive, linear, slack, github, discord, jira, isEnabled, isLegacyRetired, admit } = options;
+  const { db, googleDrive, linear, slack, github, discord, jira, notion, isEnabled, isLegacyRetired, admit } = options;
   const store = db.googleWorkspaceStore;
-  const first = googleDrive ?? linear ?? slack ?? github ?? discord ?? jira;
+  const first = googleDrive ?? linear ?? slack ?? github ?? discord ?? jira ?? notion;
   if (!store || !first) throw new Error("Workspace integration storage unavailable");
   const browserOrigin = new URL(first.redirectUri).origin;
-  if ([linear, slack, github, discord, jira].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
+  if ([linear, slack, github, discord, jira, notion].some(config => config && new URL(config.redirectUri).origin !== browserOrigin)) throw new Error("Integration origin mismatch");
   const runtime = createGoogleWorkspaceRuntime({ store,
     encryptionKey: googleDrive && parseCustomMcpEncryptionKey(googleDrive.encryptionKey),
     linearEncryptionKey: linear && parseCustomMcpEncryptionKey(linear.encryptionKey),
@@ -52,6 +54,7 @@ export async function createConfiguredGoogleWorkspace(options: {
     githubEncryptionKey: github && parseCustomMcpEncryptionKey(github.encryptionKey),
     discordEncryptionKey: discord && parseCustomMcpEncryptionKey(discord.encryptionKey),
     jiraEncryptionKey: jira && parseCustomMcpEncryptionKey(jira.encryptionKey),
+    notionEncryptionKey: notion && parseCustomMcpEncryptionKey(notion.encryptionKey),
     browserOrigin, nativeMobileTarget: options.nativeMobileTarget, isEnabled, isLegacyRetired, admit,
     providers: {
       google_drive: googleDrive?.clientId && googleDrive.clientSecret ? {
@@ -89,6 +92,7 @@ export async function createConfiguredGoogleWorkspace(options: {
       ...(discord ? { discord: { oauth: createDiscordConnectOAuth(discord),
         action: createDiscordConnectAction(discord) } } : {}),
       ...(jira ? { jira: { oauth: createJiraConnectOAuth(jira), action: createJiraConnectAction() } } : {}),
+      ...(notion ? { notion: { oauth: createNotionOAuth(notion), action: createNotionAction() } } : {}),
     },
   });
   await store.migrate();
