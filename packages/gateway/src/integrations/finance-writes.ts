@@ -21,8 +21,8 @@ const stripeFields = { name: optional(name(256)), email: optional(email), phone:
 const stripeUrl = "https://api.stripe.com/v1/customers";
 const stripeBody = (params: Record<string, unknown>) => pick(params, { name: "name", email: "email", phone: "phone", description: "description", metadata: "metadata" });
 const stripe: Record<string, ServiceAction> = {
-  create_customer: write("Create one Stripe customer profile after approval; requires a customer-write key; never changes payment settings", { ...stripeFields, name: name(256) }, { method: "POST", url: stripeUrl, mapBody: stripeBody }),
-  update_customer: write("Update supplied Stripe customer profile/metadata after approval; requires customer-write key", { customerId: text(128, /^cus_[A-Za-z0-9]+$/), ...stripeFields },
+  create_customer: write("Create one Stripe customer profile after approval with customer write permission", { ...stripeFields, name: name(256) }, { method: "POST", url: stripeUrl, mapBody: stripeBody }),
+  update_customer: write("Update supplied Stripe customer profile and metadata after approval with customer write permission", { customerId: text(128, /^cus_[A-Za-z0-9]+$/), ...stripeFields },
     { method: "POST", url: params => `${stripeUrl}/${segment(params, "customerId", text(128, /^cus_[A-Za-z0-9]+$/))}`, mapBody: stripeBody }, ["customerId"]),
 };
 

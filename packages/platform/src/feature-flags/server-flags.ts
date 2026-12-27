@@ -42,6 +42,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   todoistConnectPipedreamRetired: 'todoist-connect-pipedream-retired',
   hubspotConnectOAuth: 'hubspot-connect-matrix-oauth',
   hubspotConnectPipedreamRetired: 'hubspot-connect-pipedream-retired',
+  stripeConnectOAuth: 'stripe-connect-matrix-oauth',
+  stripeConnectPipedreamRetired: 'stripe-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',
