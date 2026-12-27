@@ -2,6 +2,7 @@ import type { NativeMobileTarget } from "@matrix-os/contracts";
 import type { PlatformDb } from "../../platform-db.js";
 import { parseCustomMcpEncryptionKey } from "../custom-mcp/crypto.js";
 import { createGoogleCalendarAction, GOOGLE_CALENDAR_SCOPES } from "./calendar.js";
+import { createGoogleDocsAction, GOOGLE_DOCS_SCOPE } from "./docs.js";
 import { createGoogleDriveAction, GOOGLE_DRIVE_SCOPE } from "./drive.js";
 import { createGoogleWorkspaceOAuth } from "./oauth.js";
 import { createGoogleWorkspaceRuntime } from "./runtime.js";
@@ -9,13 +10,15 @@ import type { GoogleWorkspaceService } from "./types.js";
 
 export async function createConfiguredGoogleWorkspace(options: {
   db: PlatformDb; clientId?: string; clientSecret?: string; calendarClientId?: string; calendarClientSecret?: string;
+  docsClientId?: string; docsClientSecret?: string;
   redirectUri: string; encryptionKey: string;
   nativeMobileTarget?: NativeMobileTarget; maintenance?: boolean;
   isEnabled(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   isLegacyRetired?(owner: string, service: GoogleWorkspaceService): Promise<boolean>;
   admit<T>(owner: string, work: () => Promise<T>): Promise<T>;
 }) {
-  const { db, redirectUri, isEnabled, isLegacyRetired, admit, clientId, clientSecret, calendarClientId, calendarClientSecret } = options;
+  const { db, redirectUri, isEnabled, isLegacyRetired, admit, clientId, clientSecret, calendarClientId, calendarClientSecret,
+    docsClientId, docsClientSecret } = options;
   const store = db.googleWorkspaceStore;
   if (!store) throw new Error("Workspace integration storage unavailable");
   const runtime = createGoogleWorkspaceRuntime({ store, encryptionKey: parseCustomMcpEncryptionKey(options.encryptionKey),
@@ -29,6 +32,11 @@ export async function createConfiguredGoogleWorkspace(options: {
         oauth: createGoogleWorkspaceOAuth({ clientId: calendarClientId, clientSecret: calendarClientSecret,
           redirectUri, scopes: GOOGLE_CALENDAR_SCOPES }),
         action: createGoogleCalendarAction(),
+      } : undefined,
+      google_docs: docsClientId && docsClientSecret ? {
+        oauth: createGoogleWorkspaceOAuth({ clientId: docsClientId, clientSecret: docsClientSecret,
+          redirectUri, scopes: [GOOGLE_DOCS_SCOPE] }),
+        action: createGoogleDocsAction(),
       } : undefined,
     },
   });
