@@ -27,6 +27,8 @@ describe("OAuth marketplace expansion", () => {
       else if (service.id === "posthog_oauth") expect(service.logoUrl).toBe("https://posthog.com/favicon.ico");
       else if (service.id === "figma") expect(service.logoUrl).toBe("https://www.figma.com/favicon.ico");
       else if (service.id === "bokio") expect(service.logoUrl).toBe("https://www.bokio.se/assets/images/icons/favicon.ico");
+      else if (service.id === "gmail") expect(service.logoUrl)
+        .toBe("https://www.gstatic.com/images/branding/product/2x/gmail_96dp.png");
       else expect(service.logoUrl).toMatch(/^https:\/\/pipedream\.com\/s\.v0\/app_[A-Za-z0-9]+\/logo\/96$/);
     }
   });

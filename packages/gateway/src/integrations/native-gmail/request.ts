@@ -71,7 +71,11 @@ export function createNativeGmailRequest(options: { oauth: GmailTokenSource; fet
     }
     const attachment = target.pathname.includes('/attachments/');
     if (attachment) maxBytes = Math.min(maxBytes, 1400 * 1024);
-    const body = input.body === undefined ? undefined : JSON.stringify(input.body);
+    // Both catalog and bounded label creation require Gmail's visibility fields.
+    const payload = method === 'POST' && target.pathname.endsWith('/labels') && input.body
+      ? { labelListVisibility: 'labelShow', messageListVisibility: 'show', ...input.body }
+      : input.body;
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
     if (body && Buffer.byteLength(body) > 128 * 1024) throw new NativeGmailRequestError();
     return boundedOperation(async signal => {
       const token = await options.oauth.token({ externalUserId: input.externalUserId, accountId: input.accountId }, signal);

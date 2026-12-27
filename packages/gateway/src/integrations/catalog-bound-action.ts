@@ -11,7 +11,7 @@ const companySchema = z.object({ CompanyInfo: z.object({ Id: z.string().regex(/^
 
 /** Resolve organization selection with the exact connection before any accounting read. */
 export async function executeCatalogBoundAction(opts: {
-  pipedream: PipedreamConnectClient; externalUserId: string; accountId: string;
+  pipedream: Pick<PipedreamConnectClient, "proxyGet">; externalUserId: string; accountId: string;
   serviceId: string; actionId: string; params?: Record<string, unknown>;
 }): Promise<{ data: unknown } | undefined> {
   if (opts.serviceId !== "quickbooks" && opts.serviceId !== "xero_accounting_api") return undefined;

@@ -2,7 +2,7 @@ import type { BeforeGmailSend } from "./gmail-send-admission.js";
 import { executeFinanceWriteAction } from "./finance-writes.js";
 import { isBoundedManagedAction, BoundedManagedActionError } from "./bounded-managed-action.js";
 import type { ServiceAction, ServiceDefinition } from "./types.js";
-import type { PipedreamConnectClient } from "./pipedream.js";
+import type { IntegrationActionTransport } from "./action-transport.js";
 import { validateActionParams } from "./parameter-validation.js";
 import { BoundedPipedreamReadError } from "./pipedream-bounded-get.js";
 import { DriveContentError } from "./drive-content.js";
@@ -25,7 +25,7 @@ export class IntegrationActionNotImplementedError extends Error {
 }
 
 export async function executeIntegrationAction(opts: {
-  pipedream: PipedreamConnectClient;
+  pipedream: IntegrationActionTransport;
   externalUserId: string;
   connection: { pipedream_account_id: string };
   def: ServiceDefinition;

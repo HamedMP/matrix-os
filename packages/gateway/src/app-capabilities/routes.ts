@@ -76,8 +76,7 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         // Runtime catalog is authoritative; never ignore caller filters or guess aliases.
         if (Object.keys(params).some(key => !Object.hasOwn(action.params, key))
           || !validateActionParams(action, params).valid) return context.json(failures.invalid, 400);
-        const accounts = (await client.inventory(owner, signal)).filter(row => row.service === input.service
-          && (input.label === undefined || row.label === input.label));
+        const accounts = await client.inventory(owner, signal, { service: input.service, label: input.label });
         if (accounts.length === 0) return context.json(failures.missing, 404);
         if (accounts.length !== 1) return context.json(failures.ambiguous, 409);
         // Authorization may change during discovery or an account lookup.

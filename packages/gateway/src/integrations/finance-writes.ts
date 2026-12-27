@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { NUMERIC_ID, UUID, optional, segment, strictFields, text, type CatalogField } from "./catalog-fields.js";
 import type { ServiceAction } from "./types.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
-import { FinanceWriteError, type createBoundedFinanceAction } from "./finance-write-request.js";
+import { FinanceWriteError } from "./finance-write-request.js";
 
 const name = (max: number): CatalogField => ({ ...text(max), schema: z.string().min(1).max(max).refine(value => value.trim().length > 0) });
 const email: CatalogField = { schema: z.email().max(254), param: { type: "string", maxLength: 254 } };
@@ -47,7 +47,7 @@ export const FINANCE_WRITE_ACTIONS: Record<string, Record<string, ServiceAction>
 
 /** Runs before generic accounting read dispatch; never falls back to an uncapped JSON proxy. */
 export async function executeFinanceWriteAction(opts: {
-  pipedream: PipedreamConnectClient & { boundedFinanceAction?: ReturnType<typeof createBoundedFinanceAction> };
+  pipedream: Pick<PipedreamConnectClient, "boundedFinanceAction">;
   externalUserId: string; accountId: string; serviceId: string; actionId: string; params?: Record<string, unknown>;
 }): Promise<{ data: unknown } | undefined> {
   if (!Object.hasOwn(FINANCE_WRITE_ACTIONS, opts.serviceId) || !Object.hasOwn(FINANCE_WRITE_ACTIONS[opts.serviceId], opts.actionId)) return undefined;
