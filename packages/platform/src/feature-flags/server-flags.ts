@@ -36,6 +36,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   intercomConnectPipedreamRetired: 'intercom-connect-pipedream-retired',
   jiraConnectOAuth: 'jira-connect-matrix-oauth',
   jiraConnectPipedreamRetired: 'jira-connect-pipedream-retired',
+  clickupConnectOAuth: 'clickup-connect-matrix-oauth',
+  clickupConnectPipedreamRetired: 'clickup-connect-pipedream-retired',
   airtableOAuth: 'airtable-matrix-oauth',
   airtablePipedreamRetired: 'airtable-pipedream-retired',
   asanaConnectOAuth: 'asana-connect-matrix-oauth',
