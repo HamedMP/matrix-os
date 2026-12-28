@@ -1,9 +1,8 @@
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { sessionOrigin } from "./device-session.js";
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { z } from "zod/v4";
-import { AuthDataSchema, saveAuth, type AuthData } from "./token-store.js";
+import { AuthDataSchema, saveAuth, sessionOrigin, type AuthData } from "./token-store.js";
 import { cliError, cliFetchError } from "../cli/output.js";
 
 export interface DeviceCodeResponse {

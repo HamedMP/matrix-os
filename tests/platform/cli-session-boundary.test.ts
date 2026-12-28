@@ -277,13 +277,12 @@ it("shares a cross-day renewal between independent CLI clients on one profile", 
     const login = await approveLogin(app, dir, true);
     vi.setSystemTime(Date.now() + day);
     // Separate module instances model the independent in-memory caches of two port forwarders.
-    const path = authFilePathForProfile("cloud", dir);
-    const first = await import("../../packages/sync-client/src/auth/device-session.js");
+    const first = await import("../../packages/sync-client/src/auth/token-store.js");
     vi.resetModules();
-    const second = await import("../../packages/sync-client/src/auth/device-session.js");
-    expect(first.getFreshAuth).not.toBe(second.getFreshAuth);
+    const second = await import("../../packages/sync-client/src/auth/token-store.js");
+    expect(first.loadProfileAuth).not.toBe(second.loadProfileAuth);
     const [a, b] = await Promise.all([first, second].map(client =>
-      client.getFreshAuth(path, "cloud", dir, login)));
+      client.loadProfileAuth("cloud", dir, login)));
     expect(a?.sessionId).toBe(login.sessionId);
     expect(a!.expiresAt).toBeGreaterThan(Date.now());
     expect(b?.accessToken === a?.accessToken).toBe(true);
@@ -302,6 +301,55 @@ it("does not resurrect a profile when logout wins a delayed renewal write", () =
     });
     expect(await loadProfileAuth("cloud", dir)).toBeNull();
     expect(await loadProfileAuth("cloud", dir)).toBeNull();
+  }), 30_000);
+
+it("diagnoses an unavailable account check without logging credentials and can retry", () =>
+  scenario(async ({ app, dir }) => {
+    const login = await approveLogin(app, dir, true);
+    const proof = await proofFor(dir);
+    const transport = globalThis.fetch;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const kind of ["TypeError", "AccountStatusUnavailable"]) {
+        vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+          if (!input.startsWith("https://api.clerk.com/")) return transport(input, init);
+          if (kind === "TypeError") throw new TypeError("private provider diagnostics");
+          return new Response("private provider response", { status: 502 });
+        });
+        const result = await post("renew", proof);
+        expect(result.status).toBe(503);
+        expect(await result.json()).toEqual({ error: "unavailable" });
+        expect(log.mock.calls).toEqual([["[client-sessions] request failed", "/api/auth/session/renew", kind]]);
+        log.mockClear();
+      }
+    } finally {
+      vi.stubGlobal("fetch", transport);
+      log.mockRestore();
+    }
+    expect((await post("renew", proof)).status).toBe(200);
+    expect((await loadProfileAuth("cloud", dir))?.sessionId).toBe(login.sessionId);
+  }), 30_000);
+
+it("logs the route template and no session IDs or storage details when revocation fails", () =>
+  scenario(async ({ app, dir, db }) => {
+    const login = await approveLogin(app, dir, true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const update = vi.spyOn(db.executor, "updateTable").mockImplementationOnce(() => {
+      throw Object.assign(new Error("private storage details"), { name: "private driver diagnostic" });
+    });
+    try {
+      const revoke = () => app.request("/api/auth/sessions/" + login.sessionId, {
+        method: "DELETE", headers: { authorization: "Bearer clerk-test" },
+      });
+      const result = await revoke();
+      expect(result.status).toBe(503);
+      expect(await result.json()).toEqual({ error: "unavailable" });
+      expect(log.mock.calls).toEqual([["[client-sessions] request failed", "/api/auth/sessions/:id", "Error"]]);
+      expect((await revoke()).status).toBe(204);
+    } finally {
+      update.mockRestore();
+      log.mockRestore();
+    }
   }), 30_000);
 
 it("recovers after a lost response and refuses a banned account", () =>

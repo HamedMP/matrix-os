@@ -1,6 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { routePath } from 'hono/route';
 import { z } from 'zod/v4';
 import { MatrixComputerRuntimeSlotSchema } from '@matrix-os/contracts';
 import type { AuthRoutesConfig } from './auth-routes.js';
@@ -20,13 +21,19 @@ const proof = request.extend({
   runtimeSlot: MatrixComputerRuntimeSlotSchema,
 });
 
+class AccountStatusUnavailable extends Error {
+  name = 'AccountStatusUnavailable';
+}
+
+const logCategories = ['AccountStatusUnavailable', 'TypeError', 'ZodError', 'TimeoutError', 'DatabaseError'];
+
 async function accountActive(owner: string, secret: string) {
   const response = await fetch('https://api.clerk.com/v1/users/' + encodeURIComponent(owner), {
     headers: { Authorization: 'Bearer ' + secret },
     redirect: 'error', signal: AbortSignal.timeout(5000),
   });
   if (response.status === 404) return false;
-  if (!response.ok) throw new Error('Account status unavailable');
+  if (!response.ok) throw new AccountStatusUnavailable('Account status unavailable');
   const user = z.object({ id: z.literal(owner), banned: z.boolean(), locked: z.boolean() }).parse(await response.json());
   return !user.banned && !user.locked;
 }
@@ -111,6 +118,9 @@ export function registerClientSessions(parent: Hono, config: AuthRoutesConfig, s
   const app = new Hono();
   app.onError((error, c) => {
     if (error instanceof PilotCohortDenied) return c.json({ error: 'session_ended' }, 401);
+    // Only static categories and the registered route. Driver errors and request paths can include private data.
+    const kind = logCategories.find(name => name === error.name) ?? 'Error';
+    console.error('[client-sessions] request failed', routePath(c), kind);
     return c.json({ error: 'unavailable' }, 503);
   });
   app.use('/api/auth/session*', async (c, next) => {
