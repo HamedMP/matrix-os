@@ -5,7 +5,7 @@ import { z } from 'zod/v4';
 import { MatrixComputerRuntimeSlotSchema } from '@matrix-os/contracts';
 import type { AuthRoutesConfig } from './auth-routes.js';
 import { challenge, digest, IDLE_LIMIT, liveSessions, sessionGrant } from './client-sessions.js';
-import { getAccessibleActiveUserMachineByClerkId } from './db.js';
+import { accessibleUserMachinePredicate } from './db.js';
 import { assertPilotCohortActor, PilotCohortDenied } from './pilot-cohort-access.js';
 import { issueSyncJwt, isSyncJwtRefusal, verifySyncJwt } from './sync-jwt.js';
 
@@ -57,7 +57,11 @@ async function renew(config: AuthRoutesConfig, data: z.infer<typeof proof>, secr
         .where('id', '=', sessionId).execute();
       return ended;
     }
-    const machine = await getAccessibleActiveUserMachineByClerkId(trx, owner, runtimeSlot, { lockForRenewal: true });
+    // Keep access stable through issuance. Sleeping computers can still be woken.
+    const machine = await trx.executor.selectFrom('user_machines').select('handle')
+      .where(accessibleUserMachinePredicate(owner)).where('runtime_slot', '=', runtimeSlot)
+      .where('activation_state', '=', 'authorized').where('deleted_at', 'is', null)
+      .forShare().executeTakeFirst();
     const now = Date.now();
     if (Math.min(row.idle_expires_at, row.max_expires_at) <= now) return ended;
     if (!used || used.expires_at <= now) return { error: 'challenge_expired', status: 400 } as const;

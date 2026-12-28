@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { PassThrough } from "node:stream";
 import pg from "pg";
+import { sql } from "kysely";
+import { runPlatformStartupMigrations } from "../../packages/platform/src/database/run-migrations.js";
 import { registerPlatformWebSocketUpgradeHandler } from "../../packages/platform/src/platform-websocket-upgrade.js";
 import { afterAll, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
@@ -116,6 +118,30 @@ async function scenario(run: (ctx: {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+it("enrolls on a shared Preview with another branch's core schema without replacing its marker", () =>
+  scenario(async ({ app, dir, db }) => {
+    // Reproduce the deployed generation-42 collision on an isolated pre-session database.
+    const previous = await db.transaction(async tx => {
+      await sql`DROP TABLE client_session_challenges, client_sessions`.execute(tx.executor);
+      await sql`ALTER TABLE device_codes DROP COLUMN client_public_key, DROP COLUMN client_label`.execute(tx.executor);
+      await sql`DELETE FROM platform_schema_revisions WHERE scope = 'client-sessions'`.execute(tx.executor);
+      return sql`UPDATE platform_schema_revisions SET generation = generation + 1, fingerprint = 'other-preview'
+        WHERE scope = 'core' RETURNING generation, fingerprint`.execute(tx.executor);
+    });
+    const legacy = await requestDeviceCode(config);
+    await runPlatformStartupMigrations(db.kysely);
+    const auth = await approveLogin(app, dir, true);
+    expect(auth.sessionId).toBeTruthy();
+    await runPlatformStartupMigrations(db.kysely);
+    const core = await sql`SELECT generation, fingerprint FROM platform_schema_revisions WHERE scope = 'core'`.execute(db.executor);
+    expect(core.rows).toEqual(previous.rows);
+    expect(await db.executor.selectFrom("device_codes").select("client_label")
+      .where("device_code", "=", legacy.deviceCode).executeTakeFirst()).toEqual({ client_label: null });
+    expect((await verifySyncJwt(auth.accessToken, { secret: JWT_SECRET, db })).sid).toBe(auth.sessionId);
+    await sql`UPDATE platform_schema_revisions SET fingerprint = 'conflict' WHERE scope = 'client-sessions'`.execute(db.executor);
+    await expect(runPlatformStartupMigrations(db.kysely)).rejects.toThrow("Conflicting platform schema fingerprints");
+  }), 30_000);
 
 it("rejects an expired legacy device grant and restores the same computer after a fresh approval", () =>
   scenario(async ({ app, dir, requests }) => {
@@ -352,9 +378,16 @@ it("evicts the least recently used device and retains only five outstanding proo
 it("checks computer access at renewal and clears the local key even if logout is offline", () =>
   scenario(async ({ app, dir, db }) => {
     const auth = await approveLogin(app, dir, true);
-    await db.executor.updateTable("user_machines").where("runtime_slot", "=", "dev")
-      .set({ deleted_at: new Date().toISOString() }).execute();
-    expect((await post("renew", await proofFor(dir, "dev"))).status).toBe(404);
+    const change = () => db.executor.updateTable("user_machines").where("runtime_slot", "=", "dev");
+    const refresh = async () => (await post("renew", await proofFor(dir, "dev"))).status;
+    await change().set({ status: "stopped" }).execute();
+    expect(await refresh()).toBe(200);
+    await change().set({ activation_state: "pending" }).execute();
+    expect(await refresh()).toBe(404);
+    await change().set({ activation_state: "authorized", clerk_user_id: "user_bob" }).execute();
+    expect(await refresh()).toBe(404);
+    await change().set({ clerk_user_id: "user_alice", deleted_at: new Date().toISOString() }).execute();
+    expect(await refresh()).toBe(404);
     const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       vi.stubGlobal("fetch", async () => { throw new TypeError("Offline"); });

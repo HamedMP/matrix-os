@@ -1,6 +1,7 @@
 import { Kysely, sql } from 'kysely';
 import { KyselyPGlite } from 'kysely-pglite';
 import { describe, expect, it } from 'vitest';
+import { CLIENT_SESSIONS_REVISION } from '../../packages/platform/src/client-sessions.js';
 import { createPlatformDb } from '../../packages/platform/src/db.js';
 import type { PlatformDatabase } from '../../packages/platform/src/db.js';
 import { runPlatformMigration } from '../../packages/platform/src/migration-runner.js';
@@ -89,6 +90,7 @@ describe('WhatsApp schema startup', () => {
       expect(revisions.rows).toEqual([
         { scope: 'app-store', ...APP_STORE_SCHEMA_REVISION },
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
+        { scope: 'client-sessions', ...CLIENT_SESSIONS_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
         { scope: 'funded-pricing-review', ...FUNDED_PRICING_REVIEW_REVISION },

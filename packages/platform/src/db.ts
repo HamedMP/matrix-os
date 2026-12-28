@@ -1,4 +1,4 @@
-import type { SessionTables } from './database/migrations/client-sessions.js';
+import type { SessionTables } from './client-sessions.js';
 import { randomUUID } from 'node:crypto';
 import {
   Kysely,
