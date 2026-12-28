@@ -11,7 +11,8 @@ import {
   startPortForward,
   type PortForwardHandle,
 } from "../../packages/sync-client/src/cli/port-forward.js";
-import { clearProfileAuth, saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { randomUUID } from "node:crypto";
+import { authFilePathForProfile, clearProfileAuth, saveAuth, saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
 
 const roots: string[] = [];
 const originalHome = process.env.HOME;
@@ -199,6 +200,17 @@ describe("matrix port forward", () => {
     await saveProfileAuth("cloud", replacement);
     await clearProfileAuth("cloud");
     await expect(read()).rejects.toThrow();
+    const device = { ...original, sessionId: randomUUID(), expiresAt: Date.now() + 3600_000 };
+    const saveDevice = (id: string, accessToken: string) =>
+      saveAuth({ ...device, sessionId: id, accessToken }, authFilePathForProfile("cloud"),
+        { privateKey: "local-only", origin: "https://platform.example" });
+    await saveDevice(device.sessionId, "first");
+    const pinned = await run();
+    await saveDevice(device.sessionId, "renewed");
+    expect(await pinned!(new AbortController().signal)).toBe("renewed");
+    await saveDevice(randomUUID(), "separately-approved");
+    await expect(pinned!(new AbortController().signal)).rejects.toThrow("identity changed");
+    await expect(read()).rejects.toThrow("identity changed");
     await saveProfileAuth("cloud", replacement);
     await writeFile(join(root, ".matrixos", "profiles.json"), JSON.stringify({
       active: "cloud",

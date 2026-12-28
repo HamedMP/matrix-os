@@ -367,6 +367,17 @@ export function registerPlatformWebSocketUpgradeHandler(
           requestedActiveMachine.provisioningClass,
         )
         : getRuntimeEntitlementDecision(env);
+    // The proxy replaces the device bearer with runtime credentials. Enforce
+    // the verified parent deadline here, while both socket halves are owned.
+    const deadline = identity.sessionTokenExp === undefined ? undefined : identity.sessionTokenExp * 1000;
+    if (deadline !== undefined) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) { refuse(401); return; }
+      if (socket.destroyed) return;
+      const expiry = setTimeout(() => socket.destroy(), remaining);
+      expiry.unref?.();
+      socket.once('close', () => clearTimeout(expiry));
+    }
     let activeUpstream: Socket | null = null;
     // A relayed socket is a pair. `socket.destroy()` emits `close`, not `error`, so relay
     // eviction and the shutdown drain reached only the client half; both events now tear
@@ -387,7 +398,7 @@ export function registerPlatformWebSocketUpgradeHandler(
      * the client socket's single `close` still releases the reservation exactly once.
      */
     const adoptUpstream = (upstream: Socket): boolean => {
-      if (upstreamDisposed || socket.destroyed) {
+      if (upstreamDisposed || socket.destroyed || (deadline !== undefined && Date.now() >= deadline)) {
         upstream.destroy();
         return false;
       }

@@ -1,3 +1,4 @@
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { registerClientSessions, registration } from './client-session-routes.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
@@ -16,7 +17,7 @@ import {
 } from './device-flow.js';
 import {
   issueSyncJwt,
-  isSyncJwtConfigError,
+  isSyncJwtRefusal,
   verifySyncJwt,
   type SyncJwtClaims,
 } from './sync-jwt.js';
@@ -42,6 +43,7 @@ const RATE_LIMIT_MAX_KEYS = 10_000;
 
 export interface AuthRoutesConfig {
   sessionClerkSecret?: string;
+  featureFlags?: ServerFeatureFlags;
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   pilotCohortPolicy?: PilotCohortPolicy;
@@ -231,11 +233,18 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     });
   }
 
+  // Device code issuance is anonymous. Check the same local, global switch
+  // again on consumption in case enrollment was paused during approval.
+  const canEnroll = () => resolveRuntimeSwitch(config.featureFlags, {
+    flag: PLATFORM_FEATURE_FLAGS.cliDeviceSessions, whenUnconfigured: false, whenUnknown: false,
+  }, { distinctId: 'platform' });
+
   const flow: DeviceFlow = createDeviceFlow({
     db: config.db,
     verificationBase: config.platformUrl,
     allowSession: config.sessionClerkSecret ? owner => {
       assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, owner);
+      return canEnroll();
     } : undefined,
     expiresInSec: DEVICE_EXPIRES_IN_SEC,
     now: config.now,
@@ -322,7 +331,8 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const client = body.renewable !== undefined && config.sessionClerkSecret ? registration.safeParse(body) : null;
+        const client = body.renewable !== undefined && config.sessionClerkSecret && await canEnroll()
+          ? registration.safeParse(body) : null;
         if (client && !client.success) return c.json({ error: 'invalid_request' }, 400);
         const issued = await flow.createDeviceCode(client?.data);
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
@@ -569,7 +579,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     try {
       claims = await verifySyncJwt(token, { db: config.db, secret: config.jwtSecret });
     } catch (err: unknown) {
-      if (isSyncJwtConfigError(err)) {
+      if (!isSyncJwtRefusal(err)) {
         throw err;
       }
       return c.json({ error: 'unauthorized' }, 401);

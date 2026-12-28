@@ -13,11 +13,18 @@ export function liveSessions(db: PlatformDB, now: number) {
 
 export function sessionGrant(row: ClientSession, ms: number) {
   const now = Math.floor(ms / 1000);
-  const exp = Math.min(now + 3600, Math.floor(Math.min(row.idle_expires_at, row.max_expires_at) / 1000));
+  // pg returns BIGINT columns as decimal strings. The CLI checks the same
+  // numeric timestamp contract on initial enrollment and every renewal.
+  const idleExpiresAt = Number(row.idle_expires_at);
+  const maxExpiresAt = Number(row.max_expires_at);
+  if (!Number.isSafeInteger(idleExpiresAt) || !Number.isSafeInteger(maxExpiresAt)) {
+    throw new Error('Invalid device session deadline');
+  }
+  const exp = Math.min(now + 3600, Math.floor(Math.min(idleExpiresAt, maxExpiresAt) / 1000));
   if (exp <= now) throw new Error('Session ended');
   return {
     claims: { sessionId: row.id, now, expiresInSec: exp - now, sessionTokenExp: exp },
-    metadata: { sessionId: row.id, idleExpiresAt: row.idle_expires_at, maxExpiresAt: row.max_expires_at },
+    metadata: { sessionId: row.id, idleExpiresAt, maxExpiresAt },
   };
 }
 

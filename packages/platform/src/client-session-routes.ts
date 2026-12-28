@@ -7,7 +7,7 @@ import type { AuthRoutesConfig } from './auth-routes.js';
 import { challenge, digest, IDLE_LIMIT, liveSessions, sessionGrant } from './client-sessions.js';
 import { getAccessibleActiveUserMachineByClerkId } from './db.js';
 import { assertPilotCohortActor, PilotCohortDenied } from './pilot-cohort-access.js';
-import { issueSyncJwt, verifySyncJwt } from './sync-jwt.js';
+import { issueSyncJwt, isSyncJwtRefusal, verifySyncJwt } from './sync-jwt.js';
 
 const bytes32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const registration = z.strictObject({
@@ -88,7 +88,7 @@ async function actor(c: Context, config: AuthRoutesConfig) {
     if (!claims.sid || claims.session_provenance !== 'clerk-device') return null;
     return { owner: claims.sub, sid: claims.sid };
   } catch (error) {
-    if (!(error instanceof Error)) throw error;
+    if (!isSyncJwtRefusal(error)) throw error;
     return null;
   }
 }
@@ -135,7 +135,9 @@ export function registerClientSessions(parent: Hono, config: AuthRoutesConfig, s
     if (!limit.check('user:' + user.owner)) return c.json({ error: 'rate_limited' }, 429);
     const rows = await liveSessions(config.db, Date.now()).where('clerk_user_id', '=', user.owner)
       .select(['id', 'kind', 'label', 'created_at', 'last_renewed_at']).limit(20).execute();
-    return c.json({ sessions: rows.map(r => ({ ...r, current: r.id === user.sid })) });
+    return c.json({ sessions: rows.map(r => ({
+      ...r, created_at: Number(r.created_at), last_renewed_at: Number(r.last_renewed_at), current: r.id === user.sid,
+    })) });
   });
   app.delete('/api/auth/sessions/:id', bodyLimit({ maxSize: 1024 }), async c => {
     const id = z.uuid().safeParse(c.req.param('id'));

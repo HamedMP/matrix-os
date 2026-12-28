@@ -2,24 +2,43 @@ import { createPrivateKey, generateKeyPairSync, sign, type KeyObject } from "nod
 import { mkdtemp, rm, stat, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { PassThrough } from "node:stream";
+import pg from "pg";
+import { registerPlatformWebSocketUpgradeHandler } from "../../packages/platform/src/platform-websocket-upgrade.js";
+import { afterAll, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { insertUserMachine } from "../../packages/platform/src/db.js";
+import { createGmailOwnerSessionVerifier } from "../../packages/platform/src/internal-integration-route-registration.js";
+import { createJourneyUserResolver } from "../../packages/platform/src/journey-routes.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { verifySyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { requestDeviceCode, pollForToken } from "../../packages/sync-client/src/auth/oauth.js";
 import { authFilePathForProfile, loadProfileAuth, clearProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { createDaemonAuthFileAccessors } from "../../packages/sync-client/src/daemon/index.js";
+import { createIpcHandler } from "../../packages/sync-client/src/daemon/ipc-handler.js";
+import { commitFiles } from "../../packages/sync-client/src/daemon/r2-client.js";
 import { createMcpProfileContext } from "../../packages/sync-client/src/mcp/profile-context.js";
-import { createTestPlatformDb, destroyTestPlatformDb } from "./native-platform-db-test-helper.js";
+import { createNativePlatformFixtureManager } from "./native-platform-db-test-helper.js";
 import { JWT_SECRET, stubOrchestrator } from "./proxy-routing-test-utils.js";
+
+// Keep the real production pg INT8 parser. The default test parser converts
+// timestamps to numbers before the API has a chance to serialize them.
+const fixtures = createNativePlatformFixtureManager({
+  createPool: options => new pg.Pool({ ...options, types: undefined }),
+});
+const { createTestPlatformDb, destroyTestPlatformDb } = fixtures;
+afterAll(() => fixtures.shutdown(), 120_000);
+const tls = vi.hoisted(() => ({ connect: vi.fn() }));
+vi.mock("node:tls", async original => ({ ...await original<typeof import("node:tls")>(), connect: tls.connect }));
 
 const config = { platformUrl: "https://app.matrix-os.com", clientId: "matrixos-cli" };
 
-async function approveLogin(app: ReturnType<typeof createApp>, dir: string, renewable = false) {
+async function approveLogin(app: ReturnType<typeof createApp>, dir: string, renewable = false, offered = renewable, beforePoll?: () => void) {
   const key = renewable ? generateKeyPairSync("ed25519") : undefined;
   const code = await requestDeviceCode(config, key?.publicKey.export({ format: "jwk" }).x);
   const page = await app.request("/auth/device?user_code=" + code.userCode);
-  expect((await page.text()).includes("30 days")).toBe(renewable);
+  expect((await page.text()).includes("30 days")).toBe(offered);
   const csrf = page.headers.get("set-cookie")?.match(/device_csrf=([^;]+)/)?.[1] ?? "";
   const approval = await app.request("/auth/device/approve", {
     method: "POST",
@@ -31,12 +50,14 @@ async function approveLogin(app: ReturnType<typeof createApp>, dir: string, rene
     body: new URLSearchParams({ userCode: code.userCode, csrf, runtimeSlot: "primary" }).toString(),
   });
   expect(approval.status).toBe(200);
+  beforePoll?.();
   return pollForToken(config, code.deviceCode, 0, code.expiresIn, authFilePathForProfile("cloud", dir), key?.privateKey);
 }
 
 async function scenario(run: (ctx: {
   app: ReturnType<typeof createApp>;
   dir: string;
+  rollout: { value: boolean | undefined; configured: boolean };
   requests: Array<[string, number]>;
   db: Awaited<ReturnType<typeof createTestPlatformDb>>["db"];
 }) => Promise<void>) {
@@ -56,7 +77,13 @@ async function scenario(run: (ctx: {
         provisionedAt: "2026-10-12T00:00:00.000Z",
       });
     }
+    const rollout = { value: true as boolean | undefined, configured: true };
     const app = createApp({
+      featureFlags: {
+        get configured() { return rollout.configured; },
+        evaluate: async key => key === "cli-device-sessions" ? rollout.value : undefined,
+        onFlagChange: () => vi.fn(), shutdown: async () => undefined,
+      },
       db, orchestrator: stubOrchestrator(),
       clerkAuth: createClerkAuth({
         verifyToken: async token => {
@@ -80,7 +107,7 @@ async function scenario(run: (ctx: {
       requests.push([url.pathname, res.status]);
       return res;
     });
-    await run({ app, dir, requests, db });
+    await run({ app, dir, requests, db, rollout });
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -338,4 +365,129 @@ it("checks computer access at renewal and clears the local key even if logout is
     } finally {
       warn.mockRestore();
     }
+  }), 30_000);
+
+it("offers renewable login only with an enabled rollout, and rechecks before enrollment", () =>
+  scenario(async ({ app, dir, db, rollout }) => {
+    for (const value of [undefined, false, true]) {
+      rollout.value = value;
+      rollout.configured = value !== true;
+      const login = await approveLogin(app, dir, true, false);
+      expect(login.sessionId).toBeUndefined();
+    }
+    rollout.configured = true;
+    const login = await approveLogin(app, dir, true, true, () => { rollout.value = false; });
+    expect(login.sessionId).toBeUndefined();
+    expect(await db.executor.selectFrom("client_sessions").select("id").execute()).toEqual([]);
+    rollout.value = true;
+    const enrolled = await approveLogin(app, dir, true);
+    rollout.value = false;
+    vi.setSystemTime(enrolled.expiresAt + 1);
+    expect((await loadProfileAuth("cloud", dir))?.sessionId).toBe(enrolled.sessionId);
+  }), 30_000);
+
+it("reports session store outages as retryable and keeps invalid credentials at 401", () =>
+  scenario(async ({ app, dir, db }) => {
+    const login = await approveLogin(app, dir, true);
+    const list = (token: string) => app.request("/api/auth/sessions", {
+      headers: { authorization: "Bearer " + token },
+    });
+    expect((await list("invalid")).status).toBe(401);
+    expect((await list(login.accessToken)).status).toBe(200);
+    const authorization = "Bearer " + login.accessToken;
+    const query = vi.spyOn(db.executor, "selectFrom");
+    const fail = () => query.mockImplementationOnce(() => { throw new Error("database offline"); });
+    try {
+      for (const path of ["/api/auth/sessions", "/api/me", "/api/support/identity", "/billing/checkout"]) {
+        fail();
+        const response = await app.request(path, { method: path.startsWith("/billing") ? "POST" : "GET", headers: { authorization } });
+        expect.soft(response.status, path).toBeGreaterThanOrEqual(500);
+        expect(await response.text()).not.toContain("database offline");
+      }
+      fail();
+      const verify = createGmailOwnerSessionVerifier(undefined, JWT_SECRET, db);
+      await expect.soft(verify({ authorization, handle: login.handle, ownerId: login.userId })).rejects.toThrow("database offline");
+      fail();
+      const resolve = createJourneyUserResolver({ db, syncJwtSecret: JWT_SECRET });
+      const headers = new Headers({ authorization });
+      await expect.soft(resolve({ req: { header: headers.get.bind(headers) } } as never)).rejects.toThrow("database offline");
+    } finally {
+      query.mockRestore();
+    }
+  }), 30_000);
+
+it("closes both ends of hosted main and forwarded sockets when the approved bearer expires", () =>
+  scenario(async ({ app, dir, db }) => {
+    const login = await approveLogin(app, dir, true);
+    const server = createServer();
+    const permitted = { runtimeProxyAllowed: true } as never;
+    registerPlatformWebSocketUpgradeHandler({
+      server, app: { capturePlatformEvent: vi.fn() }, db,
+      env: {}, platformSecret: "platform-secret-test-integration", platformJwtSecret: JWT_SECRET,
+      legacyContainerRoutingEnabled: false, codeServerPort: 8080,
+      getRuntimeEntitlementDecision: () => permitted, getRuntimeEntitlementDecisionForUser: async () => permitted,
+    });
+    const sockets: PassThrough[] = [];
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(login.expiresAt - 10_000);
+    try {
+      for (const path of ["/ws", "/vm/alice/ws/forward"]) {
+        const upstream = new PassThrough();
+        // Avoid feeding the HTTP upgrade headers back through a duplex pipe.
+        vi.spyOn(upstream, "pipe").mockReturnValue(upstream);
+        const write = vi.spyOn(upstream, "write");
+        const client = new PassThrough();
+        sockets.push(upstream, client);
+        tls.connect.mockImplementationOnce((_options, connected) => { queueMicrotask(connected); return upstream; });
+        const request = { url: path + "?token=" + encodeURIComponent(login.accessToken), method: "GET",
+          headers: { host: "app.matrix-os.com", upgrade: "websocket" } };
+        await server.listeners("upgrade")[0](request, client, Buffer.alloc(0));
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(String(write.mock.calls[0][0]).includes(login.accessToken)).toBe(false);
+      }
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(sockets.map(s => s.destroyed)).toEqual([false, false, false, false]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets.map(s => s.destroyed)).toEqual([true, true, true, true]);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      vi.useRealTimers();
+    }
+  }), 30_000);
+
+it("renews on sync commits but requires a daemon restart for a new approval on the same profile", () =>
+  scenario(async ({ app, dir }) => {
+    const first = await approveLogin(app, dir, true);
+    const pin = { profileName: "cloud", source: "profile" as const, auth: first };
+    const files = createDaemonAuthFileAccessors(pin, dir);
+    const ipc = createIpcHandler({
+      config: { platformUrl: config.platformUrl, gatewayUrl: config.platformUrl, profile: "cloud",
+        syncPath: dir, peerId: "peer-1", pauseSync: false, gatewayFolder: "" },
+      syncState: { manifestVersion: 0, lastSyncAt: 0, files: {}, conflicts: {} },
+      logger: { info: vi.fn() }, saveConfig: vi.fn(), persistPauseState: vi.fn(), exit: vi.fn(), ...files,
+    });
+    const getConfig = () => ipc("getConfig", {});
+    const realFetch = globalThis.fetch;
+    const sent: boolean[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!url.startsWith("https://gateway.test/")) return realFetch(url, init);
+      const current = await loadProfileAuth("cloud", dir);
+      sent.push(new Headers(init?.headers).get("authorization") === "Bearer " + current?.accessToken);
+      return Response.json({ manifestVersion: 2, committed: 1 });
+    });
+    const client = { gatewayUrl: "https://gateway.test", token: "old", getToken: async () => {
+      const auth = await files.loadAuth();
+      if (!auth) throw new Error("signed out");
+      return auth.accessToken;
+    } };
+    await commitFiles(client, [], 1);
+    vi.setSystemTime(first.expiresAt + 1000);
+    await commitFiles(client, [], 2);
+    expect(await getConfig()).not.toHaveProperty("startupFailed");
+    await clearProfileAuth("cloud", dir);
+    await expect(commitFiles(client, [], 3)).rejects.toThrow();
+    await approveLogin(app, dir, true);
+    expect(await getConfig()).toHaveProperty("startupFailed", true);
+    await expect(commitFiles(client, [], 4)).rejects.toThrow();
+    expect(sent).toEqual([true, true]);
   }), 30_000);

@@ -76,7 +76,7 @@ export type DevicePollResult =
 export interface DeviceFlowConfig {
   db: PlatformDB;
   verificationBase: string;
-  allowSession?: (owner: string) => void;
+  allowSession?: (owner: string) => Promise<boolean>;
   expiresInSec?: number; // default 900
   intervalSec?: number; // default 5
   maxInFlightPolls?: number; // default 1024
@@ -304,8 +304,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               .where('device_code', '=', deviceCode)
               .execute();
 
-            if (row.client_public_key && row.client_label && config.allowSession) {
-              config.allowSession(claimed.clerkUserId);
+            if (row.client_public_key && row.client_label && await config.allowSession?.(claimed.clerkUserId)) {
               session = await startSession(trx, claimed.clerkUserId, row.client_public_key, row.client_label, now());
             }
             return null;

@@ -12,8 +12,10 @@ import {
   saveProfileSyncConfig,
 } from "../lib/profile-sync-config.js";
 import {
+  authFilePathForProfile,
   clearAuth,
   clearProfileAuth,
+  sameAuthSession,
   isExpired,
   loadAuth,
   loadProfileAuth,
@@ -1158,27 +1160,31 @@ export interface DaemonAuthResolution {
 export interface DaemonAuthFileAccessors {
   loadAuth: () => Promise<AuthData | null>;
   clearAuth: () => Promise<void>;
+  sessionChanged: () => Promise<boolean>;
 }
 
 export function createDaemonAuthFileAccessors(
-  resolution: Pick<DaemonAuthResolution, "profileName" | "source">,
+  resolution: Pick<DaemonAuthResolution, "profileName" | "source"> & { auth?: AuthData },
   authConfigDir = configDir,
 ): DaemonAuthFileAccessors {
-  if (resolution.source === "legacy") {
-    const legacyAuthPath = join(authConfigDir, "auth.json");
-    return {
-      // `matrix login` moves legacy auth into a profile, so resolve again on every read.
-      loadAuth: async () => (await resolveDaemonAuth({ profile: resolution.profileName }, authConfigDir)).auth,
-      clearAuth: async () => {
-        await clearAuth(legacyAuthPath);
-        await clearProfileAuth(resolution.profileName, authConfigDir);
-      },
-    };
-  }
-
+  const { profileName, source, auth: initial } = resolution;
+  const legacyPath = join(authConfigDir, "auth.json");
+  const changed = (auth: AuthData | null) => Boolean(initial && auth && !sameAuthSession(auth, initial));
   return {
-    loadAuth: () => loadProfileAuth(resolution.profileName, authConfigDir),
-    clearAuth: () => clearProfileAuth(resolution.profileName, authConfigDir),
+    // Detect a replacement even before the next network call, without doing
+    // network I/O (or renewing another session) for an IPC configuration probe.
+    sessionChanged: async () => changed(await loadAuth(authFilePathForProfile(profileName, authConfigDir))),
+    loadAuth: async () => {
+      const current = await loadProfileAuth(profileName, authConfigDir, initial);
+      // A fresh sign-in can migrate legacy auth to the profile.
+      const auth = current ?? (source === "legacy" ? await loadAuth(legacyPath) : null);
+      if (changed(auth)) throw new Error("The Matrix sign-in changed. Run 'matrix sync' to restart sync.");
+      return auth;
+    },
+    clearAuth: async () => {
+      if (source === "legacy") await clearAuth(legacyPath);
+      await clearProfileAuth(profileName, authConfigDir);
+    },
   };
 }
 
@@ -1278,13 +1284,9 @@ export async function startDaemon(): Promise<void> {
     await saveSyncState(stateFile, syncState);
   }
 
-  const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source }, configDir);
+  const authFileAccessors = createDaemonAuthFileAccessors({ profileName, source, auth: initialAuth }, configDir);
   const loadToken = async () => {
     const auth = await authFileAccessors.loadAuth();
-    if (auth && (auth.userId !== initialAuth.userId || auth.runtimeSlot !== initialAuth.runtimeSlot ||
-        auth.handle !== initialAuth.handle || auth.sessionId !== initialAuth.sessionId)) {
-      throw new Error("The Matrix account or runtime changed. Run 'matrix sync' to restart sync for that profile.");
-    }
     return auth && !isExpired(auth) ? auth.accessToken : null;
   };
   const gatewayClient = {
@@ -1616,6 +1618,7 @@ export async function startDaemon(): Promise<void> {
     loadAuth: authFileAccessors.loadAuth,
     connectionState: () => daemonConnectionState,
     startupFailed: () => startupFailed,
+    sessionChanged: authFileAccessors.sessionChanged,
     activeTransferCount: syncActivity.activeTransferCount,
     pendingFailureCount: syncActivity.pendingFailureCount,
     activity: syncActivity.recent,

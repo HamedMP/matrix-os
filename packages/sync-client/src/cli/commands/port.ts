@@ -1,4 +1,5 @@
 import { defineCommand } from "citty";
+import { isExpired, loadProfileAuth, sameAuthSession } from "../../auth/token-store.js";
 import { requireCliAuth } from "../auth-state.js";
 import { formatCliError, formatCliErrorMessage, formatNdjsonEvent } from "../output.js";
 import { loadProfiles } from "../../lib/profiles.js";
@@ -71,16 +72,15 @@ async function runForward(args: Record<string, unknown>): Promise<void> {
     // Explicit tokens and gateway overrides authorize only the initial bearer.
     const getToken = auth && typeof args.gateway !== "string" ? async (signal: AbortSignal) => {
       signal.throwIfAborted();
-      const next = await requireCliAuth(profile);
+      const next = await loadProfileAuth(profile.name, undefined, auth);
       const { profiles } = await loadProfiles({ migrateLegacyFiles: false });
       const current = profiles[profile.name];
       signal.throwIfAborted();
-      if (!next.auth || next.auth.userId !== auth.userId || next.auth.handle !== auth.handle
-        || next.auth.runtimeSlot !== auth.runtimeSlot || current?.gatewayUrl !== profile.gatewayUrl
+      if (!next || isExpired(next) || !sameAuthSession(auth, next) || current?.gatewayUrl !== profile.gatewayUrl
         || current.platformUrl !== profile.platformUrl) {
         throw new Error("Forwarding identity changed");
       }
-      return next.token;
+      return next.accessToken;
     } : undefined;
     const startForward = typeof args.startForward === "function"
       ? args.startForward as StartForward

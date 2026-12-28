@@ -19,6 +19,8 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 
 /** Every platform flag key. Add a key here to adopt a new flag. Values never carry secrets or limits. */
 export const PLATFORM_FEATURE_FLAGS = {
+  /** Enrollment only. Existing devices can still renew and be revoked during a rollout pause. */
+  cliDeviceSessions: 'cli-device-sessions',
   /** Gates Bedrock preferences and routing for the installed owner cohort. */
   fundedAiBedrockUpstream: 'funded-ai-bedrock-upstream',
   /** Gates creating and accepting preview Slack owner-mention summary proofs. */

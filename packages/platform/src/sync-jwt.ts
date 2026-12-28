@@ -103,6 +103,23 @@ export async function issueSyncJwt(opts: IssueOpts): Promise<IssuedJwt> {
   return { token, expiresAt: exp * 1000, claims };
 }
 
+/** Only ordinary credential refusals may be treated as an absent user. */
+export function isSyncJwtRefusal(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const errorWithCode = err as Error & { code?: unknown };
+  const errorCode = typeof errorWithCode.code === 'string'
+    ? errorWithCode.code
+    : '';
+  return (
+    err.name.startsWith('JWT') ||
+    err.name.startsWith('JWS') ||
+    err.name.startsWith('JOSE') ||
+    errorCode.startsWith('ERR_JOSE_') ||
+    err.message === 'Invalid sync JWT claims' ||
+    err.message.startsWith('JWT handle ')
+  );
+}
+
 export function isSyncJwtConfigError(err: unknown): boolean {
   return err instanceof Error && (
     err.message === 'verifySyncJwt requires either secret or publicKey' ||
@@ -147,6 +164,7 @@ export async function verifySyncJwt(
   if (payload.sid !== undefined || payload.session_token_exp !== undefined) {
     const now = opts.now ?? Math.floor(Date.now() / 1000);
     if (!opts.db || typeof payload.sid !== 'string' || typeof payload.session_token_exp !== 'number'
+      || !Number.isSafeInteger(payload.session_token_exp) || payload.session_token_exp > payload.iat + 3600
       || payload.exp > payload.session_token_exp || payload.exp <= now
       || !await liveSessions(opts.db, now * 1000).select('id')
         .where('id', '=', payload.sid).where('clerk_user_id', '=', payload.sub).executeTakeFirst()) {

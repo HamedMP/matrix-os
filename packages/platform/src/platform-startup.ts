@@ -65,7 +65,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { createOwnerTelemetryRuntime } from './owner-telemetry-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
@@ -299,6 +299,7 @@ interface GatewayR2ClientModule {
 }
 
 type CreatePlatformApp = (deps: {
+  featureFlags?: ServerFeatureFlags;
   expoPush?: ExpoPushClient;
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
   db: PlatformDB;
@@ -1431,6 +1432,7 @@ async function startPlatformServerWithCleanup(
   const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled, ...(fundedAiRepository ? { credit: fundedAiRepository } : {}), ...(customerVpsService ? { customerVps: customerVpsService } : {}) });
   registerCustomMcpStartupCleanup(appStore.shutdown);
   const app = createPlatformApp({
+    featureFlags: serverFlags,
     accountDeletion,
     db,
     expoPush,

@@ -16,7 +16,7 @@ import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
 import { AccountDeletionAdmissionError } from './account-deletion/admission.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
-import { verifySyncJwt } from './sync-jwt.js';
+import { isSyncJwtRefusal, verifySyncJwt } from './sync-jwt.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { FREE_CAPACITY_RETRY_AFTER_SECONDS } from './free-tier/provision-free-route.js';
 import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
@@ -63,6 +63,7 @@ export function createJourneyUserResolver(opts: {
         const claims = await verifySyncJwt(bearer, { db: opts.db, secret: opts.syncJwtSecret });
         if (claims.sub) return claims.sub;
       } catch (err: unknown) {
+        if (!isSyncJwtRefusal(err)) throw err;
         // Invalid/expired/forged sync JWT → unauthenticated (do not leak why).
         return null;
       }

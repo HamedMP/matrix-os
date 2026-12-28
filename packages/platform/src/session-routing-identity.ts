@@ -8,7 +8,7 @@ import {
   getRunningUserMachineByHandle,
 } from './db.js';
 import { canClerkUserAccessMachine } from './customer-vps-preview.js';
-import { verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
+import { isSyncJwtRefusal, verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import {
   APP_ROUTE_COOKIE,
@@ -209,22 +209,6 @@ export function readAppDomainRouteCookie(path: string, cookieHeader: string | un
   return readShellRouteCookie(path, cookieHeader);
 }
 
-function isSyncJwtAuthError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const errorWithCode = err as Error & { code?: unknown };
-  const errorCode = typeof errorWithCode.code === 'string'
-    ? errorWithCode.code
-    : '';
-  return (
-    err.name.startsWith('JWT') ||
-    err.name.startsWith('JWS') ||
-    err.name.startsWith('JOSE') ||
-    errorCode.startsWith('ERR_JOSE_') ||
-    err.message === 'Invalid sync JWT claims' ||
-    err.message.startsWith('JWT handle ')
-  );
-}
-
 export async function resolveSyncBearerIdentity(opts: {
   authorization: string | undefined;
   db: PlatformDB;
@@ -239,7 +223,7 @@ export async function resolveSyncBearerIdentity(opts: {
   try {
     claims = await verifySyncJwt(token, { db: opts.db, secret: opts.platformJwtSecret });
   } catch (err: unknown) {
-    if (isSyncJwtAuthError(err)) return null;
+    if (isSyncJwtRefusal(err)) return null;
     throw err;
   }
 
@@ -390,7 +374,7 @@ export async function resolveAppDomainIdentity(opts: {
         ...verifiedHumanBrowser,
       };
     } catch (err: unknown) {
-      if (!isSyncJwtAuthError(err)) {
+      if (!isSyncJwtRefusal(err)) {
         throw err;
       }
       // Fall through to Clerk session auth.

@@ -34,6 +34,8 @@ export interface IpcHandlerDeps {
   refreshAuth?: () => Promise<AuthData | null>;
   connectionState?: () => "connecting" | "online" | "offline";
   startupFailed?: () => boolean;
+  /** A daemon pinned to another sign-in cannot be reused by an explicit sync start. */
+  sessionChanged?: () => Promise<boolean>;
   activeTransferCount?: () => number;
   pendingFailureCount?: () => number;
   peers?: () => unknown[] | null | Promise<unknown[] | null>;
@@ -173,7 +175,7 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
         // separately.
         return {
           syncDaemonRuntime: deps.config.syncDaemonRuntime ?? "source",
-          ...(deps.startupFailed?.() ? { startupFailed: true } : {}),
+          ...(deps.startupFailed?.() || await deps.sessionChanged?.() ? { startupFailed: true } : {}),
           syncPath: deps.config.syncPath,
           gatewayFolder: deps.config.gatewayFolder ?? "",
           gatewayUrl: deps.config.gatewayUrl,

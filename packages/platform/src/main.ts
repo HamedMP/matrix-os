@@ -48,7 +48,7 @@ import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
 import { createAuthRoutes } from './auth-routes.js';
-import { issueSyncJwt, verifySyncJwt } from './sync-jwt.js';
+import { issueSyncJwt, isSyncJwtRefusal, verifySyncJwt } from './sync-jwt.js';
 import {
   isAppDomainHost,
   isCodeDomainHost,
@@ -274,6 +274,7 @@ export function getGatewayUrlForHandle(handle: string): string {
 }
 
 export function createApp(deps: {
+  featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   db: PlatformDB;
   /** Spec 652 C3: the platform's Expo client; defaults to Expo's service. Tests inject a fake. */
   expoPush?: ExpoPushClient;
@@ -414,6 +415,7 @@ export function createApp(deps: {
       const claims = await verifySyncJwt(syncJwtToken, { db, secret: platformJwtSecret });
       return claims.sub;
     } catch (err: unknown) {
+      if (!isSyncJwtRefusal(err)) throw err;
       const kind = err instanceof Error ? err.name : typeof err;
       const source = bearerToken ? 'native token' : 'app session token';
       console.warn(`[billing] ${source} verification failed: ${kind}`);
@@ -524,6 +526,7 @@ export function createApp(deps: {
         jwtSecret: platformJwtSecret,
         supportIdentitySecret: appEnv.POSTHOG_CONVERSATIONS_IDENTITY_SECRET,
         platformUrl: deviceAuthPublicUrl,
+        featureFlags: deps.featureFlags,
         sessionClerkSecret: appEnv.MATRIX_CLI_DEVICE_SESSIONS === 'true' ? appEnv.CLERK_SECRET_KEY : undefined,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),

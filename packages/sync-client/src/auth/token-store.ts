@@ -20,6 +20,12 @@ export const AuthDataSchema = z.object({
 
 export type AuthData = z.infer<typeof AuthDataSchema>;
 
+/** A bearer rotation may continue a connection. A new device approval may not. */
+export function sameAuthSession(a: AuthData, b: AuthData): boolean {
+  return a.userId === b.userId && a.runtimeSlot === b.runtimeSlot && a.handle === b.handle &&
+    a.sessionId === b.sessionId;
+}
+
 function authFilePath(): string {
   return join(homedir(), ".matrixos", "auth.json");
 }
@@ -83,9 +89,13 @@ export async function clearAuth(path?: string): Promise<void> {
 export async function loadProfileAuth(
   profileName: string,
   configDir?: string,
+  expected?: AuthData,
 ): Promise<AuthData | null> {
   const path = authFilePathForProfile(profileName, configDir);
   const auth = await loadAuth(path);
+  if (expected && auth && !sameAuthSession(expected, auth)) {
+    throw new Error("Profile identity changed. Restart the connection.");
+  }
   if (!auth?.sessionId) return auth;
   const { getFreshAuth } = await import("./device-session.js");
   return getFreshAuth(path, profileName, configDir, auth);
