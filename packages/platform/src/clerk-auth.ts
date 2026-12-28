@@ -1,3 +1,5 @@
+import type { ClerkPartyPolicy } from './clerk-parties.js';
+
 export interface ClerkTokenPayload {
   sub: string;
   sid?: unknown;
@@ -27,6 +29,8 @@ export const CLERK_SESSION_REVOKE_TIMEOUT_MS = 10_000;
 
 export interface ClerkAuthDeps {
   verifyToken: (token: string) => Promise<ClerkTokenPayload>;
+  /** Which pages' sign-ins count. Production always sets it (clerk-auth-startup.ts). */
+  partyPolicy?: ClerkPartyPolicy;
   revokeSession?: (sessionId: string) => Promise<void>;
 }
 
@@ -57,12 +61,17 @@ export function resolveClerkVerificationConfig(
     : null;
 }
 
+export interface ClerkVerifyOptions {
+  /** Pages whose sign-ins only this caller takes, on top of the platform's list. */
+  alsoFrom?: readonly string[];
+}
+
 export interface ClerkAuth {
   extractToken(
     authHeader: string | undefined,
     cookieHeader: string | undefined,
   ): string | null;
-  verify(token: string): Promise<VerifyResult>;
+  verify(token: string, options?: ClerkVerifyOptions): Promise<VerifyResult>;
   verifyAndMatchOwner(
     token: string,
     expectedUserId: string,
@@ -112,6 +121,14 @@ function verifiedResultFromPayload(payload: ClerkTokenPayload): VerifyResult {
 }
 
 export function createClerkAuth(deps: ClerkAuthDeps): ClerkAuth {
+  async function verifiedPayload(token: string, options?: ClerkVerifyOptions): Promise<ClerkTokenPayload> {
+    const payload = await deps.verifyToken(token);
+    if (deps.partyPolicy && !deps.partyPolicy.admits(payload.azp, options?.alsoFrom)) {
+      throw new Error("Token verification failed");
+    }
+    return payload;
+  }
+
   return {
     extractToken(authHeader, cookieHeader) {
       if (authHeader?.startsWith("Bearer ")) {
@@ -128,9 +145,9 @@ export function createClerkAuth(deps: ClerkAuthDeps): ClerkAuth {
       return null;
     },
 
-    async verify(token) {
+    async verify(token, options) {
       try {
-        const payload = await deps.verifyToken(token);
+        const payload = await verifiedPayload(token, options);
         return verifiedResultFromPayload(payload);
       } catch (err) {
         return {
@@ -142,7 +159,7 @@ export function createClerkAuth(deps: ClerkAuthDeps): ClerkAuth {
 
     async verifyAndMatchOwner(token, expectedUserId) {
       try {
-        const payload = await deps.verifyToken(token);
+        const payload = await verifiedPayload(token);
         if (payload.sub !== expectedUserId) {
           return { authenticated: false, error: "User mismatch" };
         }

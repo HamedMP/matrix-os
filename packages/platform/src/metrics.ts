@@ -52,6 +52,13 @@ export const platformHttpRequestDuration = new Histogram({
   registers: [metricsRegistry],
 });
 
+export const platformClerkPartyChecksTotal = new Counter({
+  name: 'platform_clerk_party_checks_total',
+  help: 'Verified Clerk sign-ins by whether the page they were made for is listed, absent or unlisted',
+  labelNames: ['mode', 'outcome'] as const,
+  registers: [metricsRegistry],
+});
+
 export function recordPlatformHttpRequest(input: {
   method: string;
   path: string;

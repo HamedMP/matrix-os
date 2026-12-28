@@ -52,6 +52,27 @@ describe('production Matrix.page allowlist readiness wiring', () => {
     expect(await capability(env, true)).toEqual({ privateEmailInvitations: true, emailDelivery: 'none' });
   });
 
+  // Fault detected: Matrix.page viewers sign in on matrix.page, which is not one of the platform's own pages,
+  // so Sites must name it or shared apps stop opening once sign-in pages are enforced.
+  it('takes sign-ins made on Matrix.page for shared apps', async () => {
+    const { db } = await createTestPlatformDb();
+    const runtime = await createConfiguredAccountDeletionRuntime({ db, env, backgroundWorkersEnabled: false });
+    const verify = vi.fn(async () => ({ authenticated: false }));
+    try {
+      const app = createApp({ db, env, platformSecret, orchestrator: stubOrchestrator(), accountDeletion: runtime ?? undefined,
+        clerkAuth: { verify, extractToken: () => null } as never });
+      for (const action of ['', '/sign-out']) {
+        verify.mockClear();
+        await app.request(`/public/sites/8f7fcf6a-5a7a-4c0e-9f0f-0d9b3f1f2a11/access/email${action}`, { method: 'POST', body: '{}', headers: {
+          'content-type': 'application/json', authorization: 'Bearer fixture.session.token',
+          'x-matrix-sites-origin': 'same-origin', 'x-matrix-sites-edge': env.SITES_EDGE_SECRET } });
+        expect(verify, action).toHaveBeenCalledExactlyOnceWith('fixture.session.token', { alsoFrom: ['https://matrix.page'] });
+      }
+    } finally {
+      runtime?.stop(); await runtime?.drain(); runtime?.close(); await db.destroy();
+    }
+  });
+
   it('keeps the capability off without the signed lifecycle webhook runtime or an operator check', async () => {
     expect(await capability(env, false)).toEqual({ privateEmailInvitations: false, emailDelivery: 'none' });
     expect(await capability({ ...env, MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED: 'false' }, true))
