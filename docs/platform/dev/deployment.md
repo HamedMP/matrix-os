@@ -73,6 +73,41 @@ deployed environments and must not equal an app or code shell host. The
 bearer-returning runtime-selection exchange fails closed when this value is
 missing or aliases a renderer-accessible host.
 
+### Clerk sign-in pages
+
+Clerk writes the page a sign-in was made for into the session token (`azp`). The
+platform compares it with a list. Two GitHub environment variables control this;
+they are env values and not a PostHog flag, because an unreachable flag would
+quietly change the answer.
+
+| Setting | Value |
+| --- | --- |
+| `CLERK_AUTHORIZED_PARTIES_MODE` | `watch` (default): accept and report pages that are not listed. `enforce`: refuse them with the usual 401. Anything else stops the deployment. |
+| `CLERK_AUTHORIZED_PARTIES` | Extra exact origins, separated by commas. Usually empty. No wildcards, paths or trailing slash. |
+
+The platform always lists its own pages: the app origin, the API origin, and the
+hosts in `MATRIX_APP_DOMAIN_HOSTS` and `MATRIX_CODE_DOMAIN_HOSTS`. A preview
+platform therefore lists its own preview host. Sign-ins made on
+`https://matrix.page` count only for shared apps. A sign-in without a page is
+accepted in both steps: the phone app and Clerk's server API never have one.
+
+To turn it on:
+
+1. Deploy with `watch`. The log line `auth.clerk_parties_loaded` shows the list.
+2. Watch `auth.clerk_party_unlisted` for at least seven days. It holds only the
+   origin, the step and a count: at most one line a minute for each origin and
+   instance. `platform_clerk_party_checks_total{mode,outcome}` counts all checks.
+3. For each origin, find the page. Add it to `CLERK_AUTHORIZED_PARTIES` only if
+   it is ours and has a reason to call the platform.
+4. When only origins that should be refused are left, set
+   `CLERK_AUTHORIZED_PARTIES_MODE=enforce` and deploy. An unusable list stops the
+   new revision from starting, and the old one keeps serving.
+
+To go back, set it to `watch` and deploy, or send traffic to the previous
+revision. Nothing is stored, so nothing has to be undone. Matrix sessions that
+exist already (desktop, Studio, command line, browser) are not affected by
+either step.
+
 `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is required at host-bundle build time because it is baked into the Next.js shell bundle.
 
 Production recruiting uses a dedicated database in the production Neon project.

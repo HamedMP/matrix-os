@@ -143,6 +143,7 @@ in env), **config** (deployment, debug, or third-party tool setting).
 | `MATRIX_COLLABORATION_DISABLED` | gateway, platform host config | migrate (kill switch) |
 | `MATRIX_SUPERVISED_BROWSER_APPROVALS_ENABLED` | gateway, platform | migrate (needs a gateway-side flag client) |
 | `MATRIX_DESKTOP_PAIRING_ENABLED` | gateway | migrate (needs a gateway-side flag client) |
+| `CLERK_AUTHORIZED_PARTIES_MODE` | platform sign-in | config: keep in env, since an unknown flag would quietly change who may sign in (`docs/platform/dev/deployment.md`) |
 | `CUSTOMER_VPS_ENABLED` | platform | capability |
 | `METAL_HOSTS_ENABLED` | platform | capability |
 | `MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED` | platform | capability |

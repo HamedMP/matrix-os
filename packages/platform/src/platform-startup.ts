@@ -42,11 +42,7 @@ import { startGooglePurchaseWorker } from './billing/google-purchases.js';
 import { createFreeOwnerBillingRuntime } from './free-tier/free-owner-billing.js';
 import type { Orchestrator } from './orchestrator.js';
 import type { ClerkAuth } from './clerk-auth.js';
-import {
-  createClerkAuth,
-  createClerkSessionRevoker,
-  resolveClerkVerificationConfig,
-} from './clerk-auth.js';
+import { loadPlatformClerkAuth } from './clerk-auth-startup.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
 import type { CustomerVpsService } from './customer-vps.js';
 import type { CustomerVpsServiceDeps } from './customer-vps-types.js';
@@ -381,21 +377,6 @@ export interface StartPlatformServerOptions {
 
 async function importRuntimeModule<T>(specifier: string): Promise<T> {
   return import(specifier) as Promise<T>;
-}
-
-async function loadPlatformClerkAuth(): Promise<ClerkAuth | undefined> {
-  const config = resolveClerkVerificationConfig(process.env);
-  if (!config) return undefined;
-  const { verifyToken } = await import('@clerk/backend');
-  return createClerkAuth({
-    verifyToken: async (token: string) => {
-      const payload = await verifyToken(token, config.verifyTokenOptions);
-      return payload as { sub: string; [key: string]: unknown };
-    },
-    ...(config.sessionRevocationSecret
-      ? { revokeSession: createClerkSessionRevoker({ secretKey: config.sessionRevocationSecret }) }
-      : {}),
-  });
 }
 
 async function startPlatformServerWithCleanup(

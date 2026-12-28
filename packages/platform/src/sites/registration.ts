@@ -11,6 +11,7 @@ import { createSiteSubmissionTransport } from './submission-transport.js';
 import { createSiteDataTransport } from './data-transport.js';
 import type { SiteTelemetryCapture } from './telemetry.js';
 import type { ClerkAuth } from '../clerk-auth.js';
+import { MATRIX_PAGE_ORIGIN } from '../clerk-parties.js';
 /** Allowlist mode (spec 2691 amendment): no mail delivery is part of readiness. */
 export interface SiteEmailReadiness {
     edgeExchange: boolean;
@@ -71,10 +72,12 @@ export function registerSiteRoutes(app: Hono<any>, options: {
     const service = createSitesService({ ...options, emailCapability,
         emailSessionSecret: env.ACCOUNT_DELETION_SECRET });
     app.route('/internal/containers/:handle/sites', createSiteManagementRoutes({ ...options, service, emailEnabled: emailCapability }));
-    const email = options.clerkAuth && env.CLERK_SECRET_KEY && env.ACCOUNT_DELETION_SECRET
+    const { clerkAuth } = options;
+    const email = clerkAuth && env.CLERK_SECRET_KEY && env.ACCOUNT_DELETION_SECRET
         ? { db: options.db, enabled: emailCapability, secret: env.ACCOUNT_DELETION_SECRET,
             clerkSecretKey: env.CLERK_SECRET_KEY, publishableKey: env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
-            verify: options.clerkAuth.verify }
+            // Matrix.page viewers sign in on matrix.page; no other platform route takes those sign-ins.
+            verify: (token: string) => clerkAuth.verify(token, { alsoFrom: [MATRIX_PAGE_ORIGIN] }) }
         : undefined;
     app.route('/public/sites', createSitePublicRoutes({ service, edgeSecret: options.edgeSecret,
         edgePreviousSecret: options.edgePreviousSecret, submit: createSiteSubmissionTransport(options),

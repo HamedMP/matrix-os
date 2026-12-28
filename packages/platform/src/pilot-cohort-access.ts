@@ -21,7 +21,7 @@ export function restrictClerkAuthToPilot(auth: ClerkAuth | undefined, policy: Pi
     ? { authenticated: false, error: 'Access unavailable' } : result;
   return {
     extractToken: (header, cookie) => auth.extractToken(header, cookie),
-    verify: async token => restrict(await auth.verify(token)),
+    verify: async (token, options) => restrict(await auth.verify(token, options)),
     verifyAndMatchOwner: async (token, owner) => restrict(await auth.verifyAndMatchOwner(token, owner)),
     revokeSession: session => auth.revokeSession(session),
     isPublicPath: path => auth.isPublicPath(path),
