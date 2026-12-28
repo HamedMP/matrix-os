@@ -15,6 +15,7 @@ import {
   authFilePathForProfile,
   clearAuth,
   clearProfileAuth,
+  ProfileIdentityChanged,
   sameAuthSession,
   isExpired,
   loadAuth,
@@ -1178,7 +1179,7 @@ export function createDaemonAuthFileAccessors(
       const current = await loadProfileAuth(profileName, authConfigDir, initial);
       // A fresh sign-in can migrate legacy auth to the profile.
       const auth = current ?? (source === "legacy" ? await loadAuth(legacyPath) : null);
-      if (changed(auth)) throw new Error("The Matrix sign-in changed. Run 'matrix sync' to restart sync.");
+      if (changed(auth)) throw new ProfileIdentityChanged();
       return auth;
     },
     clearAuth: async () => {

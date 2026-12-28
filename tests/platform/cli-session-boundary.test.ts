@@ -483,11 +483,16 @@ it("renews on sync commits but requires a daemon restart for a new approval on t
     await commitFiles(client, [], 1);
     vi.setSystemTime(first.expiresAt + 1000);
     await commitFiles(client, [], 2);
-    expect(await getConfig()).not.toHaveProperty("startupFailed");
+    expect(await getConfig()).not.toHaveProperty("restartRequired");
     await clearProfileAuth("cloud", dir);
     await expect(commitFiles(client, [], 3)).rejects.toThrow();
     await approveLogin(app, dir, true);
-    expect(await getConfig()).toHaveProperty("startupFailed", true);
+    for (const command of ["status", "sync.status"]) {
+      const state = await ipc(command, {});
+      expect(state).toMatchObject({ service: "running", status: "error", auth: "restart_required", restartRequired: true });
+      expect(state).not.toHaveProperty("accessToken");
+    }
+    expect(await getConfig()).toHaveProperty("restartRequired", true);
     await expect(commitFiles(client, [], 4)).rejects.toThrow();
     expect(sent).toEqual([true, true]);
   }), 30_000);

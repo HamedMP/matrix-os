@@ -9,7 +9,13 @@ import { startPortForward, type PortForwardHandle, type PortForwardEventData } f
 import { createForwardTunnelHub } from "../../packages/gateway/src/forward-ws.js";
 import { validateSyncJwt } from "../../packages/gateway/src/auth-jwt.js";
 import { issueSyncJwt } from "../../packages/platform/src/sync-jwt.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { portCommand } from "../../packages/sync-client/src/cli/commands/port.js";
+import { authFilePathForProfile, clearProfileAuth, saveAuth, saveProfileAuth } from "../../packages/sync-client/src/auth/token-store.js";
+import { saveProfiles } from "../../packages/sync-client/src/lib/profiles.js";
 
 const servers: Server[] = [];
 const sockets: Socket[] = [];
@@ -223,5 +229,66 @@ it("keeps a local listener through a credential handoff and never dials on a fai
     wss.close();
     gateway.close();
     echo.close();
+  }
+});
+
+it("uses a fresh credential only for the original profile, account, runtime and gateway", async () => {
+  const root = await mkdtemp(join(tmpdir(), "matrix-forward-profile-"));
+  vi.stubEnv("HOME", root);
+  const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    const platformUrl = "https://platform.example";
+    const profiles = (gatewayUrl: string) => saveProfiles({ active: "cloud", profiles: { cloud: { platformUrl, gatewayUrl } } });
+    await profiles("https://gateway.example");
+    const original = {
+      accessToken: "initial", expiresAt: Date.now() + 60_000,
+      userId: "user_cloud", handle: "cloud", runtimeSlot: "primary",
+    };
+    await saveProfileAuth("cloud", original);
+    const startForward = vi.fn(async (options: Parameters<typeof startPortForward>[0]) => ({
+      ...options, ready: Promise.resolve(), closed: Promise.resolve(), close: async () => {},
+    }));
+    const run = async (args: Record<string, string> = {}) => {
+      await portCommand.subCommands!.forward.run!({
+        args: { spec: "3000", json: true, startForward, ...args },
+      } as never);
+      return startForward.mock.calls.at(-1)![0].getToken;
+    };
+    // A profile rotation must never disclose the new token to an override.
+    expect(await run({ gateway: "https://elsewhere.example" })).toBeUndefined();
+    expect(await run({ token: "explicit" })).toBeUndefined();
+    const getToken = await run();
+    expect(getToken).toBeTypeOf("function");
+    const read = () => getToken!(new AbortController().signal);
+    const replacement = { ...original, accessToken: "replacement" };
+    await saveProfileAuth("cloud", replacement);
+    expect(await read()).toBe("replacement");
+    for (const change of [
+      { userId: "another" }, { runtimeSlot: "dev" }, { handle: "elsewhere" }, { expiresAt: 0 },
+    ]) {
+      await saveProfileAuth("cloud", { ...replacement, ...change });
+      await expect(read()).rejects.toThrow();
+    }
+    await saveProfileAuth("cloud", replacement);
+    await clearProfileAuth("cloud");
+    await expect(read()).rejects.toThrow();
+    const device = { ...original, sessionId: randomUUID(), expiresAt: Date.now() + 3600_000 };
+    const saveDevice = (id: string, accessToken: string) =>
+      saveAuth({ ...device, sessionId: id, accessToken }, authFilePathForProfile("cloud"),
+        { privateKey: "local-only", origin: "https://platform.example" });
+    await saveDevice(device.sessionId, "first");
+    const pinned = await run();
+    await saveDevice(device.sessionId, "renewed");
+    expect(await pinned!(new AbortController().signal)).toBe("renewed");
+    await saveDevice(randomUUID(), "separately-approved");
+    await expect(pinned!(new AbortController().signal)).rejects.toThrow("identity changed");
+    await expect(read()).rejects.toThrow("identity changed");
+    await saveProfileAuth("cloud", replacement);
+    await profiles("https://new.example");
+    await expect(read()).rejects.toThrow();
+  } finally {
+    stdout.mockRestore();
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
   }
 });

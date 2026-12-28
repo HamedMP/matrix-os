@@ -20,6 +20,12 @@ export const AuthDataSchema = z.object({
 
 export type AuthData = z.infer<typeof AuthDataSchema>;
 
+export class ProfileIdentityChanged extends Error {
+  constructor() {
+    super("Profile identity changed. Restart the connection.");
+  }
+}
+
 /** A bearer rotation may continue a connection. A new device approval may not. */
 export function sameAuthSession(a: AuthData, b: AuthData): boolean {
   return a.userId === b.userId && a.runtimeSlot === b.runtimeSlot && a.handle === b.handle &&
@@ -94,7 +100,7 @@ export async function loadProfileAuth(
   const path = authFilePathForProfile(profileName, configDir);
   const auth = await loadAuth(path);
   if (expected && auth && !sameAuthSession(expected, auth)) {
-    throw new Error("Profile identity changed. Restart the connection.");
+    throw new ProfileIdentityChanged();
   }
   if (!auth?.sessionId) return auth;
   const { getFreshAuth } = await import("./device-session.js");

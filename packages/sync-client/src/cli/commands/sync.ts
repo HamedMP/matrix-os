@@ -82,6 +82,9 @@ async function runStatus(json: boolean): Promise<void> {
   const displayStatus = status.paused === true ? "paused"
     : typeof status.status === "string" && knownStatuses.includes(status.status) ? status.status : "unknown";
   console.log(`  Status: ${displayStatus}`);
+  if (status.restartRequired === true) {
+    console.log("  Sign-in changed. Run 'matrix sync' again with the same profile and sync path.");
+  }
   console.log(`  Manifest version: ${status.manifestVersion}`);
   console.log(`  Files tracked: ${status.fileCount}`);
   if (typeof status.lastSyncAt === "number" && status.lastSyncAt > 0) {
@@ -137,6 +140,7 @@ async function runStart(
   if (
     live?.profile === profile.name &&
     live.startupFailed !== true &&
+    live.restartRequired !== true &&
     live.gatewayUrl === config.gatewayUrl &&
     live.platformUrl === config.platformUrl &&
     live.syncPath === syncPath &&
