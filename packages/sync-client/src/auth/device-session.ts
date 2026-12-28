@@ -105,7 +105,15 @@ export async function getFreshAuth(path: string, name: string, dir: string | und
   const existing = pending.get(id);
   if (existing) return existing;
   if (pending.size >= 64) throw unavailable();
-  const operation = refresh(path, { ...current.auth, sessionId: auth.sessionId }, current.key);
+  // Forwarders run in separate processes. Keep the exchange lock independent
+  // of the commit lock so logout and replacement never wait for the network.
+  const operation = withProfileRefreshLock(path + ".renew.lock", async () => {
+    const latest = await stored(path);
+    if (!latest?.auth.sessionId || latest.auth.sessionId !== auth.sessionId ||
+        latest.key.origin !== current.key.origin || latest.key.privateKey !== current.key.privateKey) return null;
+    if (latest.auth.expiresAt - Date.now() > 300_000) return latest.auth;
+    return refresh(path, { ...latest.auth, sessionId: latest.auth.sessionId }, latest.key);
+  });
   pending.set(id, operation);
   try {
     return await operation;

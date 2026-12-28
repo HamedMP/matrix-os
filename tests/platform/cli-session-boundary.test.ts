@@ -219,6 +219,24 @@ it("enforces the original absolute date after repeated renewals and ends an idle
     expect(await loadProfileAuth("cloud", dir)).toBeNull();
   }), 30_000);
 
+it("shares a cross-day renewal between independent CLI clients on one profile", () =>
+  scenario(async ({ app, dir, requests }) => {
+    const login = await approveLogin(app, dir, true);
+    vi.setSystemTime(Date.now() + day);
+    // Separate module instances model the independent in-memory caches of two port forwarders.
+    const path = authFilePathForProfile("cloud", dir);
+    const first = await import("../../packages/sync-client/src/auth/device-session.js");
+    vi.resetModules();
+    const second = await import("../../packages/sync-client/src/auth/device-session.js");
+    expect(first.getFreshAuth).not.toBe(second.getFreshAuth);
+    const [a, b] = await Promise.all([first, second].map(client =>
+      client.getFreshAuth(path, "cloud", dir, login)));
+    expect(a?.sessionId).toBe(login.sessionId);
+    expect(a!.expiresAt).toBeGreaterThan(Date.now());
+    expect(b?.accessToken === a?.accessToken).toBe(true);
+    expect(requests.filter(([p]) => p.endsWith("/renew"))).toHaveLength(1);
+  }), 30_000);
+
 it("does not resurrect a profile when logout wins a delayed renewal write", () =>
   scenario(async ({ app, dir }) => {
     await approveLogin(app, dir, true);
