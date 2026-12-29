@@ -274,10 +274,12 @@ jobs:
 
       - uses: pnpm/action-setup@v6
 
+      # No pnpm cache: release tags cannot read each other's caches and the 10 GB quota
+      # evicts main's, so most runs miss and spend 3-4 minutes saving. A hit saves about 20s.
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
 
       - uses: oven-sh/setup-bun@v2
 

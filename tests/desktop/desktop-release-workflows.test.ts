@@ -209,6 +209,15 @@ describe("desktop release workflows", () => {
     }
   });
 
+  it("does not upload a pnpm cache from the macOS jobs", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/desktop-build.yml"), "utf8");
+    const macJob = workflow.slice(workflow.indexOf("\n  mac:\n"), workflow.indexOf("\n  linux:\n"));
+    expect(macJob).toContain("runs-on: ${{ matrix.runner }}");
+    expect(macJob).not.toContain("cache: pnpm");
+    // setup-node caches by default from package.json's packageManager unless this is off.
+    expect(macJob).toContain("package-manager-cache: false");
+  });
+
   it("builds, signs, installs, launches, and uninstalls an exact Windows NSIS release", () => {
     const workflow = readFileSync(join(root, ".github/workflows/desktop-build.yml"), "utf8");
     const release = readFileSync(join(root, ".github/workflows/desktop-release.yml"), "utf8");
