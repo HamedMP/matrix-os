@@ -1,0 +1,64 @@
+name: Sync Apple signing to Matrix Studio
+
+# Matrix Studio (FinnaAI/matrix-studio) signs its Mac app with the same Apple account.
+# Each value is encrypted with that repository's own Actions public key, so only its
+# GitHub Actions can read it; this run's artifact holds ciphertext only.
+# `node config/scripts/studio-release/import-apple-signing.mjs` in Matrix Studio starts this
+# workflow and saves the result there. Run it again after renewing a certificate or password.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/sync-apple-signing]
+
+permissions:
+  contents: read
+
+jobs:
+  encrypt:
+    if: github.repository == 'HamedMP/matrix-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      # GET /repos/FinnaAI/matrix-studio/actions/secrets/public-key. Fixed here, never an
+      # input: whoever chose the key could read the values.
+      KEY_ID: "3380204578043523366"
+      PUBLIC_KEY: j0R5EziDGLlRC2wd18TVc3JuKxgAj0gtweojRPweylk=
+    steps:
+      - name: Install PyNaCl
+        run: |
+          python3 -m venv "$RUNNER_TEMP/nacl"
+          "$RUNNER_TEMP/nacl/bin/pip" install --quiet --only-binary :all: pynacl==1.5.0
+      - name: Encrypt for Matrix Studio
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MATRIX_DESKTOP_MAC_CERTIFICATE: ${{ secrets.MATRIX_DESKTOP_MAC_CERTIFICATE }}
+          MATRIX_DESKTOP_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MATRIX_DESKTOP_MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          "$RUNNER_TEMP/nacl/bin/python" - <<'PY'
+          import base64, json, os, sys
+          from nacl.public import PublicKey, SealedBox
+
+          names = [
+              "APPLE_ID",
+              "APPLE_APP_SPECIFIC_PASSWORD",
+              "APPLE_TEAM_ID",
+              "MATRIX_DESKTOP_MAC_CERTIFICATE",
+              "MATRIX_DESKTOP_MAC_CERTIFICATE_PASSWORD",
+          ]
+          missing = [name for name in names if not os.environ.get(name)]
+          if missing:
+              sys.exit("Missing secrets: " + ", ".join(missing))
+          box = SealedBox(PublicKey(base64.b64decode(os.environ["PUBLIC_KEY"])))
+          sealed = {n: base64.b64encode(box.encrypt(os.environ[n].encode())).decode() for n in names}
+          with open("sealed-signing.json", "w") as out:
+              json.dump({"key_id": os.environ["KEY_ID"], "secrets": sealed}, out)
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sealed-signing
+          path: sealed-signing.json
+          if-no-files-found: error
+          retention-days: 1
