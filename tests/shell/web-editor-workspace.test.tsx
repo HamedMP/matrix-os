@@ -3,7 +3,7 @@
 import React from "react";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebEditorWorkspace } from "../../shell/src/components/editor/WebEditorWorkspace";
 import { useWebEditor } from "../../shell/src/components/editor/web-editor-store";
 
@@ -14,6 +14,12 @@ let disk: string;
 let writes: string[];
 let revision: number;
 const etag = () => '"' + String(revision).padStart(64, "0") + '"';
+
+// The workspace loads CodeEditor lazily. Load it here, or the first test spends findByRole's
+// one-second wait on importing CodeMirror and fails on a busy CI runner.
+beforeAll(async () => {
+  await import("../../shell/src/components/preview-window/CodeEditor");
+}, 30_000);
 
 beforeEach(() => {
   const gateway = window.location.origin;

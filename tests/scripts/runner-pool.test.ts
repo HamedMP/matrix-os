@@ -110,6 +110,10 @@ describe("runner pool", () => {
       expect(dockerRun).not.toContain(forbidden);
     }
     expect(dockerRun).toContain("--cap-drop NET_RAW --sysctl net.ipv6.conf.all.disable_ipv6=1");
+    // The runner gives job processes oom_score_adj 500 unless told otherwise, which makes them the
+    // host's first memory-pressure victims. Both the container and the job steps need the override.
+    expect(dockerRun).toContain("--oom-score-adj -500");
+    expect(dockerRun).toContain("--env PIPELINE_JOB_OOMSCOREADJ=-500");
     // The token request names one repository and only the permissions the pool uses.
     const token = log.split("\n").find((line) => line.includes("access_tokens"));
     expect(token).toContain('{"repositories":["matrix-os"],"permissions":{"administration":"write","actions_variables":"write"}}');
