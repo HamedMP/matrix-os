@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          # Classification compares path names only: fetch no file contents but the scripts.
+          filter: blob:none
+          sparse-checkout: scripts/ci
 
       - name: Classify Docker/local-runtime changes
         id: changed
@@ -100,9 +103,12 @@ jobs:
         if: needs.changes.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
+          df -h /
+          # Deleting these takes about two minutes; hosted runners usually start with 80 GB free.
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc '0-9')" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            df -h /
+          fi
 
       - name: Set up Docker Buildx
         if: needs.changes.outputs.should_run == 'true'
@@ -119,7 +125,8 @@ jobs:
           tags: matrix-os-dev:ci
           outputs: type=docker,dest=${{ runner.temp }}/matrix-os-dev-ci.tar
           cache-from: type=gha,scope=dev-image
-          cache-to: type=gha,mode=max,scope=dev-image
+          # PRs read main's cache. Writing one per PR takes minutes and evicts the repository's 10 GB cache.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=dev-image' || '' }}
 
       - name: Save Docker image artifact
         if: needs.changes.outputs.should_run == 'true'
@@ -160,10 +167,13 @@ jobs:
       - name: Free runner disk before Docker load
         if: needs.changes.outputs.should_run == 'true' && github.event_name == 'pull_request'
         run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          docker system prune -af || true
-          df -h
+          df -h /
+          # Deleting these takes about two minutes; hosted runners usually start with 80 GB free.
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc '0-9')" -lt 40 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+            docker system prune -af || true
+            df -h /
+          fi
 
       - name: Download Docker image artifact
         if: needs.changes.outputs.should_run == 'true' && github.event_name == 'pull_request'
@@ -241,7 +251,6 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         # multi-user and resource-limits remain excluded because they need
         # dedicated profile/resource setup outside this parallel smoke matrix.
@@ -257,10 +266,13 @@ jobs:
 
       - name: Free runner disk before Docker load
         run: |
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          docker system prune -af || true
-          df -h
+          df -h /
+          # Deleting these takes about two minutes; hosted runners usually start with 80 GB free.
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc '0-9')" -lt 40 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+            docker system prune -af || true
+            df -h /
+          fi
 
       - name: Download Docker image artifact
         uses: actions/download-artifact@v7
