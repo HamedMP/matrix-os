@@ -301,6 +301,8 @@ const styles = StyleSheet.create((theme) => ({
   searchInput: {
     flex: 1,
     alignSelf: "stretch",
+    // Android adds its own, which cuts large text off.
+    padding: 0,
     fontFamily: theme.v2.text.callout.fontFamily,
     fontSize: theme.v2.text.callout.fontSize,
     color: theme.v2.colors.textDefault,

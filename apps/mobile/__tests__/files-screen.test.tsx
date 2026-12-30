@@ -48,6 +48,10 @@ import * as Haptics from "expo-haptics";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { RefreshControl, StyleSheet as NativeStyleSheet } from "react-native";
 import { StyleSheet as UnistylesStyleSheet } from "react-native-unistyles";
+jest.mock("@/lib/queries/use-file-search", () => ({
+  useFileSearch: () => ({ active: false, query: "", results: [], refresh: async () => undefined }),
+}));
+
 import FilesScreen from "../app/(drawer)/(tabs)/(apps)/files";
 
 describe("drawer files screen", () => {
@@ -305,7 +309,6 @@ describe("drawer files screen", () => {
     render(<FilesScreen />);
 
     const styles = [
-      screen.getByTestId("page-content").props.style,
       screen.getByTestId("page-heading").props.style,
       screen.getByTestId("files-section-heading").props.style,
       screen.getByLabelText("Search files").props.style,

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Text, View, type AccessibilityActionEvent } from "react-native";
+import { Text, View, type AccessibilityActionEvent, type TextProps } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { motion, space, type SpaceStep } from "@/lib/theme-v2";
@@ -10,6 +10,8 @@ import { DISABLED_OPACITY } from "./pressable-state";
 export interface ItemRowProps {
   title: string;
   subtitle?: string;
+  /** Where a long subtitle is cut, such as in the middle of a path. */
+  subtitleEllipsizeMode?: TextProps["ellipsizeMode"];
   leading?: ReactNode;
   /** Shown straight after the title, such as a status dot. */
   titleAccessory?: ReactNode;
@@ -74,11 +76,11 @@ export function ItemRow({
 }
 
 type ItemRowContentProps = Pick<ItemRowProps,
-  "title" | "subtitle" | "leading" | "titleAccessory" | "meta" | "metaAccessory" | "trailing" | "gap" | "testID"
+  "title" | "subtitle" | "subtitleEllipsizeMode" | "leading" | "titleAccessory" | "meta" | "metaAccessory" | "trailing" | "gap" | "testID"
 >;
 
 function ItemRowContent({
-  title, subtitle, leading, titleAccessory, meta, metaAccessory, trailing, gap = 12, testID,
+  title, subtitle, subtitleEllipsizeMode, leading, titleAccessory, meta, metaAccessory, trailing, gap = 12, testID,
 }: ItemRowContentProps) {
   return (
     <>
@@ -95,7 +97,7 @@ function ItemRowContent({
           <Text numberOfLines={1} style={styles.title}>{title}</Text>
           {titleAccessory}
         </View>
-        {subtitle ? <Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text> : null}
+        {subtitle ? <Text numberOfLines={1} ellipsizeMode={subtitleEllipsizeMode} style={styles.subtitle}>{subtitle}</Text> : null}
       </View>
       {meta || metaAccessory ? (
         <View testID={testID ? `${testID}-meta` : undefined} style={styles.metaLine}>
