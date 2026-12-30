@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { DEFAULT_TERMINAL_APPEARANCE } from "@matrix-os/contracts/terminal-appearance";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
@@ -38,6 +39,8 @@ vi.mock("@/hooks/useTheme", () => ({
 const terminalSettings = {
   appThemeId: "matrix-dark",
   themeId: "system",
+  account: null,
+  setAccount: () => undefined,
   fontSize: 13,
   fontFamily: "JetBrains Mono",
   ligatures: true,
@@ -179,6 +182,23 @@ describe("TerminalApp workspace contract", () => {
 
     expect(screen.getByTestId("terminal-pane-grid")).toBeTruthy();
     expect(screen.queryByText("Routine confirmations")).toBeNull();
+  });
+
+  it("Canvas sidebar footer offers the account Terminal theme panel while the account look is on", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/appearance")) {
+        return new Response(JSON.stringify({ revision: 1, appearance: DEFAULT_TERMINAL_APPEARANCE, updatedAt: "2026-12-08T01:00:00.000Z" }), { status: 200 });
+      }
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace()] });
+      if (url.endsWith("/api/agents")) return json({ agents: [] });
+      return json({});
+    }));
+    render(<TerminalApp initialSessionId={REF_KEY} />);
+    await settle();
+    await settle();
+    const footer = screen.getByTestId("terminal-sidebar-footer");
+    expect(within(footer).getByRole("button", { name: "Terminal theme" })).toBeTruthy();
   });
 
   it("shows a plain reporter tab working in the Canvas sidebar", () => {
