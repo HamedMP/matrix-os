@@ -264,7 +264,8 @@ export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }
   // The sign-in gate and the journey gate answer at `/`, which has no segment.
   // A link can show the shell while signed out, so the tap also waits for a
   // connection rather than being spent on the chat list.
-  const ready = connected && segments.length > 0 && !BEFORE_SHELL.has(segments[0]) && !isComputerPending;
+  const inShell = connected && segments.length > 0 && !BEFORE_SHELL.has(segments[0]);
+  const ready = inShell && !isComputerPending;
 
   useEffect(() => {
     const response = pendingRef.current;
@@ -291,7 +292,9 @@ export function NotificationRouter({ connected, selectedGatewayUrl, setGateway }
     gatewayUrl: terminalGatewayUrl,
     session: screen.session,
   } : null;
-  return ready ? <NativeNotificationPresence
+  // Not held back until the computer is known: it reads the computer too, and
+  // showing it after a failed read starts the next one, which would hide it again.
+  return inShell ? <NativeNotificationPresence
     open={openBanner} chatGatewayUrl={activeGatewayUrl} visibleTerminal={visibleTerminal}
   /> : null;
 }
