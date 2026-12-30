@@ -1,6 +1,6 @@
 // The Terminal window's small dialogs (spec 2706): the Cmd+P picker, F2
 // rename, and the confirmation before Cmd+W ends a running program.
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button, DestructiveConfirmDialog, Dialog, Input } from "@matrix-os/ui";
 import type { TerminalSidebarEntry } from "@matrix-os/ui/terminal-status-sidebar";
 
@@ -58,38 +58,25 @@ export function TerminalPicker({ open, entries, onPick, onClose }: {
 }
 
 /** F2: a new name for the selected terminal. */
-export function RenameTerminalDialog({ target, onRename, onClose }: {
-  target: { key: string; name: string } | null;
-  onRename(key: string, name: string): void;
-  onClose(): void;
+/** Fallback for a terminal whose row is hidden by the rail, a fold, or a filter. */
+export function RenameTerminalDialog({ edit, change, finish }: {
+  edit: { key: string; value: string } | null;
+  change(value: string): void;
+  finish(save: boolean): void;
 }) {
   return (
-    <Dialog open={target !== null} onClose={onClose} aria-label="Rename terminal" style={{ maxWidth: 400 }}>
-      {target ? <RenameForm key={target.key} target={target} onRename={onRename} onClose={onClose} /> : null}
+    <Dialog open={edit !== null} onClose={() => finish(false)} aria-label="Rename terminal" style={{ maxWidth: 400 }}>
+      {edit ? (
+        <form key={edit.key} onSubmit={(event) => { event.preventDefault(); finish(true); }} className="flex flex-col gap-3">
+          <h2 className="text-[15px] font-semibold">Rename terminal</h2>
+          <Input aria-label="Terminal name" value={edit.value} maxLength={64} autoFocus onChange={(event) => change(event.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => finish(false)}>Cancel</Button>
+            <Button type="submit" size="sm">Rename</Button>
+          </div>
+        </form>
+      ) : null}
     </Dialog>
-  );
-}
-
-function RenameForm({ target, onRename, onClose }: {
-  target: { key: string; name: string }; onRename(key: string, name: string): void; onClose(): void;
-}) {
-  // react-doctor-disable-next-line react-doctor/no-derived-useState -- the form mounts fresh for each rename; the name only seeds the draft
-  const [draft, setDraft] = useState(target.name);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const name = draft.trim().slice(0, 64);
-    if (name && name !== target.name) onRename(target.key, name);
-    onClose();
-  };
-  return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
-      <h2 className="text-[15px] font-semibold">Rename terminal</h2>
-      <Input aria-label="Terminal name" value={draft} maxLength={64} autoFocus onChange={(event) => setDraft(event.target.value)} />
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        <Button type="submit" size="sm">Rename</Button>
-      </div>
-    </form>
   );
 }
 

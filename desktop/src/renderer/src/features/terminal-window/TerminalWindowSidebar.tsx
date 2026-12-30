@@ -6,7 +6,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ListTree, PanelLeftOpen, Plus, Rows3, SearchX, Settings, X } from "lucide-react";
 import {
-  TerminalSidebarList, TerminalStatusSidebar, type TerminalSidebarRow, type TerminalSidebarView,
+  TerminalSidebarList, TerminalStatusSidebar, type TerminalSidebarRow, type TerminalSidebarView, type TerminalStatusSidebarProps,
 } from "@matrix-os/ui/terminal-status-sidebar";
 import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { NewLocalTerminalMenu } from "./LocalTerminalActions";
@@ -85,6 +85,7 @@ export interface TerminalWindowSidebarProps {
   /** Terminals pinned to the top of the agents list. */
   pinned: readonly string[];
   onTogglePin(key: string): void;
+  rename?: TerminalStatusSidebarProps["rename"];
   /** A row's close: ends the terminal, asking first while a program runs. */
   onCloseTerminal(key: string): void;
   /** Opens Add machine… (an ssh machine for this device's core). */
@@ -353,7 +354,7 @@ export function TerminalWindowSidebar(props: TerminalWindowSidebarProps) {
           ? <p className="px-2 py-1 text-[12px]" style={secondaryText}>{props.filter ? "No terminals here yet." : "No terminals yet. Start one with + next to a machine."}</p>
           : <TerminalStatusSidebar rows={rows} view={props.view} selectedKey={props.selectedKey} onSelect={props.onSelect}
               folded={props.folded} onToggleFold={props.onToggleFold} now={props.now}
-              pinned={props.pinned} onTogglePin={props.onTogglePin} onClose={props.onCloseTerminal} onOpenInTab={props.onOpenInTab}
+              pinned={props.pinned} onTogglePin={props.onTogglePin} onClose={props.onCloseTerminal} onOpenInTab={props.onOpenInTab} rename={props.rename}
               oneMachine={props.filter !== null} />}
         {props.notices ?? null}
       </div>
