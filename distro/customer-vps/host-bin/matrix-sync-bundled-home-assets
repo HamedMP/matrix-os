@@ -60,6 +60,8 @@ const userOwnedFiles = new Set([
   "system/user.md",
 ]);
 const userOwnedPrefixes = [
+  // Blackboard space and views mirror (spec 2797): owner data, never template-managed.
+  "shell/",
   "system/conversations/",
   "system/layouts/",
   "system/logs/",

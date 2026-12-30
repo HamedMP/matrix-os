@@ -14,6 +14,7 @@ const DEFAULT_PROTECTED_PATHS = [
   "/home/matrix/home/system/icons/",
   "/home/matrix/home/conversations/",
   "/home/matrix/home/memory/",
+  "/home/matrix/home/shell/",
 ];
 
 function toManifestPath(root, path) {
