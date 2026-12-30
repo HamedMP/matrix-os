@@ -8,7 +8,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BLACKBOARD_PRESETS } from "@matrix-os/brand/themes/blackboard/index";
-import { BlockThemeProvider, BlockView, BUILT_IN_BLOCKS, type BlockStatus } from "../../../packages/blocks/src/index";
+import { BLOCK_SAMPLES, BlockThemeProvider, BlockView, BUILT_IN_BLOCKS, type BlockStatus } from "../../../packages/blocks/src/index";
 
 afterEach(cleanup);
 
@@ -16,25 +16,12 @@ const PHONE = 375;
 const DATA_BLOCKS = BUILT_IN_BLOCKS.filter((block) => Object.keys(block.manifest.binds).length > 0);
 const STATES: BlockStatus[] = ["loading", "empty", "error"];
 
-const SAMPLE: Record<string, Record<string, unknown>> = {
-  stat: { value: 1280 },
-  "stat.trend": { value: 30, series: [{ date: "2026-12-01", value: 24 }, { date: "2026-12-03", value: 6 }] },
-  list: { rows: [{ id: "a", title: "Ship blocks", subtitle: "Today" }] },
-  table: { rows: [{ id: "a", merchant: "Cafe", amount: 4 }] },
-  feed: { rows: [{ id: "a", title: "Deploy finished", body: "All green", at: "2026-12-03T10:00:00Z" }] },
-  keyvalue: { record: { plan: "Pro", seats: 3 } },
-  badge: { status: "needs-you" },
-  text: { text: "Hello" },
-};
-
-const PROPS: Record<string, Record<string, unknown>> = {
-  list: { primary: "title", secondary: "subtitle" },
-  table: { columns: [{ field: "merchant", label: "Merchant" }, { field: "amount", label: "Amount", align: "end" }] },
-  feed: { title: "title", body: "body", time: "at" },
-  keyvalue: { fields: [{ field: "plan", label: "Plan" }, { field: "seats", label: "Seats" }] },
-  stat: { label: "Revenue" },
-  "stat.trend": { label: "Spent" },
-};
+const SAMPLE: Record<string, Record<string, unknown>> = Object.fromEntries(
+  Object.entries(BLOCK_SAMPLES).map(([type, sample]) => [type, sample.data]),
+);
+const PROPS: Record<string, Record<string, unknown>> = Object.fromEntries(
+  Object.entries(BLOCK_SAMPLES).map(([type, sample]) => [type, sample.props]),
+);
 
 function renderBlock(type: string, status: BlockStatus, options: { width?: number; preset?: (typeof BLACKBOARD_PRESETS)[number]; onEvent?: (event: string, payload: unknown) => void; interactive?: boolean } = {}) {
   const block = BUILT_IN_BLOCKS.find((candidate) => candidate.manifest.type === type)!;
@@ -102,6 +89,10 @@ describe("ready blocks", () => {
       />,
     );
     expect(container.textContent).toContain("€30.00");
+  });
+
+  it("has a gallery sample for every built-in block", () => {
+    expect(Object.keys(BLOCK_SAMPLES).sort()).toEqual(BUILT_IN_BLOCKS.map((block) => block.manifest.type).sort());
   });
 
   it("uses real labelled buttons with 44 px targets for selectable rows", () => {
