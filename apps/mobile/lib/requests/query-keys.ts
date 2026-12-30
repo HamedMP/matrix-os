@@ -7,7 +7,7 @@ export const mobileQueryKeys = {
     userId,
     computerKey,
   ] as const,
-  // The two keys below extend `canonicalChats`, so refreshing the chat list
+  // The three keys below extend `canonicalChats`, so refreshing the chat list
   // (a sent message, a chat event) marks them stale along with it.
   canonicalChatsOlder: (userId: string, computerKey: string) => [
     "mobile",
@@ -24,6 +24,15 @@ export const mobileQueryKeys = {
     "project",
     projectId,
   ] as const,
+  /** `query` is the search text, or empty for every archived chat. */
+  archivedChats: (userId: string, computerKey: string, query: string) => [
+    "mobile",
+    "chats",
+    userId,
+    computerKey,
+    "archived",
+    query,
+  ] as const,
   canonicalChatDetail: (userId: string, computerKey: string, chatId: string) => [
     "mobile",
     "chats",
@@ -32,6 +41,8 @@ export const mobileQueryKeys = {
     computerKey,
     chatId,
   ] as const,
+  /** The start every `chatSearch` key shares, for changing a chat in all of them. */
+  chatSearches: (userId: string, computerKey: string) => ["mobile", "chats", "search", userId, computerKey] as const,
   /** `scope` is a project id, "global" for chats in no project, or "all". */
   chatSearch: (userId: string, computerKey: string, scope: string, query: string) => [
     "mobile",

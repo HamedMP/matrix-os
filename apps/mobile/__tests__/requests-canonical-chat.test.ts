@@ -94,7 +94,7 @@ describe("chat list requests", () => {
 
     await expect(fetchChats(token, gatewayUrl)).resolves.toEqual(page);
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://app.matrix-os.com/vm/alice/api/chats?limit=100&readStateVersion=1",
+      "https://app.matrix-os.com/vm/alice/api/chats?lifecycle=active&limit=100&readStateVersion=1",
       expect.objectContaining({
         headers: { Authorization: "Bearer clerk-token" },
         signal: expect.any(AbortSignal),
@@ -144,7 +144,7 @@ describe("chat list requests", () => {
 
     const url = requestedUrl(fetchMock);
     expect(url.pathname).toBe("/vm/alice/api/chats");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: "100", readStateVersion: "1", cursor });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ lifecycle: "active", limit: "100", readStateVersion: "1", cursor });
   });
 
   it("keeps what the server sends for a list row: preview, attention, read state and project", async () => {
@@ -206,11 +206,13 @@ describe("chat list requests", () => {
     await fetchProjectChats(token, gatewayUrl, projectId, { cursor, limit: 25 });
 
     expect(Object.fromEntries(requestedUrl(fetchMock, 0).searchParams)).toEqual({
+      lifecycle: "active",
       limit: "100",
       readStateVersion: "1",
       projectId,
     });
     expect(Object.fromEntries(requestedUrl(fetchMock, 1).searchParams)).toEqual({
+      lifecycle: "active",
       limit: "25",
       readStateVersion: "1",
       projectId,
@@ -264,6 +266,7 @@ describe("searchChats", () => {
     const url = requestedUrl(fetchMock);
     expect(url.pathname).toBe("/vm/alice/api/chats/search");
     expect(Object.fromEntries(url.searchParams)).toEqual({
+      lifecycle: "active",
       query: "lisbon trip",
       limit: "50",
       readStateVersion: "1",
@@ -281,12 +284,14 @@ describe("searchChats", () => {
     await searchChats(token, gatewayUrl, "lisbon", { projectId });
 
     expect(Object.fromEntries(requestedUrl(fetchMock, 0).searchParams)).toEqual({
+      lifecycle: "active",
       query: "lisbon",
       limit: "10",
       readStateVersion: "1",
       scope: "global",
     });
     expect(Object.fromEntries(requestedUrl(fetchMock, 1).searchParams)).toEqual({
+      lifecycle: "active",
       query: "lisbon",
       limit: "50",
       readStateVersion: "1",

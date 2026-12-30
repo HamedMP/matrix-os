@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef } from "react";
 import { useAuth } from "@clerk/clerk-expo";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { withPendingChanges } from "@/lib/chat-changes";
 import { MAX_OLDER_CHAT_PAGES, mergeChatPages } from "@/lib/chat-pages";
+import { usePendingChatChanges } from "@/lib/queries/use-chat-changes";
 import { fetchActiveComputer, fetchChats, mobileQueryKeys } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 
@@ -147,7 +149,7 @@ export function useCanonicalChatPages() {
     // once a read that was in the way has ended.
   }, [olderLoaded, firstReadAt, olderFirstReadAt, olderFetching, olderSettledAt, refetchOlder, queryClient, olderQueryKey]);
 
-  const chats = useMemo(
+  const loadedChats = useMemo(
     () => olderPages ? mergeChatPages([firstItems, ...olderPages.map((page) => page.items)]) : firstItems,
     [firstItems, olderPages],
   );
@@ -155,6 +157,11 @@ export function useCanonicalChatPages() {
   const moreOnServer = olderPages ? older.hasNextPage : Boolean(firstCursor);
   const hasMore = moreOnServer && !atPageLimit;
   const fetchNextPage = older.fetchNextPage;
+  const pending = usePendingChatChanges(first.userId, first.computerKey);
+  const chats = useMemo(
+    () => withPendingChanges(loadedChats, pending, { archived: false, insert: moreOnServer ? "between" : "anywhere" }),
+    [loadedChats, pending, moreOnServer],
+  );
 
   return {
     computer,

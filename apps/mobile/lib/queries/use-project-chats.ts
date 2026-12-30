@@ -2,8 +2,10 @@ import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { useMemo } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
+import { withPendingChanges } from "@/lib/chat-changes";
 import { MAX_OLDER_CHAT_PAGES, mergeChatPages } from "@/lib/chat-pages";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
+import { usePendingChatChanges } from "@/lib/queries/use-chat-changes";
 import { fetchProjectChats, mobileQueryKeys } from "@/lib/requests";
 
 const EMPTY_CHATS: CanonicalChatRecord[] = [];
@@ -32,10 +34,14 @@ export function useProjectChats(projectId: string | null) {
     getNextPageParam: (last) => last.nextCursor,
   });
   const pages = query.data?.pages;
-  const chats = useMemo(
-    () => pages ? mergeChatPages(pages.map((page) => page.items)) : EMPTY_CHATS,
-    [pages],
-  );
+  const pending = usePendingChatChanges(gateway.userId, gateway.computerKey);
+  const moreOnServer = query.hasNextPage;
+  const chats = useMemo(() => {
+    if (!pages) return EMPTY_CHATS;
+    return withPendingChanges(mergeChatPages(pages.map((page) => page.items)), pending, {
+      archived: false, projectId: projectId ?? undefined, insert: moreOnServer ? "between" : "anywhere",
+    });
+  }, [pages, pending, projectId, moreOnServer]);
   const atPageLimit = (pages?.length ?? 0) >= MAX_PROJECT_CHAT_PAGES;
   const hasMore = query.hasNextPage && !atPageLimit;
   const fetchNextPage = query.fetchNextPage;
