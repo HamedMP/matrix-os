@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 import FilesRoute from "../app/(drawer)/(tabs)/(apps)/files";
 import { ToastHost } from "../components/ui/Toast";
+import { AccountToastsProvider } from "../lib/account-toasts";
 import { mobileQueryKeys } from "../lib/requests";
 
 import { fileComputer } from "./file-computer-test-utils";
@@ -36,12 +37,12 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  await computer.dispose();
   await disposeTestQueryClient(client);
-  computer.dispose();
 });
 
 async function openFiles() {
-  render(<QueryClientProvider client={client}><FilesRoute /><ToastHost wakeSource={null} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AccountToastsProvider><FilesRoute /></AccountToastsProvider><ToastHost wakeSource={null} /></QueryClientProvider>);
   await screen.findByLabelText("Open projects folder");
 }
 

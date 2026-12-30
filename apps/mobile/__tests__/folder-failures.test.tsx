@@ -32,8 +32,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  await computer.dispose();
   await disposeTestQueryClient(client);
-  computer.dispose();
 });
 
 function open(...segments: string[]) {

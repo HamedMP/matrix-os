@@ -15,6 +15,8 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
+jest.mock("@/lib/queries/use-file-changes", () => ({ useFileChanges: () => ({}) }));
+jest.mock("@/lib/account-toasts", () => ({ useAccountToasts: () => ({ scope: "user_a alice:primary" }) }));
 jest.mock("@/lib/queries/use-computer-directory", () => ({
   useComputerDirectory: (...args: unknown[]) => mockUseComputerDirectory(...args),
 }));

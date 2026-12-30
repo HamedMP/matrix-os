@@ -144,6 +144,18 @@ export function locateFile(file: ComputerFile, projects: readonly ProjectSummary
   return { kind: "project", projectId: project.slug, ...(worktreeId ? { worktreeId } : {}), path };
 }
 
+/**
+ * Whether a file or folder in the home may be renamed or moved to the Trash:
+ * not what the computer keeps for itself. The same as Desktop's rule; the
+ * gateway has the last word.
+ */
+export function canChangeFile(path: string): boolean {
+  if (!path || path.length > 4_096 || /[\\\u0000-\u001f\u007f]|\/\//.test(path)) return false;
+  const [top = "", second = ""] = path.split("/");
+  if (top.startsWith(".") || top === "system" || top === "agents" || path === "data") return false;
+  return top !== "data" || (second !== "browser-profiles" && second !== "app-gallery-staging");
+}
+
 export function fileName(path: string): string {
   return path.split("/").at(-1) ?? path;
 }

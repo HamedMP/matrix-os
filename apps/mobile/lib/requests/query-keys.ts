@@ -99,11 +99,9 @@ export const mobileQueryKeys = {
     computerKey,
     agentIds,
   ] as const,
+  fileLists: (userId: string, computerKey: string) => ["mobile", "files", userId, computerKey] as const,
   files: (userId: string, computerKey: string, path: string) => [
-    "mobile",
-    "files",
-    userId,
-    computerKey,
+    ...mobileQueryKeys.fileLists(userId, computerKey),
     path,
   ] as const,
   fileSearches: (userId: string, computerKey: string) => ["mobile", "files", "search", userId, computerKey] as const,
@@ -112,13 +110,10 @@ export const mobileQueryKeys = {
     query,
     limit,
   ] as const,
+  filePreviews: (userId: string, computerKey: string) => ["mobile", "files", "preview", userId, computerKey] as const,
   /** `place` is null until the file's project is known. */
   filePreview: (userId: string, computerKey: string, place: FilePlace | null) => [
-    "mobile",
-    "files",
-    "preview",
-    userId,
-    computerKey,
+    ...mobileQueryKeys.filePreviews(userId, computerKey),
     place,
   ] as const,
   computerPhoto: (userId: string, computerKey: string, path: string) => [
