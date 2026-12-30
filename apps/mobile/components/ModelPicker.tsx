@@ -5,12 +5,14 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
   chosenSelection,
+  matrixAiStarting,
   modelEngines,
   modelKey,
   modelNotices,
   modelTrigger,
   selectionCanBeChosen,
 } from "@/components/chat/model-choices";
+import { ModelReadiness, type ModelWait } from "@/components/chat/ModelReadiness";
 import { modelOptionGroups, selectionKeepingOptions, selectionWithOption } from "@/components/chat/model-options";
 import { permissionModeChoices } from "@/components/chat/permission-modes";
 import { ModelSheet, type ModelSheetProps } from "@/components/chat/ModelSheet";
@@ -28,11 +30,17 @@ export function ModelPicker({
   selection,
   onSelectionChange,
   catalogLoading = false,
+  catalogUnread = false,
+  onRecheck,
   permissionMode = null,
   onPermissionModeChange,
 }: {
   catalog: CanonicalProviderCatalog | null;
   catalogLoading?: boolean;
+  /** Reading the catalog failed and there is none on hand. */
+  catalogUnread?: boolean;
+  /** Reads the catalog again. Used by itself while nothing can be chosen yet. */
+  onRecheck: () => Promise<unknown>;
   selection: CanonicalChatModelSelection | null;
   onSelectionChange: (selection: CanonicalChatModelSelection) => void;
   /** The permission mode the next message is sent with. */
@@ -47,7 +55,10 @@ export function ModelPicker({
   // one, so every opening starts on the selection's engine. Between openings
   // it stays, drawn as it was, while the sheet slides away.
   const [sheet, setSheet] = useState({ open: false, openings: 0 });
-  const trigger = modelTrigger(catalog, selection, catalogLoading);
+  const wait: ModelWait | null = catalogUnread ? "unread" : matrixAiStarting(catalog, selection) ? "starting" : null;
+  // The checks made while waiting would make the button flicker.
+  const showsLoading = catalogLoading && !wait;
+  const trigger = modelTrigger(catalog, selection, showsLoading);
   const notices = modelNotices(catalog, selection, catalogLoading);
   const optionGroups = modelOptionGroups(catalog, selection);
   const permissionModes = onPermissionModeChange ? permissionModeChoices(catalog, selection, permissionMode) : [];
@@ -97,7 +108,7 @@ export function ModelPicker({
       <ModelTrigger
         provider={trigger.provider}
         label={trigger.label}
-        loading={catalogLoading}
+        loading={showsLoading}
         disabled={!trigger.canChoose}
         maxLabelWidth={maxLabelWidth}
         onPress={() => setSheet((current) => ({ open: true, openings: current.openings + 1 }))}
@@ -108,7 +119,8 @@ export function ModelPicker({
         </Text>
       ))}
       {notices.reserved.length > 0 ? <Text style={styles.note}>Your credit is reserved while usage is confirmed.</Text> : null}
-      {notices.recovery ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
+      {wait ? <ModelReadiness wait={wait} onCheck={onRecheck} /> : null}
+      {notices.recovery && !wait ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
       {/* Expo's full snap point fills the Android viewport. A tall, auto-sized sheet
           can draw its expanded content without receiving touches. */}
       <Sheet

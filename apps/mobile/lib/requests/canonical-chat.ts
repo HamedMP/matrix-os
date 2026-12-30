@@ -17,6 +17,7 @@ import {
   CanonicalProviderCatalogSchema,
   CanonicalRetryChatTurnRequestSchema,
   CanonicalUpdateChatReadStateRequestSchema,
+  FUNDED_AI_READINESS_TIMEOUTS,
   type CanonicalChatDetailResponse,
   type CanonicalChatListResponse,
   type CanonicalChatRecord,
@@ -401,6 +402,10 @@ export function fetchChatProviderCatalog(
     token: clerkToken,
     schema: CanonicalProviderCatalogSchema,
     errorMessage: PROVIDER_CATALOG_ERROR,
+    // A computer that is still installing its agents can need half a minute to
+    // list their models. This outlasts the platform's own 30 second limit: giving
+    // up first would leave the computer working on this read next to the next one.
+    timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
   });
 }
 

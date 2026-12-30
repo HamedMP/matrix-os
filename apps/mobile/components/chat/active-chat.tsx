@@ -100,7 +100,9 @@ function useActiveChatState() {
   const { chats } = useCanonicalChats();
   const gatewayUrl = computer ? `${HOSTED_GATEWAY_URL}${computer.gatewayPath}` : null;
   const botChat = useBotChat(activeChatId, gatewayUrl);
-  const { catalog, isPending: catalogPending, isFetching: catalogFetching } = useChatProviderCatalog();
+  const {
+    catalog, isPending: catalogPending, isFetching: catalogFetching, isUnread: catalogUnread, recheck: recheckCatalog,
+  } = useChatProviderCatalog();
   const remembered = useRememberedComposerChoice(composerChoiceScope(userId, computer));
 
   // An agent's chat is read and answered in the Agents tab. One opened here
@@ -169,6 +171,8 @@ function useActiveChatState() {
     chats,
     gatewayUrl,
     catalog,
+    catalogUnread,
+    recheckCatalog,
     directBot,
     /** The person's own chat, not one of an agent's: it is managed here. */
     ownChat: botChat.resolved && !directBot,

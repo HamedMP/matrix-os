@@ -1,6 +1,7 @@
 import {
   MATRIX_ENGINE_ID,
   chosenSelection,
+  matrixAiStarting,
   modelEngines,
   modelKey,
   modelNotices,
@@ -68,6 +69,38 @@ describe("policy-discovered Matrix AI choices during a readiness outage", () => 
       expect(chosenSelection(catalog, modelKey(GLM.instanceId, GLM.model))).toBeNull();
     },
   );
+});
+
+describe("whether Matrix AI is still starting", () => {
+  const starting = (overrides: Partial<ReturnType<typeof matrixInstance>> = {}) => matrixInstance([], {
+    availability: "unavailable", connectionState: "unavailable", unavailabilityReason: "runtime_unavailable", ...overrides,
+  });
+
+  it("is when the computer lists it with nothing to choose and gives no reason that waiting cannot end", () => {
+    expect(matrixAiStarting(catalogOf(starting()), null)).toBe(true);
+    // The computer's own services for it have not started, whatever its funding says.
+    expect(matrixAiStarting(catalogOf(starting({ connectionState: "ready", unavailabilityReason: "runtime_not_runnable" })), null)).toBe(true);
+    expect(matrixAiStarting(catalogOf(starting()), GLM)).toBe(true);
+    expect(matrixAiStarting(catalogOf(starting(), codexInstance([], { availability: "setup_required" })), null)).toBe(true);
+  });
+
+  it.each(["credit_required", "credit_reserved", "budget_exceeded"] as const)("is not when its credit says %s", (connectionState) => {
+    expect(matrixAiStarting(catalogOf(starting({ connectionState })), null)).toBe(false);
+    expect(matrixAiStarting(catalogOf(starting({ connectionState, unavailabilityReason: "runtime_not_runnable" })), null)).toBe(false);
+  });
+
+  it.each(["disabled_in_settings", "settings_unavailable", "authentication_required"] as const)("is not when it is %s", (unavailabilityReason) => {
+    expect(matrixAiStarting(catalogOf(starting({ unavailabilityReason })), null)).toBe(false);
+  });
+
+  it("is not while there is a model to choose, a signed-out agent is the saved choice, or nothing is known", () => {
+    expect(matrixAiStarting(catalogOf(starting(), codexInstance()), null)).toBe(false);
+    expect(matrixAiStarting(catalogOf(unavailableMatrixInstance()), null)).toBe(false);
+    expect(matrixAiStarting(catalogOf(matrixInstance()), null)).toBe(false);
+    expect(matrixAiStarting(catalogOf(starting(), codexInstance([], { availability: "auth_required" })), GPT)).toBe(false);
+    expect(matrixAiStarting(catalogOf(codexInstance([], { availability: "auth_required" })), null)).toBe(false);
+    expect(matrixAiStarting(null, null)).toBe(false);
+  });
 });
 
 describe("the engines of the model sheet", () => {

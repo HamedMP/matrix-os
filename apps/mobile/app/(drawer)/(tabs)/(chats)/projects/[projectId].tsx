@@ -40,7 +40,9 @@ export default function ProjectRoute() {
   const list = useProjectList();
   const rename = useRenameProject();
   const archive = useArchiveProject();
-  const { catalog, isPending: catalogPending, isFetching: catalogFetching } = useChatProviderCatalog();
+  const {
+    catalog, isPending: catalogPending, isFetching: catalogFetching, isUnread: catalogUnread, recheck: recheckCatalog,
+  } = useChatProviderCatalog();
   const gateway = useActiveGateway();
   const remembered = useRememberedComposerChoice(composerChoiceScope(gateway.userId, gateway.computer));
   const [page, setPage] = useState<ProjectOptionsPage | null>(null);
@@ -217,6 +219,8 @@ export default function ProjectRoute() {
             <ModelPicker
               catalog={catalog}
               catalogLoading={catalogPending || catalogFetching || (chosenModel === null && choiceUnknown)}
+              catalogUnread={catalogUnread}
+              onRecheck={recheckCatalog}
               selection={selection}
               onSelectionChange={(chosen) => {
                 setChosenModel(chosen);
