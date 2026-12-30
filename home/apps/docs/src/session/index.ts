@@ -56,7 +56,7 @@ export type { DocumentSessionOptions } from "./document-session";
 export { DEFAULT_UNDO_LIMIT, MERGE_WINDOW_MS } from "./history";
 export { DOCX_EXTENSION, copyPath, directoryOf, downloadName, fileName, isBridgePath, localFileName } from "./paths";
 export { DEFAULT_RECENT_LIMIT, RECENT_FILES_TABLE, RecentFilesStore } from "./recent-files";
-export type { RecentFile, RecentFilesDb, RecentFilesOptions } from "./recent-files";
+export type { RecentFile, RecentFilesDb, RecentFilesOptions, RecentMirrorKind } from "./recent-files";
 export { isBridgeFileError, sessionError, toSessionError } from "./errors";
 export type {
   AdoptOptions,

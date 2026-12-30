@@ -38,7 +38,9 @@ export interface SaveHost {
   markSaved(stateId: number, tracking: boolean): void;
   isDirty(): boolean;
   /** The document continues under a new path. */
-  pathBound(path: string): void;
+  pathBound(path: string, writtenAt: string): void;
+  /** A save (manual or autosave) wrote the document over its own path. */
+  savedInPlace?(path: string, writtenAt: string): void;
 }
 
 export interface SaveControllerOptions {
@@ -263,10 +265,11 @@ export class SaveController {
       saveStatus: "saved",
       saveError: null,
       conflict: null,
-      lastSavedAt: this.now().toISOString(),
+      lastSavedAt: result.modifiedAt,
       dirty: this.host.isDirty(),
     });
-    if (previousPath !== path) this.host.pathBound(path);
+    if (previousPath !== path) this.host.pathBound(path, result.modifiedAt);
+    else this.host.savedInPlace?.(path, result.modifiedAt);
     this.schedule();
     return saved;
   }

@@ -17,3 +17,14 @@
 .docs-compare__kind { font-weight: 600; margin-right: 4px; }
 .docs-compare__change[data-kind="insert"] .docs-compare__kind { color: var(--app-success); }
 .docs-compare__change[data-kind="delete"] .docs-compare__kind { color: var(--app-danger); }
+/* "Compare with" (spec 2788 OFF-2): sibling versions of the open document. */
+.docs-compare__with { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.docs-compare__subtitle { margin: 0; font-size: 12px; font-weight: 600; color: var(--app-muted-fg); }
+.docs-compare__siblings { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.docs-compare__sibling {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; border: 1px solid var(--oui-line);
+  border-radius: 8px; background: var(--app-card); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.docs-compare__sibling:hover:not(:disabled) { background: var(--oui-hover); }
+.docs-compare__sibling:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.docs-compare__sibling-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }

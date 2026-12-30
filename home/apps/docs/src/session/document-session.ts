@@ -38,6 +38,8 @@ import type {
 } from "./types";
 
 export const DEFAULT_AUTOSAVE_DELAY_MS = 1_000;
+/** A save in place reaches the office home at most this often per file (autosave runs every second). */
+export const SAVED_REPORT_INTERVAL_MS = 60_000;
 
 export interface DocumentSessionOptions {
   /** `window.MatrixOS.files`, or the part of it the session uses. */
@@ -118,7 +120,10 @@ export class DocumentSession {
           this.savedTracking = tracking;
         },
         isDirty: () => this.isDirty(),
-        pathBound: (path) => this.touchRecent(path),
+        // A save bound the document to a new path (Save as): the owner edited it.
+        pathBound: (path, writtenAt) => this.touchRecent(path, writtenAt),
+        // A save over its own path (manual or autosave): the home records the owner's edit, at most once a minute.
+        savedInPlace: (path, writtenAt) => this.recordSaved(path, writtenAt),
       },
     });
   }
@@ -218,6 +223,7 @@ export class DocumentSession {
     const token = await this.leaveCurrent(options);
     if (typeof token !== "number") return token;
     if (this.superseded(token)) return { status: "superseded" };
+    this.flushSavedReport();
     this.activate(doc, { path: null, name: options.name, version: null, dirty: options.dirty ?? true, source: "matrix" });
     return { status: "opened", path: null };
   }
@@ -227,6 +233,7 @@ export class DocumentSession {
     const token = await this.leaveCurrent(options);
     if (typeof token !== "number") return token;
     if (this.superseded(token)) return { status: "superseded" };
+    this.flushSavedReport();
     this.saver.cancel();
     this.documentToken++;
     this.doc = null;
@@ -238,6 +245,7 @@ export class DocumentSession {
 
   /** Stops timers and listeners. The session cannot be used afterwards. */
   dispose(): void {
+    this.flushSavedReport();
     this.disposed = true;
     this.loadToken++;
     this.documentToken++;
@@ -506,9 +514,41 @@ export class DocumentSession {
     if (doc !== null && doc.getTrackRevisions() !== this.store.state.tracking) doc.setTrackRevisions(this.store.state.tracking);
   }
 
-  private touchRecent(path: string): void {
+  /** Last save reported to the office home, so autosave does not write it every few seconds. */
+  private lastSavedReport: { path: string; at: number } | null = null;
+
+  /** A save inside the throttle window, sent when the window ends or the document is left. */
+  private pendingSavedReport: { path: string; writtenAt: string } | null = null;
+  private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private recordSaved(path: string, writtenAt: string): void {
+    if (this.recents === null) return;
+    const now = Date.now();
+    if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
+      // Coalesced, not dropped: the latest save still reaches the home.
+      this.pendingSavedReport = { path, writtenAt };
+      this.savedReportTimer ??= setTimeout(() => this.flushSavedReport(), SAVED_REPORT_INTERVAL_MS - (now - this.lastSavedReport.at));
+      return;
+    }
+    this.lastSavedReport = { path, at: now };
+    this.recents.saved(path, writtenAt);
+  }
+
+  /** Sends a coalesced save now (another document opens, the document closes, the session ends). */
+  private flushSavedReport(): void {
+    if (this.savedReportTimer !== null) clearTimeout(this.savedReportTimer);
+    this.savedReportTimer = null;
+    const pending = this.pendingSavedReport;
+    this.pendingSavedReport = null;
+    if (pending === null || this.recents === null) return;
+    this.lastSavedReport = { path: pending.path, at: Date.now() };
+    this.recents.saved(pending.path, pending.writtenAt);
+  }
+
+  private touchRecent(path: string, editedAt?: string): void {
+    this.flushSavedReport();
     if (this.recents === null) return;
     // The store logs and swallows its own failures.
-    void this.recents.touch({ path, name: fileName(path) });
+    void this.recents.touch({ path, name: fileName(path) }, { editedAt });
   }
 }

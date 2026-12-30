@@ -16,6 +16,9 @@
  * document is saved first, or the compare is `blocked`). UI: `../ui/compare`.
  */
 
-export { COMPARE_AUTHOR, MAX_COMPARE_BYTES, answerSubstantive, compareWithBytes, compareWithFile, comparisonName, kindCounts } from "./compare";
-export type { CompareDeps, CompareFailure, CompareFlowResult, KindCount, SubstantiveAnswer } from "./compare";
+export {
+  COMPARE_AUTHOR, MAX_COMPARE_BYTES, answerSubstantive, applyComparison, compareWithBytes, compareWithFile, comparisonName, kindCounts,
+  prepareComparison, prepareComparisonWithFile,
+} from "./compare";
+export type { CompareDeps, CompareFailure, CompareFlowResult, ComparePrepareResult, KindCount, PreparedComparison, SubstantiveAnswer } from "./compare";
 export type { CompareSummary } from "../../../_shared/office-engine/docx/index";
