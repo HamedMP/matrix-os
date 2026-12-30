@@ -1,0 +1,159 @@
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
+import {
+  BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
+  BrainWriteNoteRequestSchema, type BrainEvent, type BrainStatus,
+} from "@matrix-os/contracts/brain";
+import {
+  isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
+} from "../request-principal.js";
+import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
+import { BrainError, brainErrorResponse } from "./errors.js";
+import type { BrainEventBus } from "./events.js";
+import { isBrainEnabled, type BrainFlagReader } from "./flags.js";
+import { BrainNoteConflict, type VaultService } from "./vault-service.js";
+
+/** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
+export interface BrainRuntime {
+  vault: VaultService;
+  events: BrainEventBus;
+}
+
+export interface BrainRouteOptions {
+  runtime: () => BrainRuntime | null;
+  flags: BrainFlagReader;
+  /** Owners of this computer. Brain is the owner's; nobody else reaches it. */
+  ownerIds: readonly string[];
+  computerName: () => string;
+  principalConfig?: Partial<PrincipalRuntimeConfig>;
+  now?: () => Date;
+}
+
+const NOTE_PUT_LIMIT = Math.ceil(1.1 * 1024 * 1024);
+/** Frames waiting for a slow event-stream client before it is disconnected. */
+export const SSE_QUEUE_MAX_BYTES = 256 * 1024;
+const SMALL_LIMIT = 16 * 1024;
+const DELETE_LIMIT = 1024;
+
+const tooLarge = (c: Context) => c.json(brainErrorResponse("too_large").body, 413);
+
+export function createBrainRoutes(options: BrainRouteOptions): Hono {
+  const app = new Hono();
+  const now = options.now ?? (() => new Date());
+
+  app.onError((caught, c) => {
+    const error: unknown = caught;
+    if (isRequestPrincipalError(error)) {
+      const mapped = mapRequestPrincipalError(error, "Brain unavailable");
+      if (mapped.log) console.warn("[brain] principal initialization failed");
+      return c.json(mapped.body, mapped.status);
+    }
+    if (error instanceof BrainNoteConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
+    }
+    const code = error instanceof BrainError ? error.code
+      : error instanceof z.ZodError || error instanceof SyntaxError ? "invalid"
+        : error instanceof OwnerFileMutationBusyError || error instanceof OwnerFileLockBusyError ? "capacity" : "unavailable";
+    if (code === "unavailable") console.warn("[brain] request failed:", error instanceof Error ? error.name : typeof error);
+    const mapped = brainErrorResponse(code);
+    return c.json(mapped.body, mapped.status as 400);
+  });
+
+  // Gate, then identity, before any body is read.
+  app.use("*", async (c, next) => {
+    if (!isBrainEnabled(options.flags)) throw new BrainError("unavailable");
+    const principal = requireRequestPrincipal(c, options.principalConfig);
+    if (principal.source === "dev-default" || !options.ownerIds.includes(principal.userId)) throw new BrainError("forbidden");
+    await next();
+  });
+
+  const runtime = (): BrainRuntime => {
+    const started = options.runtime();
+    if (!started) throw new BrainError("unavailable");
+    return started;
+  };
+  const owner = (c: Context) => requireRequestPrincipal(c, options.principalConfig).userId;
+
+  app.get("/status", async (c) => {
+    const started = options.runtime();
+    const initialized = started ? await started.vault.isInitialized() : false;
+    const noteCount = started && initialized ? (await started.vault.walkNotes()).paths.length : 0;
+    const status: BrainStatus = {
+      enabled: true, state: started ? "ready" : "unavailable", computerName: options.computerName().slice(0, 120),
+      vaultPath: "~/brain", noteCount, initialized, checkedAt: now().toISOString(),
+    };
+    return c.json(status);
+  });
+
+  app.get("/vault/tree", async (c) => {
+    const query = BrainTreeQuerySchema.parse({ dir: c.req.query("dir") ?? "", cursor: c.req.query("cursor"), limit: c.req.query("limit") });
+    return c.json(await runtime().vault.tree(query.dir, query.cursor, query.limit));
+  });
+
+  app.get("/notes", async (c) => {
+    const path = BrainNotePathSchema.parse(c.req.query("path"));
+    return c.json(await runtime().vault.read(path));
+  });
+
+  app.put("/notes", bodyLimit({ maxSize: NOTE_PUT_LIMIT, onError: tooLarge }), async (c) => {
+    const input = BrainWriteNoteRequestSchema.parse(await c.req.json());
+    return c.json(await runtime().vault.write(input));
+  });
+
+  app.delete("/notes", bodyLimit({ maxSize: DELETE_LIMIT, onError: tooLarge }), async (c) => {
+    await c.req.arrayBuffer(); // Consume the bounded body even though DELETE ignores it.
+    const path = BrainNotePathSchema.parse(c.req.query("path"));
+    return c.json(await runtime().vault.remove(path));
+  });
+
+  app.post("/notes/restore", bodyLimit({ maxSize: SMALL_LIMIT, onError: tooLarge }), async (c) => {
+    const input = BrainRestoreNoteRequestSchema.parse(await c.req.json());
+    return c.json(await runtime().vault.restore(input));
+  });
+
+  app.get("/events", async (c) => {
+    const query = BrainEventsQuerySchema.parse({ after: c.req.query("after") });
+    const bus = runtime().events;
+    const encoder = new TextEncoder();
+    let unsubscribe: (() => void) | null = null;
+    let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+    let open = true;
+    const write = (event: string, data: string): boolean => {
+      if (!open || !controllerRef) return false;
+      // A client that stops reading without closing would queue frames forever: past the byte
+      // budget the stream is closed, and the client reconnects from its last cursor.
+      if ((controllerRef.desiredSize ?? 0) <= 0) { end(); return false; }
+      try {
+        controllerRef.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
+        return true;
+      } catch (error: unknown) {
+        if (!(error instanceof TypeError)) throw error;
+        open = false;
+        return false;
+      }
+    };
+    const end = () => {
+      if (!open) return;
+      open = false;
+      try { controllerRef?.close(); } catch (error: unknown) { if (!(error instanceof TypeError)) throw error; }
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) { controllerRef = controller; },
+      cancel() { open = false; unsubscribe?.(); },
+    }, new ByteLengthQueuingStrategy({ highWaterMark: SSE_QUEUE_MAX_BYTES }));
+    unsubscribe = await bus.subscribe(owner(c), query.after, {
+      event: (event: BrainEvent) => write("brain", JSON.stringify(event)),
+      heartbeat: (at) => write("heartbeat", at),
+      resyncRequired: () => { write("resync_required", "{}"); },
+      shutdown: () => { write("shutdown", "{}"); end(); },
+    });
+    c.req.raw.signal.addEventListener("abort", () => { open = false; unsubscribe?.(); }, { once: true });
+    write("heartbeat", now().toISOString());
+    return new Response(stream, {
+      headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" },
+    });
+  });
+
+  return app;
+}

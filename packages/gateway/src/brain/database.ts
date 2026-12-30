@@ -1,0 +1,76 @@
+import type { ColumnType, Generated } from "kysely";
+
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
+
+export interface BrainSchemaMigrationsTable {
+  id: string;
+  applied_at: Generated<Date>;
+}
+export interface BrainSettingsTable {
+  owner_id: string;
+  paused_at: Nullable<Date>;
+  ask_route: Nullable<unknown>;
+  revision: Generated<number>;
+  updated_at: Generated<Date>;
+}
+export interface BrainSourcesTable {
+  id: Generated<string>;
+  scope_kind: "personal" | "company";
+  scope_id: string;
+  kind: string;
+  connection_id: Nullable<string>;
+  consent: Generated<unknown>;
+  status: Generated<string>;
+  cursor: Nullable<string>;
+  last_sync_at: Nullable<Date>;
+  acl_status: Nullable<string>;
+  acl_synced_at: Nullable<Date>;
+  item_count: Generated<number>;
+  error_code: Nullable<string>;
+  owner_member_id: Nullable<string>;
+  forget_after: Nullable<Date>;
+  revision: Generated<number>;
+  created_at: Generated<Date>;
+}
+export interface BrainItemsTable {
+  id: Generated<string>;
+  source_id: string;
+  scope_id: string;
+  external_id: string;
+  kind: string;
+  title: string;
+  body: string;
+  path: Nullable<string>;
+  permalink: Nullable<string>;
+  computer_id: Nullable<string>;
+  occurred_at: Timestamp;
+  content_hash: string;
+  acl_principals: Generated<string[]>;
+  space_id: Nullable<string>;
+  google_origin: Generated<boolean>;
+  deleted_at: Nullable<Date>;
+  updated_at: Generated<Date>;
+}
+export interface BrainLinksTable {
+  from_item_id: string;
+  kind: "wikilink" | "mention" | "unlinked" | "derived";
+  to_target: string;
+  to_item_id: Nullable<string>;
+}
+export interface BrainEventsTable {
+  seq: Generated<string>;
+  owner_id: string;
+  type: string;
+  payload: unknown;
+  created_at: Generated<Date>;
+}
+
+export interface BrainDatabase {
+  brain_schema_migrations: BrainSchemaMigrationsTable;
+  brain_settings: BrainSettingsTable;
+  brain_sources: BrainSourcesTable;
+  brain_items: BrainItemsTable;
+  brain_links: BrainLinksTable;
+  brain_events: BrainEventsTable;
+}
