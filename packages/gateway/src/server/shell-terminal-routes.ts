@@ -25,6 +25,7 @@ import { createTerminalAgentRoutes } from "../terminal-agent/routes.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-routes.js";
 import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
+import { createTerminalDirectoryRoutes } from "../terminal-search/directory-routes.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -176,6 +177,17 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     runtime: terminalEngineRuntimeFromSocket(terminalWorkspaceRuntime),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
+  app.route("/api/terminal/directory", createTerminalDirectoryRoutes({
+    runtime: terminalWorkspaceRuntime,
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+    ...(chatRepository
+      ? {
+          listChatBoundRefs: (principal: RequestPrincipal, refKeys: readonly string[]) =>
+            chatRepository.listBoundTerminalSessionIds({ type: "personal", ownerId: principal.userId }, refKeys),
+        }
+      : {}),
   }));
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,

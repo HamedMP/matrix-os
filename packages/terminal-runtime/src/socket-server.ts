@@ -95,6 +95,8 @@ export interface TerminalRuntimeSocketServerOptions {
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
   engineStatus?: { status(): Promise<unknown> };
+  /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
+  directory?: { list(): Promise<unknown[]> };
   maxConnections?: number;
   idleTimeoutMs?: number;
 }
@@ -420,6 +422,7 @@ export class TerminalRuntimeSocketServer {
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
+      case "Directory": return (await this.options.directory?.list()) ?? [];
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
       case "CreateTab": return this.options.runtime.createTab(request.input.workspaceId, request.input);
