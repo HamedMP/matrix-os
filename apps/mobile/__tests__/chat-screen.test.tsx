@@ -1,6 +1,6 @@
 import React from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { FlatList, ScrollView, TextInput } from "react-native";
 
 import ChatScreenRoute from "../app/(drawer)/(tabs)/(chats)/index";
@@ -40,6 +40,7 @@ let mockDraftChatRequests = 0;
 let mockDetail: unknown;
 let mockChats: unknown[] = [];
 let mockApps: unknown[] = [];
+let mockHasComputer = true;
 let mockSendPending = false;
 let mockCancelPending = false;
 let mockKeyboardVisible = false;
@@ -65,7 +66,7 @@ jest.mock("@/lib/queries/use-queued-chats", () => (jest.requireActual("./queued-
 jest.mock("@/lib/queries/use-canonical-chat-detail", () => ({
   useCanonicalChatDetail: () => ({
     detail: mockDetail,
-    computer: { handle: "amin", runtimeSlot: "primary", gatewayPath: "/vm/amin" },
+    computer: mockHasComputer ? { handle: "amin", runtimeSlot: "primary", gatewayPath: "/vm/amin" } : null,
     refresh: jest.fn(),
     isError: mockChatReadFailed,
     reload: mockReloadChat,
@@ -76,6 +77,11 @@ jest.mock("@/lib/queries/use-canonical-chats", () => ({ useCanonicalChats: () =>
 jest.mock("@/lib/queries/use-matrix-credit-balance", () => ({
   useMatrixCreditBalance: () => ({ label: null, isPending: false, isError: false }),
 }));
+// What it says, and when, is covered in computer-notice.test.tsx.
+jest.mock("@/components/chat/ComputerNotice", () => {
+  const { Text } = jest.requireActual("react-native") as typeof import("react-native");
+  return { ComputerNotice: () => <Text testID="computer-notice" /> };
+});
 const mockMarkChatRead = jest.fn();
 jest.mock("@/lib/queries/use-mark-chat-read", () => ({
   useMarkChatRead: (...args: unknown[]) => mockMarkChatRead(...args),
@@ -174,6 +180,7 @@ afterEach(() => {
   mockDetail = undefined;
   mockChats = [];
   mockApps = [];
+  mockHasComputer = true;
   mockSendPending = false;
   mockCancelPending = false;
   mockKeyboardVisible = false;
@@ -190,6 +197,18 @@ afterEach(() => {
   mockRetryFailed = false;
   mockRetried = undefined;
   mockChatReadFailed = false;
+});
+
+describe("chat screen: no computer to send to", () => {
+  it("says so in the message box, and only then", () => {
+    const view = render(<ChatScreen />);
+    act(() => jest.runOnlyPendingTimers());
+    expect(screen.queryByTestId("computer-notice")).toBeNull();
+
+    mockHasComputer = false;
+    view.rerender(<ChatScreen />);
+    expect(within(screen.getByTestId("composer")).getByTestId("computer-notice")).toBeTruthy();
+  });
 });
 
 describe("chat screen: new chat", () => {

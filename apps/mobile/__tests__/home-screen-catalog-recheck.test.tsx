@@ -54,6 +54,8 @@ jest.mock("@/lib/queries/use-cancel-run", () => ({
 jest.mock("@/lib/queries/use-canonical-chats", () => ({
   useCanonicalChats: () => ({ chats: [] }),
 }));
+// What it says, and when, is covered in computer-notice.test.tsx.
+jest.mock("@/components/chat/ComputerNotice", () => ({ ComputerNotice: () => null }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 const catalog = { instances: [{
   id: "codex_default", driverKind: "codex", availability: "available", options: [],

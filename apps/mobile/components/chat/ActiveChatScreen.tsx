@@ -12,6 +12,7 @@ import { useOpenSidePanel } from "@/lib/use-shell-navigation";
 
 import { useActiveChat } from "./active-chat";
 import { ChatScreenView } from "./ChatScreenView";
+import { ComputerNotice } from "./ComputerNotice";
 import { chatLoadState, chatScreenTitle, composerPlaceholder } from "./chat-screen-state";
 import { chatQueueProps, composerInput } from "./chat-queue-props";
 import { CHAT_SUGGESTIONS } from "./chat-suggestions";
@@ -149,6 +150,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
         running: busy,
         onStop,
         speech,
+        notice: isConnected && !gatewayUrl ? <ComputerNotice /> : null,
         ...composerAddProps({
           catalog,
           selection,

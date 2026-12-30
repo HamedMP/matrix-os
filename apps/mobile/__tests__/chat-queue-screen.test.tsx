@@ -7,6 +7,8 @@ jest.mock("@expo/ui", () => (jest.requireActual("./agent-chat-route-test-utils")
 jest.mock("@clerk/clerk-expo", () => ({
   useAuth: () => ({ getToken: async () => "clerk-token", userId: "user_1", isLoaded: true, isSignedIn: true }),
 }));
+// What it says, and when, is covered in computer-notice.test.tsx.
+jest.mock("@/components/chat/ComputerNotice", () => ({ ComputerNotice: () => null }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), useIsFocused: () => false }));
 jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 62, right: 0, bottom: 34, left: 0 }) }));
 jest.mock("@/lib/use-keyboard-visible", () => ({ useKeyboardVisible: () => false }));
