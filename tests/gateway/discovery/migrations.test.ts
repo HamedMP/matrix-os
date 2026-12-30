@@ -12,7 +12,7 @@ describe("discovery migrations (owner Postgres)", () => {
     expect(await runDiscoveryMigrations(handle.db)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version));
     expect(await runDiscoveryMigrations(handle.db)).toEqual([]);
     const rows = await handle.db.selectFrom("discovery_schema_migrations").select("version").execute();
-    expect(rows.map((row) => row.version)).toEqual([1]);
+    expect(rows.map((row) => row.version)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version));
   });
 
   it("rolls a failing version back without recording it", async () => {
