@@ -31,3 +31,34 @@ export function swiftUiModifiersMock() {
     shapes: { rectangle: () => ({ type: "rectangle" }) },
   };
 }
+
+/** Android: Compose's dropdown menu, open only while `expanded`. */
+export function composeMenuMock() {
+  function DropdownMenu({ expanded, onDismissRequest, children }: { expanded?: boolean; onDismissRequest?: () => void; children: ReactNode }) {
+    return (
+      <View testID="android-menu" {...{ expanded }}>
+        {children}
+        {expanded ? <Pressable testID="android-menu-scrim" onPress={onDismissRequest} /> : null}
+      </View>
+    );
+  }
+  DropdownMenu.Trigger = ({ children }: { children: ReactNode }) => <View>{children}</View>;
+  DropdownMenu.Items = ({ children }: { children: ReactNode }) => <View testID="android-menu-items">{children}</View>;
+  function DropdownMenuItem({ onClick, enabled = true, elementColors, children }: { onClick?: () => void; enabled?: boolean; elementColors?: { textColor?: string }; children: ReactNode }) {
+    return (
+      <Pressable accessibilityRole="menuitem" disabled={!enabled} onPress={onClick} {...{ textColor: elementColors?.textColor }}>
+        {children}
+      </Pressable>
+    );
+  }
+  DropdownMenuItem.Text = ({ children }: { children: ReactNode }) => <>{children}</>;
+  const HorizontalDivider = () => <View testID="android-menu-divider" />;
+  return {
+    Host: ({ children }: { children: ReactNode }) => <View testID="compose-host">{children}</View>,
+    Box: ({ children }: { children?: ReactNode }) => <View>{children}</View>,
+    DropdownMenu,
+    DropdownMenuItem,
+    HorizontalDivider,
+    Text: ({ children }: { children: ReactNode }) => <Text>{children}</Text>,
+  };
+}

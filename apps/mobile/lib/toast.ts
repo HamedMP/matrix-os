@@ -13,10 +13,22 @@ export interface Toast {
   tone: ToastTone;
   /** Stays until dismissed with `dismissToast`; a temporary toast shown over it hides it only until that toast ends. */
   persistent: boolean;
+  /** How long it stays, fading in and out included, unless it is persistent. */
+  durationMs: number;
+  /** What a button at its end does, such as Undo. */
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  onPress: () => void;
 }
 
 export interface ShowToastOptions {
   persistent?: boolean;
+  /** `TOAST_DURATION_MS` when left out. A toast with a button needs longer. */
+  durationMs?: number;
+  action?: ToastAction;
 }
 
 /** How long a toast stays, fading in and out included. */
@@ -35,7 +47,7 @@ let listeners: readonly (() => void)[] = [];
 
 function publish(next: Toast | null) {
   if (expiry) clearTimeout(expiry);
-  expiry = next && !next.persistent ? setTimeout(() => dismissToast(next.id), TOAST_DURATION_MS) : null;
+  expiry = next && !next.persistent ? setTimeout(() => dismissToast(next.id), next.durationMs) : null;
   current = next;
   for (const listener of listeners) listener();
 }
@@ -62,7 +74,8 @@ const currentToast = () => current;
 export function showToast(message: string, tone: ToastTone = "success", options: ShowToastOptions = {}): number | null {
   if (listeners.length === 0) return null;
   lastId += 1;
-  const next: Toast = { id: lastId, message, tone, persistent: options.persistent === true };
+  const { persistent = false, durationMs = TOAST_DURATION_MS, action } = options;
+  const next: Toast = { id: lastId, message, tone, persistent, durationMs, ...(action ? { action } : {}) };
   if (next.persistent) pinned = next;
   publish(next);
   if (tone === "success") successHaptic();

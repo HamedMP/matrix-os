@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import * as Haptics from "expo-haptics";
-import { Modal } from "react-native";
+import { Modal, Platform, TextInput, type TextInputInstance } from "react-native";
 
 import { ConfirmDialog, type ConfirmDialogProps } from "../components/ui/ConfirmDialog";
 
@@ -105,5 +105,24 @@ describe("ConfirmDialog", () => {
     expect(onChangeText).toHaveBeenCalledWith("build-2");
     fireEvent(field, "submitEditing");
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens Android's keyboard once the dialog's own window takes input, not before", () => {
+    jest.useFakeTimers();
+    const os = jest.replaceProperty(Platform, "OS", "android");
+    try {
+      renderDialog({ field: { accessibilityLabel: "Chat name", value: "Ideas", onChangeText: jest.fn() } });
+      const input = screen.UNSAFE_getByType(TextInput);
+      const focus = jest.spyOn(input.instance as unknown as TextInputInstance, "focus");
+      expect(input.props.autoFocus).toBe(false);
+
+      act(() => { screen.UNSAFE_getByType(Modal).props.onShow(); });
+      expect(focus).not.toHaveBeenCalled();
+      act(() => { jest.advanceTimersByTime(100); });
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      os.restore();
+      jest.useRealTimers();
+    }
   });
 });

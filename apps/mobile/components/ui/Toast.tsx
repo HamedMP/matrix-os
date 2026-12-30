@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { RUNTIME_WAKE_MESSAGES } from "@matrix-os/contracts/runtime-lifecycle";
-import { AccessibilityInfo, Platform, Text, View } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
@@ -8,23 +8,26 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { runtimeWakeTracker, type RuntimeWakeTracker } from "@/lib/requests/http";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
-import { TOAST_DURATION_MS, dismissToast, showToast, useToast, type Toast } from "@/lib/toast";
+import { TOAST_DURATION_MS, dismissToast, showToast, useToast, type Toast, type ToastAction } from "@/lib/toast";
 
 import { Icon } from "./Icon";
 import { AlertIcon, CheckIcon, LoadingIcon } from "./icons";
+import { PRESSED_OPACITY } from "./pressable-state";
 
 /** How long a toast takes to fade in, and again to fade out before it ends. */
 export const TOAST_FADE_MS = 180;
 // How far it slides down as it appears, unless the person has asked for less motion.
 const TOAST_SLIDE = 8;
 const TOAST_ICON_SIZE = 16;
+// The button is drawn at its text's height; this brings what a finger can hit to 44.
+const ACTION_SLOP = { top: 12, bottom: 12, left: 8, right: 16 };
 const TOAST_ICONS = { success: CheckIcon, error: AlertIcon, progress: LoadingIcon } as const;
 // Between the status bar and the toast.
 const TOAST_GAP = 8;
 
 /**
  * Draws the toast from `showToast` near the top of the screen, over whatever
- * is there and without taking its taps. Mounted once, at the root, above the
+ * is there and without taking the taps around it. Mounted once, at the root, above the
  * tabs and the side panel.
  */
 export function ToastHost({ wakeSource = runtimeWakeTracker }: { wakeSource?: RuntimeWakeSource | null } = {}) {
@@ -105,7 +108,7 @@ function ToastPill({ toast }: { toast: Toast }) {
     // The toast itself ends in `lib/toast`; this only fades it out first.
     const fadeOut = setTimeout(() => {
       shown.set(withTiming(0, { duration: TOAST_FADE_MS }));
-    }, TOAST_DURATION_MS - TOAST_FADE_MS);
+    }, toast.durationMs - TOAST_FADE_MS);
     return () => clearTimeout(fadeOut);
   }, [shown, toast]);
 
@@ -126,8 +129,26 @@ function ToastPill({ toast }: { toast: Toast }) {
         color={theme.v2.colors.onControlPrimary}
         strokeWidth={2}
       />
-      <Text style={styles.text}>{toast.message}</Text>
+      <Text numberOfLines={toast.action ? 2 : undefined} style={styles.text}>{toast.message}</Text>
+      {toast.action ? <ToastButton id={toast.id} action={toast.action} /> : null}
     </Animated.View>
+  );
+}
+
+function ToastButton({ id, action }: { id: number; action: ToastAction }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={action.label}
+      hitSlop={ACTION_SLOP}
+      onPress={() => {
+        dismissToast(id);
+        action.onPress();
+      }}
+      style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+    >
+      <Text style={styles.actionText}>{action.label}</Text>
+    </Pressable>
   );
 }
 
@@ -154,5 +175,16 @@ const styles = StyleSheet.create((theme) => ({
     ...theme.v2.text.labelMedium,
     flexShrink: 1,
     color: theme.v2.colors.onControlPrimary,
+  },
+  action: {
+    flexShrink: 0,
+  },
+  actionText: {
+    ...theme.v2.text.labelMedium,
+    color: theme.v2.colors.onControlPrimary,
+    textDecorationLine: "underline",
+  },
+  pressed: {
+    opacity: PRESSED_OPACITY,
   },
 }));

@@ -33,12 +33,18 @@ export function swiftUiContextMenuModule() {
     },
     ContextMenu,
     // Hands its role on as a prop a test can read: "destructive" draws it in red.
-    Button: function Button({ label, systemImage, role, onPress }: { label: string; systemImage?: string; role?: string; onPress?: () => void }) {
+    Button: function Button({ label, systemImage, role, modifiers, onPress }: {
+      label: string; systemImage?: string; role?: string; modifiers?: { $type: string; disabled?: boolean }[]; onPress?: () => void;
+    }) {
+      const disabled = modifiers?.some((modifier) => modifier.$type === "disabled" && modifier.disabled !== false) ?? false;
       return (
-        <Pressable accessibilityRole="menuitem" accessibilityLabel={label} accessibilityHint={systemImage} onPress={onPress} {...{ menuRole: role }}>
+        <Pressable accessibilityRole="menuitem" accessibilityLabel={label} accessibilityHint={systemImage} disabled={disabled} onPress={onPress} {...{ menuRole: role }}>
           <Text>{label}</Text>
         </Pressable>
       );
+    },
+    Section: function Section({ title, children }: { title?: string; children: ReactNode }) {
+      return <View><Text>{title}</Text>{children}</View>;
     },
     // The system draws this row's label and opens its share sheet itself.
     ShareLink: function ShareLink({ item }: { item?: string }) {

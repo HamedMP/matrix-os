@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentProps, type ReactElement } from "react";
 import type { Button as SwiftUIButton } from "@expo/ui/swift-ui";
-import { Share, type PressableProps } from "react-native";
+import { Share, type AccessibilityActionEvent, type PressableProps } from "react-native";
 import * as Haptics from "expo-haptics";
 
 import { copyToClipboard } from "@/lib/copy-to-clipboard";
@@ -22,6 +22,8 @@ export interface ItemMenuAction {
   systemImage: NonNullable<ComponentProps<typeof SwiftUIButton>["systemImage"]>;
   /** Drawn in red, as an action that removes something. */
   destructive?: boolean;
+  /** Shown, but cannot be chosen now. */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -40,6 +42,8 @@ export interface ChatMenuTriggerProps {
   title: string;
   /** At least one. */
   actions: readonly ChatMenuAction[];
+  /** Says, inside the menu, why some of it cannot be chosen now. */
+  note?: string;
   /** Called as the menu opens. */
   onOpen: () => void;
   fit: ChatMenuFit;
@@ -64,6 +68,41 @@ interface MenuTarget {
 // The latest copy or share chosen from any chat menu. Only its result is
 // shown, so a slow earlier one cannot replace it.
 let latestAttempt = 0;
+
+/** What a person can do with a chat of theirs, beside copying its ID. */
+export interface ChatManageMenu {
+  actions: readonly ItemMenuAction[];
+  /** Why some of them cannot be chosen now. */
+  note?: string;
+}
+
+/** Desktop's order: what removes the chat comes last, after Copy chat ID. */
+export function withManageActions(actions: readonly ChatMenuAction[], manage: ChatManageMenu | undefined): readonly ChatMenuAction[] {
+  if (!manage) return actions;
+  const removes = (action: ItemMenuAction) => action.destructive === true;
+  return [...manage.actions.filter((action) => !removes(action)), ...actions, ...manage.actions.filter(removes)];
+}
+
+/** Tells a menu's actions apart. */
+export function chatMenuActionKey(action: ChatMenuAction): string {
+  return action.id === "item" ? action.key : action.id;
+}
+
+/**
+ * The menu's actions for a screen reader, which offers them on the row itself:
+ * VoiceOver and TalkBack users then need no long press. For the rows of items;
+ * a message keeps its menu alone.
+ */
+export function menuAccessibilityProps(actions: readonly ChatMenuAction[]) {
+  const offered = actions.filter((action) => action.id !== "item" || !action.disabled);
+  if (!offered.some((action) => action.id === "item")) return {};
+  return {
+    accessibilityActions: offered.map((action) => ({ name: chatMenuActionKey(action), label: action.label })),
+    onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
+      offered.find((action) => chatMenuActionKey(action) === nativeEvent.actionName)?.onSelect();
+    },
+  };
+}
 
 /** A light tap of feedback as the menu opens. */
 export function chatMenuOpenHaptic(): void {
