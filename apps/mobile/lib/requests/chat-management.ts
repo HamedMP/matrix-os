@@ -1,4 +1,5 @@
 import {
+  BotDirectChatResponseSchema,
   CanonicalChatApiCursorSchema,
   CanonicalChatIdSchema,
   CanonicalChatListResponseSchema,
@@ -28,13 +29,14 @@ const METADATA_HEADERS = { "X-Matrix-Chat-Metadata": "1" };
 const REFUSAL_STATUSES = [404, 409];
 
 /**
+ * - `agent`: the chat is an agent's own, which has to keep it.
  * - `busy`: a run is active, so the chat can be neither archived nor deleted.
  * - `conflict`: the chat changed since it was read.
  * - `not_found`: the person has no such chat; it was deleted elsewhere.
  * - `offline`: no usable answer came back, so whether it was done is not known.
  * - `unavailable`: anything else.
  */
-export type ChatChangeFailure = "busy" | "conflict" | "not_found" | "offline" | "unavailable";
+export type ChatChangeFailure = "agent" | "busy" | "conflict" | "not_found" | "offline" | "unavailable";
 
 /**
  * Why a change to a chat was not made. Never carries the server's words.
@@ -48,6 +50,7 @@ export class ChatChangeError extends Error {
 }
 
 const DeletionSchema = z.object({ chatId: CanonicalChatIdSchema, deletedAt: z.string().max(64) });
+const ChatAgentAnswerSchema = BotDirectChatResponseSchema.transform((answer) => answer.agentId);
 // Only the record is read, so nothing else in the detail can fail the read.
 const ChatRecordAnswerSchema = z.object({ record: CanonicalChatRecordSchema }).transform((detail) => detail.record);
 
@@ -98,6 +101,11 @@ export function fetchChatRecord(token: RequestToken, gatewayUrl: string, chatId:
   return requestChat({
     token, gatewayUrl, chatId, method: "GET", query: { limit: "1", ...READ_STATE }, input: NO_INPUT, schema: ChatRecordAnswerSchema,
   });
+}
+
+/** The agent whose own chat this is, or null for the person's. `not_found` on a computer from before agents. */
+export function fetchChatAgent(token: RequestToken, gatewayUrl: string, chatId: string): Promise<string | null> {
+  return requestChat({ token, gatewayUrl, chatId, path: "/bot", method: "GET", input: NO_INPUT, schema: ChatAgentAnswerSchema });
 }
 
 export function setChatPinned(token: RequestToken, gatewayUrl: string, chatId: string, pinned: boolean): Promise<CanonicalChatRecord> {

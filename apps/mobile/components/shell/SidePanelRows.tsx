@@ -4,6 +4,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 
 import { ChatContextMenu } from "@/components/ChatContextMenu";
+import { useManageChatMenu } from "@/components/chat-management/manage-menu";
 import {
   ChatIcon,
   ChevronRightIcon,
@@ -32,9 +33,11 @@ interface SidePanelChatRowProps {
 
 /**
  * One chat: its title, its status or else its last message, and its last
- * activity. A long press opens the chat menu.
+ * activity. A long press opens the chat menu, with what the person can do with it.
  */
 export function SidePanelChatRow({ record, now, onSelect }: SidePanelChatRowProps) {
+  const { theme } = useUnistyles();
+  const manageMenu = useManageChatMenu();
   const { chat } = record;
   const title = chat.title.trim() || "New chat";
   const preview = chat.lastMessagePreview?.replace(/\s+/g, " ").trim() || undefined;
@@ -42,7 +45,12 @@ export function SidePanelChatRow({ record, now, onSelect }: SidePanelChatRowProp
   const status = chatStatus(record);
 
   return (
-    <ChatContextMenu chatId={chat.id}>
+    <ChatContextMenu
+      chatId={chat.id}
+      manage={manageMenu(record)}
+      backgroundColor={theme.v2.colors.background}
+      cornerRadius={theme.v2.radius.card}
+    >
       <ItemRow
         testID={`side-panel-chat-${chat.id}`}
         density="compact"

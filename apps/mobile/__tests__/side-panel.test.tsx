@@ -7,7 +7,7 @@ import { SidePanel } from "../components/shell/SidePanel";
 import { Icon } from "../components/ui/Icon";
 import { ChevronRightIcon, FolderIcon, NewChatIcon } from "../components/ui/icons";
 
-import { C2_CHATS, chatRecord, renderPanel } from "./side-panel-test-utils";
+import { C2_CHATS, chatRecord, chatRows, renderPanel } from "./side-panel-test-utils";
 import { flat, pressedStyle } from "./ui-test-utils";
 
 function buttonLabels() {
@@ -32,6 +32,7 @@ describe("SidePanel", () => {
             onSelectChat={jest.fn()}
             onOpenProjects={jest.fn()}
             onOpenShared={jest.fn()}
+            onOpenArchived={jest.fn()}
           />
         </SafeAreaInsetsContext.Provider>,
       );
@@ -216,6 +217,22 @@ describe("SidePanel", () => {
   });
 
   describe("groups", () => {
+    it("lists pinned chats first, under Pinned alone", () => {
+      renderPanel({ chats: [...C2_CHATS, chatRecord({ id: "chat-pinned", title: "Groceries", pinned: true })] });
+
+      const pinned = within(screen.getByTestId("side-panel-pinned-group"));
+      expect(pinned.getByRole("header", { name: "Pinned" })).toBeTruthy();
+      expect(pinned.getByText("Groceries")).toBeTruthy();
+      expect(screen.getAllByText("Groceries")).toHaveLength(1);
+      expect(chatRows()[0]).toBe("side-panel-chat-chat-pinned");
+    });
+
+    it("opens the archived chats from their own row", () => {
+      const props = renderPanel();
+      fireEvent.press(screen.getByRole("button", { name: "Archived chats" }));
+      expect(props.onOpenArchived).toHaveBeenCalledTimes(1);
+    });
+
     it("lists the chats that need the person under Needs you, with their count, and the rest under Recent", () => {
       renderPanel();
 
@@ -224,7 +241,7 @@ describe("SidePanel", () => {
       ]);
       expect(within(screen.getByTestId("side-panel-needs-you")).getByText("1")).toBeTruthy();
       expect(screen.getByLabelText("1 chat")).toBeTruthy();
-      expect(buttonLabels().slice(2)).toEqual([
+      expect(buttonLabels().slice(3)).toEqual([
         "Weekly report, Approval required, Approve before sending, 1h",
         "Sales prep this week, Both briefs are ready, Yesterday",
         "Q4 planning, Draft shared with the team, Mon",

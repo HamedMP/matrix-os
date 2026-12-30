@@ -1,7 +1,9 @@
 import type { ReactElement } from "react";
 import { FlatList, Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
+import { ChatContextMenu } from "@/components/ChatContextMenu";
+import type { ChatManageMenu } from "@/components/chat-menu-actions";
 import { SidePanelSkeletonRows } from "@/components/shell/SidePanelRows";
 import { Button, ChatIcon, EmptyState, IconTile, ItemRow, StatusDot } from "@/components/ui";
 import { withRefreshTap } from "@/lib/haptics";
@@ -24,6 +26,8 @@ export interface ProjectChatListProps {
   onRetry: () => void;
   onLoadMore: () => void;
   onOpenChat: (chatId: string) => void;
+  /** What a long press on the chat's row offers beside copying its ID. */
+  menuFor?: (chatId: string) => ChatManageMenu | undefined;
 }
 
 /** A project's chats, most recent first, a page at a time. */
@@ -39,7 +43,9 @@ export function ProjectChatList({
   onRetry,
   onLoadMore,
   onOpenChat,
+  menuFor,
 }: ProjectChatListProps) {
+  const { theme } = useUnistyles();
   const ready = state === "ready";
 
   // What stands in for the rows. A page can come back empty while the server
@@ -84,18 +90,25 @@ export function ProjectChatList({
       onEndReached={ready && hasMore && !loadingMore && !loadMoreFailed ? onLoadMore : undefined}
       onEndReachedThreshold={0.5}
       renderItem={({ item: row }) => (
-        <ItemRow
-          testID={`project-chat-${row.id}`}
-          accessibilityLabel={[row.title, row.status?.label, row.preview, row.time].filter(Boolean).join(", ")}
-          density="compact"
-          leading={<IconTile icon={ChatIcon} size={40} shape="circle" tone="subtle" />}
-          title={row.title}
-          metaAccessory={row.status ? <StatusDot testID="project-chat-status-dot" tone={row.status.tone} /> : undefined}
-          // As on Desktop, a chat's status takes the line under its title.
-          subtitle={row.status?.label ?? row.preview}
-          meta={row.time}
-          onPress={() => onOpenChat(row.id)}
-        />
+        <ChatContextMenu
+          chatId={row.id}
+          manage={menuFor?.(row.id)}
+          backgroundColor={theme.v2.colors.background}
+          cornerRadius={theme.v2.radius.card}
+        >
+          <ItemRow
+            testID={`project-chat-${row.id}`}
+            accessibilityLabel={[row.title, row.status?.label, row.preview, row.time].filter(Boolean).join(", ")}
+            density="compact"
+            leading={<IconTile icon={ChatIcon} size={40} shape="circle" tone="subtle" />}
+            title={row.title}
+            metaAccessory={row.status ? <StatusDot testID="project-chat-status-dot" tone={row.status.tone} /> : undefined}
+            // As on Desktop, a chat's status takes the line under its title.
+            subtitle={row.status?.label ?? row.preview}
+            meta={row.time}
+            onPress={() => onOpenChat(row.id)}
+          />
+        </ChatContextMenu>
       )}
       ListHeaderComponent={header}
       ListEmptyComponent={placeholder ?? undefined}

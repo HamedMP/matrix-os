@@ -194,6 +194,19 @@ describe("agent hooks", () => {
       await waitFor(() => expect(result.current.chats).toBe("chats v2"));
     });
 
+    it("reads the agents' chats again, so that a new one is not listed as the person's own", async () => {
+      mockEnsureAgentDirectChat.mockResolvedValue("chat_inbox");
+      const { result } = renderAgents();
+      await waitFor(() => expect(names(result)).toHaveLength(2));
+      const client = clients[clients.length - 1]!;
+      const statusesKey = mobileQueryKeys.agentStatuses("user_a", "alice:primary", "bot_inbox001!");
+      client.setQueryData(statusesKey, { bot_inbox001: { chatId: null } });
+
+      await act(async () => { await result.current.ensure.mutateAsync("bot_inbox001"); });
+
+      expect(client.getQueryState(statusesKey)?.isInvalidated).toBe(true);
+    });
+
     it("passes on why a chat could not be opened", async () => {
       mockEnsureAgentDirectChat.mockRejectedValue(new AgentRequestError("not_found"));
       const { result } = renderAgents();

@@ -55,6 +55,7 @@ function Harness({
       onSelectChat={jest.fn()}
       onOpenProjects={jest.fn()}
       onOpenShared={jest.fn()}
+      onOpenArchived={jest.fn()}
     />
   );
 }

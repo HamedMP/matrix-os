@@ -33,6 +33,19 @@ describe("chatNeedsUser", () => {
 });
 
 describe("groupSidePanelChats", () => {
+  it("keeps a pinned chat under Pinned alone, also while it needs the person", () => {
+    const groups = groupSidePanelChats([
+      chatRecord({ id: "a" }),
+      chatRecord({ id: "b", pinned: true, attention: "input_required" }),
+      chatRecord({ id: "c", attention: "input_required" }),
+      chatRecord({ id: "d", pinned: true }),
+    ]);
+
+    expect(ids(groups.pinned)).toEqual(["b", "d"]);
+    expect(ids(groups.needsYou)).toEqual(["c"]);
+    expect(ids(groups.recent)).toEqual(["a"]);
+  });
+
   it("puts the chats that need the person first and leaves the rest as recent, both in the order given", () => {
     const chats = [
       chatRecord({ id: "a" }),
@@ -54,8 +67,8 @@ describe("groupSidePanelChats", () => {
     expect(ids(groups.recent)).toEqual(["chat-sales", "chat-q4"]);
   });
 
-  it("has two empty groups for no chats", () => {
-    expect(groupSidePanelChats([])).toEqual({ needsYou: [], recent: [] });
+  it("has empty groups for no chats", () => {
+    expect(groupSidePanelChats([])).toEqual({ pinned: [], needsYou: [], recent: [] });
   });
 });
 

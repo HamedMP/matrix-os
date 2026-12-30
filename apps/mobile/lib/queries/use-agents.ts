@@ -44,6 +44,7 @@ export function useEnsureAgentChat() {
   const queryClient = useQueryClient();
   const gateway = useActiveGateway();
   const chatsKey = mobileQueryKeys.canonicalChats(gateway.userId, gateway.computerKey);
+  const statusesKey = mobileQueryKeys.agentStatusesAll(gateway.userId, gateway.computerKey);
 
   return useMutation({
     mutationFn: async (agentId: string) => {
@@ -51,8 +52,10 @@ export function useEnsureAgentChat() {
       if (!session) throw new AgentRequestError("unavailable");
       return ensureAgentDirectChat(session.getToken ?? session.token, session.gatewayUrl, agentId);
     },
-    // The chat may have just been created, and then the chat list has gained one.
+    // The chat may have just been created. The chat list has then gained one,
+    // and the statuses say that it is the agent's, not the person's own.
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: statusesKey });
       void queryClient.invalidateQueries({ queryKey: chatsKey });
     },
   });

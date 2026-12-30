@@ -141,7 +141,8 @@ it("sends one request for a double tap, and still lets another chat change meanw
   await act(async () => {
     await expect(done).resolves.toEqual([expect.objectContaining({ ok: true }), null, expect.objectContaining({ ok: true })]);
   });
-  expect(server.changes).toEqual(["PATCH lifecycle chat_b", "PATCH user-state chat_a"]);
+  // Archiving first asks whose chat it is, so the other chat's change can arrive before it.
+  expect([...server.changes].sort()).toEqual(["PATCH lifecycle chat_b", "PATCH user-state chat_a"]);
 });
 
 it("restores a chat to its place by activity", async () => {

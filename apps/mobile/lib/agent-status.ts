@@ -17,7 +17,7 @@ export interface AgentStatus {
 
 /** A status together with what else the reads behind it happen to say. */
 export interface AgentStatusEntry extends AgentStatus {
-  /** The agent's own chat, when it has one and its status could be read. */
+  /** The agent's own chat, when it has one and could be asked for it. Known even when the status is not. */
   chatId: string | null;
   /**
    * When the agent's most recent unfinished task last changed. Null once the
@@ -85,7 +85,7 @@ export function countWaitingAgents(statuses: readonly AgentStatus[]): number {
   return statuses.filter(agentNeedsUser).length;
 }
 
-/** The three reads a template agent's status is derived from. */
+/** Which chat is an agent's own, and the two reads a template agent's status is derived from. */
 export interface AgentStatusReads {
   directChat(agentId: string): Promise<string | null>;
   tasks(chatId: string): Promise<BotTaskSummary[]>;
@@ -124,7 +124,9 @@ function createLimiter(maxInFlight: number, signal?: AbortSignal) {
  * Reads the status of every agent, never with more than four reads in flight.
  * One agent's failure makes that agent "unavailable" and no more; agents that
  * were not made from a template have no task or interaction reads at all and
- * are "unavailable" too. Rejects only when `signal` aborts.
+ * are "unavailable" too. Either way the entry has the agent's chat once it is
+ * found: the lists of the person's own chats leave it out. Rejects only when
+ * `signal` aborts.
  */
 export async function readAgentStatuses(
   agents: readonly { id: string; recipeRef?: unknown }[],
@@ -135,13 +137,16 @@ export async function readAgentStatuses(
   const limited = createLimiter(MAX_READS_IN_FLIGHT, options.signal);
 
   async function statusOf(agent: { id: string; recipeRef?: unknown }, index: number): Promise<AgentStatusEntry> {
-    if (index >= MAX_AGENT_STATUSES || !agent.recipeRef) return AGENT_STATUS_ENTRY_UNAVAILABLE;
+    if (index >= MAX_AGENT_STATUSES) return AGENT_STATUS_ENTRY_UNAVAILABLE;
+    let chatId: string | null = null;
     try {
-      const chatId = await limited(() => reads.directChat(agent.id));
-      if (!chatId) return { ...AGENT_STATUS_IDLE, chatId: null, lastActivityAt: null };
+      const found = await limited(() => reads.directChat(agent.id));
+      chatId = found;
+      if (!agent.recipeRef) return { ...AGENT_STATUS_ENTRY_UNAVAILABLE, chatId };
+      if (!found) return { ...AGENT_STATUS_IDLE, chatId: null, lastActivityAt: null };
       const [tasks, interactions] = await Promise.all([
-        limited(() => reads.tasks(chatId)),
-        limited(() => reads.interactions(chatId)),
+        limited(() => reads.tasks(found)),
+        limited(() => reads.interactions(found)),
       ]);
       const ownTasks = tasks.filter((task) => task.agentId === agent.id && task.chatId === chatId);
       const ownInteractions = interactions.filter((item) => item.agentId === agent.id && item.chatId === chatId);
@@ -153,7 +158,7 @@ export async function readAgentStatuses(
     } catch (error: unknown) {
       if (options.signal?.aborted) throw error;
       console.warn("[mobile] agent status unavailable", error instanceof Error ? error.name : "unknown");
-      return AGENT_STATUS_ENTRY_UNAVAILABLE;
+      return { ...AGENT_STATUS_ENTRY_UNAVAILABLE, chatId };
     }
   }
 

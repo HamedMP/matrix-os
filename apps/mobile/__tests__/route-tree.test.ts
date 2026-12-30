@@ -70,6 +70,7 @@ describe("route tree", () => {
 
   it("keeps every shell screen at the URL it had as a drawer destination", () => {
     expect(resolve("/shared")).toEqual([...TABS, ["(chats)"], ["shared"]]);
+    expect(resolve("/archived")).toEqual([...TABS, ["(chats)"], ["archived"]]);
     expect(resolve("/apps")).toEqual([...TABS, ["(apps)"], ["apps"]]);
     expect(resolve("/terminal")).toEqual([...TABS, ["terminal"]]);
     expect(resolve("/settings")).toEqual([...TABS, ["settings"]]);

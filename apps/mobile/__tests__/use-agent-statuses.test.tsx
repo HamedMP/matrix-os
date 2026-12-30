@@ -143,18 +143,18 @@ describe("useAgentStatuses", () => {
 
     await waitFor(() => expect(result.current.statuses.bot_healthy1).toMatchObject({ state: "idle" }));
     expect(result.current.statuses.bot_broken01).toEqual({
-      state: "unavailable", label: "Status unavailable", chatId: null, lastActivityAt: null,
+      state: "unavailable", label: "Status unavailable", chatId: "chat_broken01", lastActivityAt: null,
     });
     expect(result.current.waitingCount).toBe(0);
   });
 
-  it("marks an agent that is not from a template unavailable without reading anything for it", async () => {
+  it("finds the chat of an agent that is not from a template, and reads no status for it", async () => {
     const { result } = renderStatuses([agent("bot_custom01", false), agent("bot_resting1")]);
 
     await waitFor(() => expect(result.current.statuses.bot_resting1).toMatchObject({ state: "idle" }));
-    expect(result.current.statuses.bot_custom01).toMatchObject({ state: "unavailable" });
-    expect(mockFetchAgentDirectChat).toHaveBeenCalledTimes(1);
-    expect(mockFetchAgentDirectChat).not.toHaveBeenCalledWith(expect.any(Function), gatewayUrl, "bot_custom01");
+    expect(result.current.statuses.bot_custom01).toMatchObject({ state: "unavailable", chatId: "chat_custom01" });
+    expect(mockFetchAgentTasks).toHaveBeenCalledTimes(1);
+    expect(mockFetchAgentTasks).not.toHaveBeenCalledWith(expect.any(Function), gatewayUrl, "chat_custom01");
   });
 
   it("never has more than four requests in flight", async () => {

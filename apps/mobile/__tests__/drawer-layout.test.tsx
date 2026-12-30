@@ -39,6 +39,10 @@ jest.mock("expo-router", () => ({
   useSegments: () => mockLayout.drawer.segments,
   useRouter: () => ({ navigate: mockLayout.mocks.navigate, dismissTo: mockLayout.mocks.dismissTo }),
 }));
+// What a chat's menu does is tested in manage-chats.test.tsx.
+jest.mock("@/components/chat-management/ManageChatsProvider", () => ({
+  ManageChatsProvider: ({ children }: { children: unknown }) => children,
+}));
 jest.mock("expo-router/drawer", () => mockLayout.drawerModule());
 
 const { drawer, mocks, chatPages } = mockLayout;

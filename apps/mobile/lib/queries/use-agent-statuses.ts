@@ -30,7 +30,7 @@ const STATUS_UNAVAILABLE_ERROR = "Agent status unavailable.";
  * it regains focus.
  *
  * An agent whose reads fail, or that was not made from a template (those have
- * no task or interaction reads), is "unavailable"; nothing here throws.
+ * no task or interaction reads, only a chat), is "unavailable"; nothing here throws.
  */
 export function useAgentStatuses(agents: readonly ChatAgent[]) {
   const gateway = useActiveGateway();

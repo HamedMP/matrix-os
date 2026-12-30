@@ -1,9 +1,11 @@
 import {
+  ARCHIVED_SCREEN_HREF,
   CHAT_SCREEN_HREF,
   PROJECTS_SCREEN_HREF,
   SHARED_SCREEN_HREF,
   TABS_ROUTE,
   isChatScreen,
+  isProjectChatScreen,
   tabScreenHref,
 } from "../lib/shell-routes";
 
@@ -29,6 +31,15 @@ describe("isChatScreen", () => {
   });
 });
 
+describe("isProjectChatScreen", () => {
+  it("is true only for a chat opened above its project", () => {
+    const project = ["(drawer)", "(tabs)", "(chats)", "projects", "[projectId]"];
+    expect(isProjectChatScreen([...project, "chats", "[chatId]"])).toBe(true);
+    expect(isProjectChatScreen(project)).toBe(false);
+    expect(isProjectChatScreen(["(drawer)", "(tabs)", "(chats)"])).toBe(false);
+  });
+});
+
 describe("shell hrefs", () => {
   it("names the tabs as the side panel's screen", () => {
     expect(TABS_ROUTE).toBe("(tabs)");
@@ -38,7 +49,8 @@ describe("shell hrefs", () => {
     expect(CHAT_SCREEN_HREF).toBe("/(drawer)");
   });
 
-  it("opens Shared with me and Projects by their URLs in the Chats stack", () => {
+  it("opens Shared with me, Projects and Archived chats by their URLs in the Chats stack", () => {
+    expect(ARCHIVED_SCREEN_HREF).toBe("/archived");
     expect(SHARED_SCREEN_HREF).toBe("/shared");
     expect(PROJECTS_SCREEN_HREF).toBe("/projects");
   });

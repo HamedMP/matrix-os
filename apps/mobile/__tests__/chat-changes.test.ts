@@ -112,6 +112,8 @@ describe("what a refusal says", () => {
   it("tells what to do about a chat that is working", () => {
     expect(chatChangeFailureMessage("archive", "busy")).toBe("This chat is working. Stop it first, then archive it.");
     expect(chatChangeFailureMessage("delete", "busy")).toBe("This chat is working. Stop it first, then delete it.");
+    expect(chatChangeFailureMessage("archive", "agent")).toBe("This chat belongs to an agent, so it can’t be archived.");
+    expect(chatChangeFailureMessage("delete", "agent")).toBe("This chat belongs to an agent, so it can’t be deleted.");
   });
 
   it("names a chat that is gone and a computer that did not answer, whatever was asked", () => {

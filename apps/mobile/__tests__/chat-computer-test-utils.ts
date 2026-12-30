@@ -21,6 +21,8 @@ export function chatComputer() {
   const server = {
     chats: [chatRecord("chat_c", 18), chatRecord("chat_b", 12), chatRecord("chat_a", 9)],
     changes: [] as string[],
+    /** The chats that belong to an agent, by the agent's id. */
+    agents: {} as Record<string, string>,
     /** Answers every change with this status instead of making it; 0 gives no answer. */
     refuse: null as { status: number; code?: string } | null,
     /** Holds changes until it is resolved. */
@@ -50,6 +52,7 @@ export function chatComputer() {
       const lifecycle = url.searchParams.get("lifecycle");
       return answer({ items: server.chats.filter(({ chat }) => chat.lifecycle === lifecycle) });
     }
+    if (method === "GET" && action === "bot") return answer({ agentId: server.agents[id!] ?? null });
     const record = server.chats.find(({ chat }) => chat.id === id);
     if (method === "GET") return record ? answer({ record }) : answer({ error: { code: "chat_not_found" } }, 404);
     server.changes.push(`${method} ${action ?? ""} ${id}`);

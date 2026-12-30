@@ -13,6 +13,7 @@ interface ChatOverrides {
   updatedAt?: string;
   activityAt?: string;
   projectId?: string;
+  pinned?: boolean;
 }
 
 export function chatRecord(overrides: ChatOverrides): CanonicalChatRecord {
@@ -29,6 +30,7 @@ export function chatRecord(overrides: ChatOverrides): CanonicalChatRecord {
       activityAt: overrides.activityAt,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: overrides.updatedAt ?? "2026-01-01T00:00:00.000Z",
+      ...(overrides.pinned ? { userState: { readThroughSeq: 0, muted: false, pinned: true } } : {}),
     } as Chat,
     projectId: overrides.projectId,
   };
@@ -84,6 +86,7 @@ export function renderPanel(overrides: Partial<SidePanelProps> = {}): SidePanelP
     onSelectChat: jest.fn(),
     onOpenProjects: jest.fn(),
     onOpenShared: jest.fn(),
+    onOpenArchived: jest.fn(),
     ...overrides,
   };
   render(<SidePanel {...props} />);

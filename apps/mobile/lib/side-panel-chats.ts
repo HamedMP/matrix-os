@@ -7,15 +7,21 @@ export { chatNeedsUser };
 type Chats = readonly CanonicalChatRecord[];
 
 export interface SidePanelChatGroups {
+  pinned: CanonicalChatRecord[];
   needsYou: CanonicalChatRecord[];
   recent: CanonicalChatRecord[];
 }
 
-/** The side panel's two groups. Each keeps the order of `chats`, which the server sorts by activity. */
+/**
+ * The side panel's groups. Each keeps the order of `chats`, which the server
+ * sorts by activity. As on Desktop, a pinned chat stays under Pinned alone; its
+ * row says when it waits on the person.
+ */
 export function groupSidePanelChats(chats: Chats): SidePanelChatGroups {
-  const groups: SidePanelChatGroups = { needsYou: [], recent: [] };
+  const groups: SidePanelChatGroups = { pinned: [], needsYou: [], recent: [] };
   for (const record of chats) {
-    (chatNeedsUser(record) ? groups.needsYou : groups.recent).push(record);
+    if (record.chat.userState?.pinned) groups.pinned.push(record);
+    else (chatNeedsUser(record) ? groups.needsYou : groups.recent).push(record);
   }
   return groups;
 }

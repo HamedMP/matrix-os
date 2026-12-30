@@ -11,7 +11,10 @@ import { Icon } from "../components/ui/Icon";
 import { IconTile } from "../components/ui/IconTile";
 import { BackIcon, ChatIcon, FolderIcon, MoreIcon } from "../components/ui/icons";
 
+import { menuAround, menuItem, menuItemLabels } from "./context-menu-test-utils";
 import { flat } from "./ui-test-utils";
+
+jest.mock("@expo/ui/swift-ui", () => require("./context-menu-test-utils").swiftUiContextMenuModule());
 
 let mockKeyboardVisible = false;
 jest.mock("@/lib/use-keyboard-visible", () => ({ useKeyboardVisible: () => mockKeyboardVisible }));
@@ -133,6 +136,18 @@ describe("project screen", () => {
       color: "#635F5F",
       marginTop: 2,
     });
+  });
+
+  it("offers what can be done with a chat from a long press on its row", () => {
+    const onSelect = jest.fn();
+    renderScreen({ chats: { menuFor: (chatId) => (chatId === "chat_case"
+      ? { actions: [{ id: "item", key: "pin", label: "Pin", systemImage: "pin", onSelect }] } : undefined) } });
+    const row = screen.getByTestId("project-chat-chat_case");
+
+    expect(menuItemLabels(menuAround(row))).toEqual(["Pin", "Copy chat ID"]);
+    fireEvent.press(menuItem(row, "Pin"));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(menuItemLabels(menuAround(screen.getByTestId("project-chat-chat_bare")))).toEqual(["Copy chat ID"]);
   });
 
   it("leaves the time out of the header when it is not known", () => {

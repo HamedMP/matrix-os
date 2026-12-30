@@ -42,14 +42,14 @@ export function formatRelativeTime(value: TimeInput, now: Date = new Date()): st
   return monthAndDay(date, now);
 }
 
-/** When something last changed, by calendar day: "Updated today", "Updated Mon", "Updated Sep 30". */
-export function formatUpdated(value: TimeInput, now: Date = new Date()): string {
+/** When something last changed, by calendar day: "Updated today", "Updated Mon", "Archived Sep 30". */
+export function formatUpdated(value: TimeInput, now: Date = new Date(), verb = "Updated"): string {
   const date = toDate(value);
   if (!date) return "";
 
   const days = calendarDaysBetween(date, now);
-  if (days <= 0) return "Updated today";
-  if (days === 1) return "Updated yesterday";
-  if (days < 7) return `Updated ${WEEKDAYS[date.getDay()]}`;
-  return `Updated ${monthAndDay(date, now)}`;
+  if (days <= 0) return `${verb} today`;
+  if (days === 1) return `${verb} yesterday`;
+  if (days < 7) return `${verb} ${WEEKDAYS[date.getDay()]}`;
+  return `${verb} ${monthAndDay(date, now)}`;
 }

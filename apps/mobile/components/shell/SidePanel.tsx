@@ -11,7 +11,7 @@ import {
   SidePanelNavRow,
   SidePanelSkeletonRows,
 } from "@/components/shell/SidePanelRows";
-import { Button, CountBadge, FolderIcon, NewChatIcon, SectionLabel, SharedIcon, TopBarButton } from "@/components/ui";
+import { ArchiveIcon, Button, CountBadge, FolderIcon, NewChatIcon, SectionLabel, SharedIcon, TopBarButton } from "@/components/ui";
 import { tapHaptic } from "@/lib/haptics";
 import { groupSidePanelChats, searchSidePanelChats } from "@/lib/side-panel-chats";
 
@@ -47,9 +47,10 @@ export interface SidePanelProps {
   onSelectChat: (chatId: string) => void;
   onOpenProjects: () => void;
   onOpenShared: () => void;
+  onOpenArchived: () => void;
 }
 
-/** The side panel of the Chats tab: new chat, search, projects, and the person's chats. */
+/** The side panel of the Chats tab: new chat, search, projects, archived chats, and the person's chats. */
 export function SidePanel({
   chats,
   chatsLoading = false,
@@ -71,6 +72,7 @@ export function SidePanel({
   onSelectChat,
   onOpenProjects,
   onOpenShared,
+  onOpenArchived,
 }: SidePanelProps) {
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
@@ -189,6 +191,21 @@ export function SidePanel({
               detail={<CountBadge testID="side-panel-shared-badge" count={pendingInvitationCount} />}
               onPress={onOpenShared}
             />
+          ) : null}
+          <SidePanelNavRow
+            testID="side-panel-archived"
+            icon={ArchiveIcon}
+            label="Archived"
+            accessibilityLabel="Archived chats"
+            onPress={onOpenArchived}
+          />
+          {!searchShown && groups.pinned.length > 0 ? (
+            <View testID="side-panel-pinned-group" style={styles.group}>
+              <SectionLabel>Pinned</SectionLabel>
+              {groups.pinned.map((record) => (
+                <SidePanelChatRow key={record.chat.id} record={record} now={now} onSelect={onSelectChat} />
+              ))}
+            </View>
           ) : null}
           {!searchShown && groups.needsYou.length > 0 ? (
             <View testID="side-panel-needs-you-group" style={styles.group}>
