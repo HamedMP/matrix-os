@@ -3,10 +3,23 @@ import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BrainEventBus } from "../brain/events.js";
-import { readBrainFlags, type BrainFlagReader } from "../brain/flags.js";
+import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
 import { createBrainRoutes, type BrainRuntime } from "../brain/vault-routes.js";
 import { VaultService } from "../brain/vault-service.js";
+import { VaultIndex } from "../brain/indexer/vault-index.js";
+import { indexFromDisk, reconcileVault } from "../brain/indexer/reconcile.js";
+import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
+import { BrainSearchService } from "../brain/search/service.js";
+import { BrainLinksService } from "../brain/links-service.js";
+import { vaultRoot } from "../brain/path-policy.js";
+import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainDailyService } from "../brain/daily-service.js";
+import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
+import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
+
+/** Paths with index work queued at once; beyond it the watcher rescans instead. */
+export const MAX_INDEX_QUEUE = 2_000;
 
 export interface StartBrainOptions {
   app: Hono;
@@ -15,11 +28,19 @@ export interface StartBrainOptions {
   db: Kysely<any> | null;
   ownerIds: readonly string[];
   env?: NodeJS.ProcessEnv;
-  flags?: BrainFlagReader;
+  flags?: BrainFeatureGate;
+  /** The model behind Ask; null means Ask answers `no_route` and search still works. */
+  answer?: BrainAnswerPort | null;
 }
 
 export interface BrainHandle {
+  /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
+  capturePort: BrainCapturePort | null;
+  /** BrainSearchPort for WS-5 Chat and kernel memory_search; null while the index is unavailable. */
+  searchPort: BrainSearchPort | null;
   runtime: BrainRuntime | null;
+  /** Resolves once queued watcher work has been indexed (tests). */
+  idle(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -30,8 +51,10 @@ export interface BrainHandle {
  */
 export async function startBrain(options: StartBrainOptions): Promise<BrainHandle> {
   const env = options.env ?? process.env;
-  const flags = options.flags ?? readBrainFlags(env);
+  const flags = options.flags ?? createBrainFeatureGate(env);
+  const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
+  let watcher: VaultWatcher | null = null;
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
@@ -49,17 +72,95 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     });
     const swept = await vault.sweepTemps();
     if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
-    runtime = { vault, events };
+    const captures = new BrainCaptureService({ db, vault });
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
+    if (ownerId) {
+      try {
+        const index = new VaultIndex(db, ownerId);
+        // Index work is ordered per path (save hooks and watcher share one queue) and always re-reads
+        // the file, so a delayed hook can never publish an older snapshot over a newer one.
+        const indexing = new Map<string, Promise<void>>();
+        const indexPath = (path: string): Promise<void> => {
+          // Bounded: past the cap the path is left to a rescan (which re-reads every file) rather than queued.
+          if (!indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) {
+            watcher?.requestRescan();
+            return Promise.resolve();
+          }
+          const next = (indexing.get(path) ?? Promise.resolve())
+            .then(async () => { await indexFromDisk(options.homePath, index, path); })
+            .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
+          indexing.set(path, next);
+          void next.finally(() => { if (indexing.get(path) === next) indexing.delete(path); });
+          return next;
+        };
+        let mode: VaultWatchMode | "off" = "off";
+        let limitReached = false;
+        const reconcile = async () => {
+          if (isBrainIngestKilled(env)) return;
+          limitReached = (await reconcileVault(options.homePath, vault, index)).truncated;
+        };
+        // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
+        const ensureWatcher = () => {
+          if (watcher) return;
+          watcher = new VaultWatcher({
+            root: vaultRoot(options.homePath),
+            onPaths: async (paths) => {
+              for (const path of paths) {
+                if (isBrainIngestKilled(env)) return;
+                await indexPath(path);
+              }
+            },
+            onRescan: reconcile,
+            onModeChange: (next) => { mode = next; },
+          });
+          watcher.start();
+        };
+        // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
+        vault.setHooks({
+          afterWrite: async (path) => {
+            if (isBrainIngestKilled(env)) return;
+            await indexPath(path);
+            ensureWatcher();
+          },
+          afterRemove: async (path) => {
+            if (isBrainIngestKilled(env)) return;
+            await indexPath(path);
+          },
+        });
+        if (await vault.isInitialized()) ensureWatcher();
+        let indexedCount = 0;
+        const search = new BrainSearchService({ db, index, computerName });
+        runtime.index = {
+          search,
+          ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
+          links: new BrainLinksService({ db, vault, index }),
+          state: () => {
+            void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
+              console.warn("[brain] index count failed:", error instanceof Error ? error.name : typeof error);
+            });
+            return { mode, indexed: indexedCount, limitReached };
+          },
+        };
+      } catch (error: unknown) {
+        console.warn("[brain] index startup failed; search answers unavailable:", error instanceof Error ? error.message : typeof error);
+      }
+    }
   } catch (error: unknown) {
     console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
   }
   const started = runtime;
   options.app.route("/api/brain", createBrainRoutes({
     runtime: () => started, flags, ownerIds: options.ownerIds,
-    computerName: () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname(),
+    computerName,
   }));
   return {
     runtime: started,
-    async close() { started?.events.close(); },
+    capturePort: started?.capture.captures ?? null,
+    searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
+    idle: async () => { await watcher?.idle(); },
+    async close() {
+      started?.events.close();
+      await watcher?.close();
+    },
   };
 }

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
   BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
-  BrainWriteNoteRequestSchema, type BrainEvent, type BrainStatus,
+  BrainWriteNoteRequestSchema, type BrainEvent, type BrainIndexState, type BrainStatus,
 } from "@matrix-os/contracts/brain";
 import {
   isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
@@ -11,18 +11,24 @@ import {
 import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { BrainError, brainErrorResponse } from "./errors.js";
 import type { BrainEventBus } from "./events.js";
-import { isBrainEnabled, type BrainFlagReader } from "./flags.js";
+import type { BrainFeatureGate } from "./flags.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
+import { createBrainIndexRoutes, type BrainIndexRuntime } from "./search/routes.js";
+import { createBrainCaptureRoutes, type BrainCaptureRuntime } from "./capture-routes.js";
+import { createBrainAskRoutes } from "./ask/routes.js";
 
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
   vault: VaultService;
   events: BrainEventBus;
+  /** Null when the index could not start; vault routes still work and search answers 503. */
+  index: (BrainIndexRuntime & { state(): BrainIndexState }) | null;
+  capture: BrainCaptureRuntime;
 }
 
 export interface BrainRouteOptions {
   runtime: () => BrainRuntime | null;
-  flags: BrainFlagReader;
+  flags: BrainFeatureGate;
   /** Owners of this computer. Brain is the owner's; nobody else reaches it. */
   ownerIds: readonly string[];
   computerName: () => string;
@@ -62,7 +68,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
 
   // Gate, then identity, before any body is read.
   app.use("*", async (c, next) => {
-    if (!isBrainEnabled(options.flags)) throw new BrainError("unavailable");
+    if (!(await options.flags.isEnabled("studio_v2_brain"))) throw new BrainError("unavailable");
     const principal = requireRequestPrincipal(c, options.principalConfig);
     if (principal.source === "dev-default" || !options.ownerIds.includes(principal.userId)) throw new BrainError("forbidden");
     await next();
@@ -110,6 +116,24 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   app.post("/notes/restore", bodyLimit({ maxSize: SMALL_LIMIT, onError: tooLarge }), async (c) => {
     const input = BrainRestoreNoteRequestSchema.parse(await c.req.json());
     return c.json(await runtime().vault.restore(input));
+  });
+
+  app.route("/", createBrainIndexRoutes(() => {
+    const index = runtime().index;
+    if (!index) throw new BrainError("unavailable");
+    return index;
+  }));
+
+  app.route("/", createBrainCaptureRoutes(() => runtime().capture, owner));
+  app.route("/", createBrainAskRoutes(() => {
+    const index = runtime().index;
+    if (!index) throw new BrainError("unavailable");
+    return index.ask;
+  }, owner));
+
+  app.get("/index", (c) => {
+    const index = runtime().index;
+    return c.json(index ? index.state() : { mode: "off", indexed: 0, limitReached: false });
   });
 
   app.get("/events", async (c) => {
