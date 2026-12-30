@@ -135,7 +135,11 @@ export interface TerminalWorkspaceStoreOptions {
   now?: () => Date;
 }
 
+/** A tab that exited, failed or was deleted; the incarnation tells it from a later tab with the same ids. */
+export interface EndedTerminalTab { workspaceId: string; tabId: string; incarnation: string }
+
 export class TerminalWorkspaceStore {
+  private tabEndListener: ((tab: EndedTerminalTab) => void) | undefined;
   private readonly statePath: string;
   private readonly snapshotDirectory: string;
   private readonly launchFactsPath: string;
@@ -168,6 +172,22 @@ export class TerminalWorkspaceStore {
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
     this.now = options.now ?? (() => new Date());
     this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
+  }
+
+  /** `listener` hears of each tab that exits, fails or is deleted, once the change is saved. One listener. */
+  onTabEnded(listener: (tab: EndedTerminalTab) => void): void {
+    this.tabEndListener = listener;
+  }
+
+  private tabsEnded(workspaceId: string, tabs: ReadonlyArray<{ id: string; zellijTabName: string }>): void {
+    for (const tab of tabs) {
+      try {
+        this.tabEndListener?.({ workspaceId, tabId: tab.id, incarnation: terminalTabIncarnation(tab) });
+      } catch (error: unknown) {
+        // The tab's record is already saved; a listener's failure must not undo or hide that.
+        console.warn("[terminal-runtime] tab end listener failed", error instanceof Error ? error.name : "unknown_error");
+      }
+    }
   }
 
   async ensureWorkspace(input: { projectId?: string } = {}): Promise<TerminalWorkspace> {
@@ -463,7 +483,7 @@ export class TerminalWorkspaceStore {
   async removeTab(refInput: TerminalRef): Promise<void> {
     const ref = TerminalRefSchema.parse(refInput);
     const now = this.now().toISOString();
-    await this.mutate((state) => {
+    const removed = await this.mutate((state) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
@@ -478,7 +498,9 @@ export class TerminalWorkspaceStore {
       workspace.revision += 1;
       workspace.updatedAt = now;
       state.revision += 1;
+      return tab;
     });
+    this.tabsEnded(ref.workspaceId, [removed]);
     await rm(this.snapshotPath(ref.tabId), { force: true });
   }
 
@@ -656,10 +678,12 @@ export class TerminalWorkspaceStore {
 
   /** Finalize only the exact pre-dispatch canonical reservation. No source authority. */
   async completeNativeDispatch(ref: TerminalRef, expectedIncarnation: string, expected: NonNullable<TerminalTab["nativeHost"]>, outcome: "never-dispatched" | "settled" | "uncertain"): Promise<TerminalTab> {
-    return this.mutate(state => {
+    const ended: Array<{ id: string; zellijTabName: string }> = [];
+    const completed = await this.mutate(state => {
       const workspace = state.workspaces[ref.workspaceId], tab = workspace?.tabs[ref.tabId];
       if (!tab || !workspace || terminalTabIncarnation(tab) !== expectedIncarnation
         || tab.nativeHost?.path !== expected.path || tab.nativeHost.generation !== expected.generation) throw new TerminalRuntimeError("conflict");
+      if (outcome !== "settled") ended.push({ id: tab.id, zellijTabName: tab.zellijTabName });
       if (outcome === "never-dispatched") {
         // Only the reserving producer can supply this trusted pre-spawn outcome.
         delete tab.nativeHost; delete tab.startupCommand; tab.status = "failed"; tab.exitCode = null;
@@ -668,6 +692,8 @@ export class TerminalWorkspaceStore {
       tab.revision++; tab.updatedAt = this.now().toISOString(); workspace.revision++; workspace.updatedAt = tab.updatedAt; state.revision++;
       return this.toPublicTab(tab);
     });
+    this.tabsEnded(ref.workspaceId, ended);
+    return completed;
   }
 
   /** Fence source eligibility durably before requesting native workload stop. */
@@ -702,10 +728,12 @@ export class TerminalWorkspaceStore {
   async markTabExited(refInput: TerminalRef, exitCode: number | null = null): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
     const now = this.now().toISOString();
-    return this.mutate((state) => {
+    const ended: Array<{ id: string; zellijTabName: string }> = [];
+    const exited = await this.mutate((state) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
+      ended.push({ id: tab.id, zellijTabName: tab.zellijTabName });
       if (tab.nativeHost) exitCode = null;
       if (tab.status === (tab.nativeHost ? "unavailable" : "exited") && tab.exitCode === exitCode) return this.toPublicTab(tab);
       tab.status = tab.nativeHost ? "unavailable" : "exited";
@@ -717,6 +745,8 @@ export class TerminalWorkspaceStore {
       state.revision += 1;
       return this.toPublicTab(tab);
     });
+    this.tabsEnded(ref.workspaceId, ended);
+    return exited;
   }
 
   async updateCanonicalSize(workspaceIdInput: string, sizeInput: { cols: number; rows: number }): Promise<TerminalWorkspace> {
@@ -744,6 +774,7 @@ export class TerminalWorkspaceStore {
       state.revision += 1;
       return structuredClone(existing);
     });
+    this.tabsEnded(workspaceId, Object.values(workspace.tabs));
     await Promise.all(Object.keys(workspace.tabs).map((id) => rm(this.snapshotPath(id), { force: true })));
     return workspace;
   }
