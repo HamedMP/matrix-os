@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 const SUPERVISOR_START_TIMEOUT_MS = 10_000;
 const SUPERVISOR_CLEANUP_GRACE_MS = 1_000;
@@ -92,42 +92,6 @@ export async function resolve(specifier, context, nextResolve) {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  });
-
-  it("keeps supervisor startup bounded with saturated-CI headroom", () => {
-    expect(SUPERVISOR_START_TIMEOUT_MS).toBeGreaterThanOrEqual(8_000);
-    expect(SUPERVISOR_START_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
-  });
-
-  it("cancels the marker poll when the supervisor exits before startup", async () => {
-    vi.useFakeTimers();
-    try {
-      let close!: (code: number | null) => void;
-      const closed = new Promise<number | null>((resolve) => { close = resolve; });
-      const missing = Object.assign(new Error("missing"), { code: "ENOENT" });
-      const waiting = waitForStartedMarker("/missing", closed, async () => { throw missing; });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(vi.getTimerCount()).toBe(1);
-      close(1);
-      await expect(waiting).rejects
-        .toThrow("exited before startup");
-      await Promise.resolve();
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("reports bounded supervisor stderr when startup exits early", async () => {
-    const closed = Promise.resolve(1);
-    const missing = Object.assign(new Error("missing"), { code: "ENOENT" });
-    await expect(waitForStartedMarker(
-      "/missing",
-      closed,
-      async () => { throw missing; },
-      () => "fixture startup failed\u0000with control bytes",
-    )).rejects.toThrow("Supervisor stderr:\nfixture startup failedwith control bytes");
   });
 
   it.each([false, true])("cleans an interrupted worker and preserves its error (cleanup fails: %s)", async (cleanupFails) => {

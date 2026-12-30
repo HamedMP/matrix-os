@@ -26,7 +26,11 @@ describe("Gmail Pipedream attempt receipts", () => {
       const database = (await db.raw("SELECT current_database() AS name", [])).rows[0]!.name;
       const url = new URL(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL);
       url.pathname = "/" + String(database);
-      db = createPlatformDb({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url.href, max: 10 }) }) });
+      const pool = new pg.Pool({ connectionString: url.href, max: 10 });
+      // pool.end() can resolve before PostgreSQL drops the sessions, and the fixture then force-drops
+      // the database. Only that termination is expected here.
+      pool.on('error', error => { if ((error as { code?: string }).code !== '57P01') throw error; });
+      db = createPlatformDb({ dialect: new PostgresDialect({ pool }) });
       await db.migrate();
     }
     owner = (await db.createUser({ clerkId: "attempt-owner", handle: "attemptowner", displayName: "Owner", email: "owner@example.invalid", containerId: "attempt-owner", pipedreamExternalId: "pd_owner" })).id;

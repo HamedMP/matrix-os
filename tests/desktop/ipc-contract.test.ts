@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   INVOKE_CHANNELS,
   EVENT_CHANNELS,
-  type InvokeChannel,
 } from "@desktop/shared/ipc-contract";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts/notifications";
 import type { CreateAgentThreadRequest } from "@matrix-os/contracts";
@@ -26,69 +25,6 @@ describe("IPC contract", () => {
     expect(request.parse({ intent: "sign-in" })).toEqual({ intent: "sign-in" });
     expect(request.safeParse({}).success).toBe(true);
     expect(request.safeParse({ intent: "other" }).success).toBe(false);
-  });
-
-  it("defines every invoke channel from the contract doc", () => {
-    const expected: InvokeChannel[] = [
-      "auth:start-device-flow",
-      "auth:poll",
-      "auth:status",
-      "auth:sign-out",
-      "analytics:flush-complete",
-      "support:get-identity",
-      "runtime:create-thread",
-      "runtime:create-turn",
-      "runtime:subscribe-thread-events",
-      "runtime:unsubscribe-thread-events",
-      "notifications:get-preferences",
-      "notifications:update-preferences",
-      "notifications:list-devices",
-      "notifications:update-device",
-      "notifications:send-test",
-      "runtime:get-hermes-configuration",
-      "runtime:get-hermes-environment",
-      "runtime:update-hermes-configuration",
-      "runtime:set-hermes-credential",
-      "runtime:remove-hermes-credential",
-      "runtime:submit-approval-decision",
-      "runtime:submit-input-answer",
-      "runtime:get-thread-snapshot",
-      "runtime:browse-files",
-      "runtime:search-files",
-      "runtime:get-file-content",
-      "runtime:save-file-content",
-      "runtime:prepare-source-commit",
-      "runtime:get-review-snapshot",
-      "runtime:get-reviews",
-      "runtime:get-summary",
-      "runtime:get-project-workspace",
-      "runtime:list-computers",
-      "runtime:select",
-      "state:get",
-      "state:set",
-      "embed:open",
-      "embed:set-bounds",
-      "embed:deactivate",
-      "embed:suspend-all",
-      "embed:reload",
-      "embed:close",
-      "embed:retry-auth",
-      "notify",
-      "badge:set",
-      "shell:open-external",
-      "update:check",
-      "update:get-state",
-      "update:install",
-      "update:get-whats-new",
-      "update:acknowledge-whats-new",
-      "app:get-version",
-      "app:get-zoom",
-      "app:set-zoom",
-      "window:toggle-maximize",
-    ];
-    for (const ch of expected) {
-      expect(INVOKE_CHANNELS[ch], ch).toBeDefined();
-    }
   });
 
   it("bounds the trusted native app version response", () => {

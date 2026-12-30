@@ -501,11 +501,15 @@ describe.skipIf(!liveUrl)('native platform fixtures against disposable PostgreSQ
     const manager = createNativePlatformFixtureManager(); managers.push(manager);
     const [first, second] = await Promise.all([manager.createTestPlatformDb(liveUrl), manager.createTestPlatformDb(liveUrl)]);
     const sqlDb = (fixture: { db: PlatformDB }) => fixture.db.kysely;
+    const readScopes = async (db: PlatformDB) => (await sql`SELECT scope FROM platform_schema_revisions ORDER BY scope COLLATE "C"`.execute(db.kysely)).rows;
+    const baseline = await original.createTestPlatformDb();
+    const expectedScopes = await readScopes(baseline.db).finally(() => original.destroyTestPlatformDb(baseline.db));
+    expect(expectedScopes).toContainEqual({ scope: 'core' });
     for (const fixture of [first, second]) {
       expect((await sql`SELECT policy_id,enabled,revision FROM ai_funded_global_policy`.execute(sqlDb(fixture))).rows)
         .toEqual([{ policy_id: 'default', enabled: false, revision: 0 }]);
-      expect((await sql`SELECT scope FROM platform_schema_revisions ORDER BY scope`.execute(sqlDb(fixture))).rows)
-        .toEqual([{ scope: 'billing-google-purchases' }, { scope: 'core' }, { scope: 'funded-conservative-fence' }, { scope: 'funded-pricing-review' }, { scope: 'funded-probe-cache' }, { scope: 'preview-pairs' }, { scope: 'sites' }, { scope: 'whatsapp' }]);
+      expect(await readScopes(fixture.db))
+        .toEqual(expectedScopes);
       const user = (await sql`INSERT INTO users(clerk_id,handle,display_name,email,container_id)
         VALUES('same','same','Fixture','fixture@example.test','same') RETURNING id,plan,status`.execute(sqlDb(fixture))).rows[0];
       expect(user).toMatchObject({ id: expect.any(String), plan: 'free', status: 'active' });

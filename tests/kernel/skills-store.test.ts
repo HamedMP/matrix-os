@@ -68,15 +68,6 @@ afterEach(() => {
 });
 
 describe("T1450-T1454: Skill registry", () => {
-  it("creates a registry from a home path", () => {
-    const registry = createSkillRegistry(TEST_HOME);
-    expect(registry).toBeDefined();
-    expect(typeof registry.publish).toBe("function");
-    expect(typeof registry.install).toBe("function");
-    expect(typeof registry.list).toBe("function");
-    expect(typeof registry.get).toBe("function");
-  });
-
   it("list returns empty array when no skills published", () => {
     const registry = createSkillRegistry(TEST_HOME);
     return expect(registry.list()).resolves.toEqual([]);

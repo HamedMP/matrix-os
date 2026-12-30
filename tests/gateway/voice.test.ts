@@ -33,14 +33,6 @@ describe("Voice Service", () => {
   });
 
   describe("createVoiceService", () => {
-    it("initializes with config", () => {
-      const service = createVoiceService(DEFAULT_CONFIG, tempHome);
-      expect(service).toBeDefined();
-      expect(typeof service.textToSpeech).toBe("function");
-      expect(typeof service.speechToText).toBe("function");
-      expect(typeof service.isConfigured).toBe("function");
-    });
-
     it("reports configured when API key present", () => {
       const service = createVoiceService(DEFAULT_CONFIG, tempHome);
       expect(service.isConfigured()).toBe(true);

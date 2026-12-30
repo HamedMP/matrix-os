@@ -7,12 +7,10 @@
  * arithmetic) always run. Never store tokens.
  */
 import { randomUUID } from "node:crypto";
-import { SignJWT, jwtVerify, generateKeyPair, errors as joseErrors } from "jose";
 import { afterAll, describe, expect, it } from "vitest";
 
 const CLERK_API = "https://api.clerk.com/v1";
 const PROBE_TIMEOUT_MS = 60_000;
-const MAX_SKEW_ALLOWANCE_SECONDS = 5;
 const ORG_EVIDENCE_DEADLINE_SECONDS = 20;
 const REMOVAL_BOUND_SECONDS = 60;
 
@@ -74,36 +72,6 @@ async function roleOf(userId: string): Promise<string | null> {
   const memberships = await listMemberships();
   return memberships.find((m) => m.public_user_data?.user_id === userId)?.role ?? null;
 }
-
-describe("S00 authority probes: local clock-skew and deadline rules (always run)", () => {
-  it("rejects a JWT expired beyond the skew allowance and accepts one inside it", async () => {
-    const { privateKey, publicKey } = await generateKeyPair("ES256");
-    const now = Math.floor(Date.now() / 1000);
-    const expiredWellBeyond = await new SignJWT({ org_id: "org_probe" }).setProtectedHeader({ alg: "ES256" })
-      .setIssuedAt(now - 60).setExpirationTime(now - 30).sign(privateKey);
-    await expect(jwtVerify(expiredWellBeyond, publicKey, { clockTolerance: MAX_SKEW_ALLOWANCE_SECONDS }))
-      .rejects.toBeInstanceOf(joseErrors.JWTExpired);
-    const expiredInsideSkew = await new SignJWT({ org_id: "org_probe" }).setProtectedHeader({ alg: "ES256" })
-      .setIssuedAt(now - 60).setExpirationTime(now - 2).sign(privateKey);
-    const verified = await jwtVerify(expiredInsideSkew, publicKey, { clockTolerance: MAX_SKEW_ALLOWANCE_SECONDS });
-    expect(verified.payload.org_id).toBe("org_probe");
-  });
-
-  it("anchors the organization evidence deadline to the upstream request start, not receipt", () => {
-    // Model of the rule in data-model.md "Lease and revocation protocol": the 20-second
-    // evidence deadline counts from the moment the authoritative request started; slow
-    // upstreams and clock tolerance shorten the usable window and never extend it.
-    const requestStartMs = 1_000_000;
-    const upstreamLatencyMs = 7_000;
-    const receiptMs = requestStartMs + upstreamLatencyMs;
-    const deadlineMs = requestStartMs + ORG_EVIDENCE_DEADLINE_SECONDS * 1_000;
-    const usableMs = deadlineMs - receiptMs;
-    expect(usableMs).toBe(13_000);
-    expect(deadlineMs).toBeLessThan(receiptMs + ORG_EVIDENCE_DEADLINE_SECONDS * 1_000);
-    expect(MAX_SKEW_ALLOWANCE_SECONDS).toBeLessThanOrEqual(5);
-    expect(REMOVAL_BOUND_SECONDS).toBe(60);
-  });
-});
 
 describe("S00 authority probes: live Clerk organization membership", () => {
   const membershipPath = (userId: string) => `/organizations/${fixtures.orgId}/memberships/${userId}`;

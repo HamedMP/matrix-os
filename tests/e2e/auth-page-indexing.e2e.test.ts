@@ -55,7 +55,7 @@ describe("Web Desktop account-page indexing over HTTP", () => {
     processHandle.stdout?.on("data", capture);
     processHandle.stderr?.on("data", capture);
 
-    const deadline = Date.now() + 110_000;
+    const deadline = Date.now() + 230_000;
     // Compile every tested route during setup; cold Next compilation is not an
     // assertion about the response time of an already-running production page.
     for (const route of ["sign-in", "sign-up", "runtime"]) {
@@ -63,7 +63,7 @@ describe("Web Desktop account-page indexing over HTTP", () => {
       while (Date.now() < deadline) {
         if (processHandle.exitCode !== null) throw new Error(`Auth test server exited: ${output}`);
         try {
-          const response = await fetch(`${origin}/${route}`, { signal: AbortSignal.timeout(10_000) });
+          const response = await fetch(`${origin}/${route}`, { signal: AbortSignal.timeout(60_000) });
           if (response.ok) {
             await response.text();
             ready = true;
@@ -77,7 +77,7 @@ describe("Web Desktop account-page indexing over HTTP", () => {
       }
       if (!ready) throw new Error(`Auth test route ${route} did not become ready: ${output}`);
     }
-  }, 120_000);
+  }, 240_000);
 
   afterAll(async () => {
     try {

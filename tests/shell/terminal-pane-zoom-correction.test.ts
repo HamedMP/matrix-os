@@ -142,17 +142,6 @@ describe("canvas zoom pointer correction math", () => {
 });
 
 describe("synthetic event marker (_xtermZoomCorrected)", () => {
-  it("a standard MouseEvent does not have the _xtermZoomCorrected property", () => {
-    const e = new MouseEvent("mousedown", { bubbles: true, clientX: 300 });
-    expect((e as MouseEvent & { _xtermZoomCorrected?: boolean })._xtermZoomCorrected).toBeUndefined();
-  });
-
-  it("defineProperty can mark a synthetic event to prevent re-correction loops", () => {
-    const e = new MouseEvent("mousedown", { bubbles: true, clientX: 300 });
-    Object.defineProperty(e, "_xtermZoomCorrected", { value: true });
-    expect((e as MouseEvent & { _xtermZoomCorrected?: boolean })._xtermZoomCorrected).toBe(true);
-  });
-
   it.each([0.25, 0.5, 1, 1.5, 3])(
     "keeps contextmenu at raw screen coordinates at zoom %s",
     (zoom) => {

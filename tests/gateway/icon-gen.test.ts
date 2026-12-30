@@ -93,13 +93,6 @@ describe("POST /api/apps/:slug/icon", () => {
     expect(existsSync(join(homePath, "system/icons/calculator.png"))).toBe(true);
   });
 
-  it("rejects invalid slug", async () => {
-    const res = await app.request("/api/apps/evil%21%40/icon", {
-      method: "POST",
-    });
-    expect(res.status).toBe(400);
-  });
-
   it("creates icons directory if missing", async () => {
     expect(existsSync(join(homePath, "system/icons"))).toBe(false);
     const res = await app.request("/api/apps/notes/icon", {

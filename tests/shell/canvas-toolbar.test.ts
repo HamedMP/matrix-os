@@ -157,17 +157,6 @@ describe("Canvas Toolbar", () => {
     });
   });
 
-  describe("zoom percentage display", () => {
-    it("formats zoom as percentage", () => {
-      const formatZoom = (zoom: number) => `${Math.round(zoom * 100)}%`;
-      expect(formatZoom(1)).toBe("100%");
-      expect(formatZoom(0.5)).toBe("50%");
-      expect(formatZoom(2.0)).toBe("200%");
-      expect(formatZoom(0.1)).toBe("10%");
-      expect(formatZoom(3.0)).toBe("300%");
-    });
-  });
-
   describe("keyboard shortcuts", () => {
     it("Cmd+0 calls fitAll", () => {
       useWindowManager.getState().openWindow("A", "apps/a.html", 0);

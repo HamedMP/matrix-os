@@ -36,28 +36,6 @@ describe("computeDistributionStatus", () => {
     const caps: SandboxCapabilities = { sandboxEnforced: false, allowCommunityInstalls: true };
     expect(computeDistributionStatus("totally-unknown" as string, caps)).toBe("blocked");
   });
-
-  it("every gated result must be ack-unlockable (invariant)", () => {
-    const trusts = ["first_party", "verified_partner", "community", "unknown-tier"];
-    const capCombos: SandboxCapabilities[] = [
-      { sandboxEnforced: false, allowCommunityInstalls: false },
-      { sandboxEnforced: false, allowCommunityInstalls: true },
-      { sandboxEnforced: true, allowCommunityInstalls: false },
-      { sandboxEnforced: true, allowCommunityInstalls: true },
-    ];
-    for (const trust of trusts) {
-      for (const caps of capCombos) {
-        const status = computeDistributionStatus(trust, caps);
-        if (status === "gated") {
-          // A gated status means the user can acknowledge and proceed.
-          // Verify it's not blocked (which would mean no ack path).
-          expect(status).not.toBe("blocked");
-          // Verify it's specifically "gated" (this is tautological but documents the invariant).
-          expect(status).toBe("gated");
-        }
-      }
-    }
-  });
 });
 
 describe("sandboxCapabilities", () => {

@@ -93,11 +93,6 @@ describe("Canvas Minimap", () => {
       expect(maxX).toBe(1000 + winW);
       expect(maxY).toBe(800 + winH);
     });
-
-    it("returns empty bounds when no windows exist", () => {
-      const windows = useWindowManager.getState().windows;
-      expect(windows.length).toBe(0);
-    });
   });
 
   describe("click-to-navigate", () => {
@@ -116,26 +111,6 @@ describe("Canvas Minimap", () => {
       const state = useCanvasTransform.getState();
       expect(state.panX).toBe(-100);
       expect(state.panY).toBe(-100);
-    });
-  });
-
-  describe("minimap scale", () => {
-    it("scales world bounds to fit minimap dimensions", () => {
-      const minimapW = 200;
-      const minimapH = 140;
-      const worldW = 2000;
-      const worldH = 1600;
-      const scale = Math.min(minimapW / worldW, minimapH / worldH);
-      expect(scale).toBeCloseTo(0.0875);
-    });
-
-    it("handles zero-size world gracefully", () => {
-      const minimapW = 200;
-      const minimapH = 140;
-      const worldW = 0;
-      const worldH = 0;
-      const scale = worldW === 0 || worldH === 0 ? 1 : Math.min(minimapW / worldW, minimapH / worldH);
-      expect(scale).toBe(1);
     });
   });
 

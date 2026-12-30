@@ -196,13 +196,6 @@ describe("theme system", () => {
     }
   });
 
-  it("generates correct number of CSS variables", () => {
-    const vars = themeToCssVars(DEFAULT_THEME);
-    const colorCount = Object.keys(DEFAULT_THEME.colors).length;
-    const fontCount = Object.keys(DEFAULT_THEME.fonts).length;
-    expect(Object.keys(vars).length).toBe(colorCount + fontCount + 1);
-  });
-
   it("custom theme overrides apply correctly", () => {
     const custom: Theme = {
       ...DEFAULT_THEME,

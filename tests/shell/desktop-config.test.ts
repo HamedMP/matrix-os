@@ -55,12 +55,6 @@ describe("Desktop config", () => {
     document.body.removeAttribute("style");
   });
 
-  it("default dock config has position left, size 56", () => {
-    const { dock } = useDesktopConfigStore.getState();
-    expect(dock.position).toBe("left");
-    expect(dock.size).toBe(56);
-  });
-
   it("setDock updates store state", () => {
     const newDock: DockConfig = {
       position: "bottom",
@@ -70,28 +64,6 @@ describe("Desktop config", () => {
     };
     useDesktopConfigStore.getState().setDock(newDock);
     expect(useDesktopConfigStore.getState().dock).toEqual(newDock);
-  });
-
-  it("DesktopConfig type allows all background types", () => {
-    const configs: DesktopConfig[] = [
-      {
-        background: { type: "pattern" },
-        dock: { position: "left", size: 56, iconSize: 40, autoHide: false },
-      },
-      {
-        background: { type: "solid", color: "#ff0000" },
-        dock: { position: "left", size: 56, iconSize: 40, autoHide: false },
-      },
-      {
-        background: { type: "gradient", from: "#000", to: "#fff" },
-        dock: { position: "left", size: 56, iconSize: 40, autoHide: false },
-      },
-      {
-        background: { type: "wallpaper", name: "forest.jpg" },
-        dock: { position: "left", size: 56, iconSize: 40, autoHide: false },
-      },
-    ];
-    expect(configs).toHaveLength(4);
   });
 
   it("buildMeshGradient returns a valid CSS background value", () => {
@@ -229,17 +201,6 @@ describe("Desktop config", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("hook exports are defined", () => {
-    expect(saveDesktopConfig).toBeTypeOf("function");
-    expect(saveDesktopConfigPatch).toBeTypeOf("function");
-    expect(buildMeshGradient).toBeTypeOf("function");
-  });
-
-  it("default pinnedApps includes built-in launchers", () => {
-    const { pinnedApps } = useDesktopConfigStore.getState();
-    expect(pinnedApps).toEqual(DEFAULT_PINNED_APPS);
-  });
-
   it("setPinnedApps updates store state", () => {
     useDesktopConfigStore.getState().setPinnedApps(["apps/calc.html", "apps/notes.html"]);
     expect(useDesktopConfigStore.getState().pinnedApps).toEqual(["apps/calc.html", "apps/notes.html"]);
@@ -294,15 +255,6 @@ describe("Desktop config", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(8), { timeout: 3_000 });
     const retried = JSON.parse(fetchMock.mock.calls[7][1].body);
     expect(retried.patch.pinnedApps).toEqual(["apps/calc.html"]);
-  });
-
-  it("DesktopConfig type includes pinnedApps", () => {
-    const config: DesktopConfig = {
-      background: { type: "pattern" },
-      dock: { position: "left", size: 56, iconSize: 40, autoHide: false },
-      pinnedApps: ["apps/test.html"],
-    };
-    expect(config.pinnedApps).toEqual(["apps/test.html"]);
   });
 
   it("moves, removes, and adds Desktop icons through bounded PATCH updates", async () => {

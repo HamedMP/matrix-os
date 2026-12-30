@@ -1519,13 +1519,13 @@ describe("CanonicalChatWorkspace", () => {
     const routeClient = client();
     vi.mocked(routeClient.list).mockResolvedValue({ items: [runningRecord] });
     // Like the gateway, each accepted change moves the Chat on for the next read.
-    let server = { revision: running.chat.revision, queuedTurns: [first, second] };
-    const accept = (queuedTurns: typeof server.queuedTurns) => {
-      server = { revision: server.revision + 1, queuedTurns };
+    let server = { revision: running.chat.revision, queuedTurns: [first, second], messages: running.messages };
+    const accept = (queuedTurns: typeof server.queuedTurns, messages = server.messages) => {
+      server = { revision: server.revision + 1, queuedTurns, messages };
     };
     vi.mocked(routeClient.getDetail).mockImplementation(async () => ({
       record: { ...runningRecord, chat: { ...runningRecord.chat, revision: server.revision } },
-      messages: running.messages,
+      messages: server.messages,
       turns: running.turns,
       runs: [activeRunRecord],
       activities: running.activities,
@@ -1663,6 +1663,7 @@ describe("CanonicalChatWorkspace", () => {
     expect(screen.getByRole("button", { name: "Steering First queued turn" })).toBeTruthy();
     expect(within(screen.getByRole("log")).queryByText("First queued turn")).toBeNull();
     expect(routeClient.steerQueuedTurn).toHaveBeenCalledTimes(1);
+    accept([third], [...running.messages, steered.message]);
     finishSteer(steered);
     await waitFor(() => expect(routeClient.steerQueuedTurn).toHaveBeenCalledWith(
       running.chat.id,

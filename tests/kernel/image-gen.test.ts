@@ -41,12 +41,6 @@ describe("Image Generation Client", () => {
   });
 
   describe("createImageClient", () => {
-    it("initializes with API key", () => {
-      const client = createImageClient("test-key");
-      expect(client).toBeDefined();
-      expect(typeof client.generateImage).toBe("function");
-    });
-
     it("returns not-configured client when no API key", () => {
       const client = createImageClient("");
       expect(client).toBeDefined();

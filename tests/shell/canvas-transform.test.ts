@@ -24,13 +24,6 @@ describe("Canvas Transform Store", () => {
   });
 
   describe("zoom", () => {
-    it("defaults to zoom 1, pan (0,0)", () => {
-      const s = useCanvasTransform.getState();
-      expect(s.zoom).toBe(1);
-      expect(s.panX).toBe(0);
-      expect(s.panY).toBe(0);
-    });
-
     it("zoomIn increases zoom by ZOOM_STEP", () => {
       useCanvasTransform.getState().zoomIn();
       expect(useCanvasTransform.getState().zoom).toBeCloseTo(1 + ZOOM_STEP);
@@ -202,15 +195,6 @@ describe("Canvas Transform Store", () => {
   });
 
   describe("isAnimating flag", () => {
-    it("defaults to false", () => {
-      expect(useCanvasTransform.getState().isAnimating).toBe(false);
-    });
-
-    it("can be set to true", () => {
-      useCanvasTransform.setState({ isAnimating: true });
-      expect(useCanvasTransform.getState().isAnimating).toBe(true);
-    });
-
     it("zoomAtPoint cancels a programmatic zoom animation", () => {
       vi.useFakeTimers();
       useCanvasTransform.getState().zoomToWindow({ x: 0, y: 0, width: 400, height: 300 }, 1200, 800);

@@ -35,15 +35,6 @@ describe("T1530: PostgreSQL service manager", () => {
     if (homePath) rmSync(homePath, { recursive: true, force: true });
   });
 
-  it("creates PostgresManager with activate/deactivate lifecycle", () => {
-    mgr = createPostgresManager(defaultConfig(homePath));
-    expect(typeof mgr.activate).toBe("function");
-    expect(typeof mgr.deactivate).toBe("function");
-    expect(typeof mgr.status).toBe("function");
-    expect(typeof mgr.createAppDatabase).toBe("function");
-    expect(typeof mgr.getConnectionString).toBe("function");
-  });
-
   it("starts in inactive state", () => {
     mgr = createPostgresManager(defaultConfig(homePath));
     const status = mgr.status();

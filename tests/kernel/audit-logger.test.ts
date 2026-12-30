@@ -33,11 +33,6 @@ describe("T1370: File audit logger", () => {
     rmSync(homePath, { recursive: true, force: true });
   });
 
-  it("initializes without error", () => {
-    expect(logger).toBeDefined();
-    expect(typeof logger.log).toBe("function");
-  });
-
   it("logs file write operations with path, size, actor", () => {
     logger.log({
       op: "write",

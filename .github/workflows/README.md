@@ -88,9 +88,15 @@ Caches are accelerators, never a substitute for validation.
 Every unit shard uploads `unit-profile-<shard>` with Vitest JSON, including on
 test failure, retained for seven days. Profile timings describe execution;
 measure runner queue and installation separately when assessing the five-minute
-target. Duration-based shard balancing, a timing manifest and profile-refresh
-tooling are planned in a separate follow-up; they are not included in this
-hosted-workflow layer.
+target. Shards are balanced with `scripts/ci/test-durations.json`; refresh it from
+those artifacts with `scripts/ci/test-profile.mjs`.
+
+The matrix has eight unit shards on hosted runners and four on the pool, which has
+four slots; `scripts/ci/select-runner.mjs` emits the list. Hosted shards start the
+PostgreSQL server preinstalled on the runner image and point platform fixtures at
+it. If it does not start, or on the pool, those fixtures use PGlite: the same
+tests, but slower. Every other `kysely-pglite` engine restores one empty database
+image (`tests/helpers/kysely-pglite-snapshot.ts`) instead of running initdb.
 
 Core workflows stay GitHub-hosted, with one exception: unit shards, Pattern Scan
 and both E2E lanes use the dedicated host's runner pool (`matrix-ci`) when its

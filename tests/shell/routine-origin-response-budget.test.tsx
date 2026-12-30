@@ -49,9 +49,10 @@ function delayed(init: RequestInit | undefined, body: unknown, delayMs?: number)
   });
 }
 
+// These wait out real 10s, 12s and 30s deadlines and share no state, so they wait together.
 // Named regression: treating the decision POST as an ordinary 10s read loses
 // a legitimate committed-decision acknowledgement returned after 12s.
-it("accepts a legitimate 12s source decision ACK through the real Web Desktop client and shared strict parser", async () => {
+it.concurrent("accepts a legitimate 12s source decision ACK through the real Web Desktop client and shared strict parser", async () => {
   const fetcher = vi.fn<typeof fetch>((_url, init) => delayed(init, ACK, 12_000));
   const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn: fetcher });
   const origin = client.agents!.bots!.routineOrigin!;
@@ -68,7 +69,7 @@ function originClient(entry: typeof ENTRIES[number], fetcher: typeof fetch) {
   return createRoutineOriginClient((path, method, body, options) => request({ path, method, body, ...options }));
 }
 
-it.each(ENTRIES)("bounds a hanging %s decision at 30s without resubmitting it", async entry => {
+it.concurrent.each(ENTRIES)("bounds a hanging %s decision at 30s without resubmitting it", async entry => {
   const caller = new AbortController();
   const fetcher = vi.fn<typeof fetch>((_url, init) => delayed(init, ACK));
   let settled = false;
@@ -85,7 +86,7 @@ it.each(ENTRIES)("bounds a hanging %s decision at 30s without resubmitting it", 
   } finally { clearTimeout(guard); caller.abort(); await result; }
 }, 40_000);
 
-it.each(ENTRIES)("honors explicit caller cancellation for a %s decision without retry", async entry => {
+it.concurrent.each(ENTRIES)("honors explicit caller cancellation for a %s decision without retry", async entry => {
   const caller = new AbortController();
   const fetcher = vi.fn<typeof fetch>((_url, init) => delayed(init, ACK));
   const result = originClient(entry, fetcher).resolve(CHAT, INTERACTION, DECISION, caller.signal).catch(() => "cancelled");
@@ -97,14 +98,14 @@ it.each(ENTRIES)("honors explicit caller cancellation for a %s decision without 
   expect(fetcher.mock.calls[0]![1]?.signal?.aborted).toBe(true);
 });
 
-it.each(ENTRIES)("retains the ordinary 10s read deadline for %s source-origin reads", async entry => {
+it.concurrent.each(ENTRIES)("retains the ordinary 10s read deadline for %s source-origin reads", async entry => {
   const fetcher = vi.fn<typeof fetch>((_url, init) => delayed(init, view(), 12_000));
   await expect(originClient(entry, fetcher).get(CHAT)).rejects.toThrow();
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0]![1]?.signal?.aborted).toBe(true);
 }, 15_000);
 
-it("retains the ordinary 10s deadline for another Bot decision POST", async () => {
+it.concurrent("retains the ordinary 10s deadline for another Bot decision POST", async () => {
   const fetcher = vi.fn<typeof fetch>((_url, init) => delayed(init, ACK, 12_000));
   const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn: fetcher });
   await expect(client.agents!.bots!.resolve(CHAT, INTERACTION, DECISION)).rejects.toThrow();

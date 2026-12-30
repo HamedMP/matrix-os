@@ -28,8 +28,9 @@ function scanChange(
     commit = true,
     args = ["--diff", "origin/main"],
     rename,
+    remove = [],
     afterCommit = {},
-  }: { commit?: boolean; args?: string[]; rename?: [string, string]; afterCommit?: Record<string, string> } = {},
+  }: { commit?: boolean; args?: string[]; rename?: [string, string]; remove?: string[]; afterCommit?: Record<string, string> } = {},
 ) {
   const repo = mkdtempSync(join(tmpdir(), "matrix-added-patterns-"));
   repos.push(repo);
@@ -41,6 +42,7 @@ function scanChange(
   git(repo, ["commit", "-q", "-m", "base"]);
   git(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
   if (rename) git(repo, ["mv", ...rename]);
+  if (remove.length) git(repo, ["rm", "-q", ...remove]);
   writeFiles(repo, change);
   if (commit) {
     git(repo, ["add", "-A"]);
@@ -313,6 +315,23 @@ describe("PR size rule", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).not.toContain("[pr-size]");
+  });
+
+  it("does not count fully deleted files, which need no line review", () => {
+    const base = manyFiles(60);
+    const result = scanChange(base, { "docs/note.md": "why\n" }, {
+      args: ["--diff", "origin/main", "--pr"], remove: Object.keys(base),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain("[pr-size]");
+  });
+
+  it("still counts edited files that only lose lines", () => {
+    const result = scanChange(manyFiles(51, 5), manyFiles(51, 1), { args: ["--diff", "origin/main", "--pr"] });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("this change touches 51 files");
   });
 
   it("skips the size limit on CI push ranges, which can hold several merged PRs", () => {

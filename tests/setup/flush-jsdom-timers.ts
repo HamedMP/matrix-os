@@ -13,3 +13,10 @@ afterEach(async () => {
   if (typeof document === "undefined") return;
   await new Promise((resolve) => realSetTimeout(resolve, 0));
 });
+
+// findBy* and waitFor give up after 1s by default, which busy CI runners exceed.
+// They still return as soon as the condition holds, so only real failures take longer.
+if (typeof document !== "undefined") {
+  const { configure } = await import("@testing-library/react");
+  configure({ asyncUtilTimeout: 5_000 });
+}

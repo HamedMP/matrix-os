@@ -2,7 +2,7 @@
 
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 const clerkState = vi.hoisted(() => ({
@@ -106,6 +106,12 @@ function computerList(slots: string[]) {
 }
 
 describe("BillingGate", () => {
+  // The cold import took over 20s on busy runners: the first test timed out, and its late render
+  // was then counted by the next test. Transform the module graph under the hook timeout instead.
+  beforeAll(async () => {
+    await loadBillingGate();
+  });
+
   beforeEach(async () => {
     vi.resetModules();
     vi.restoreAllMocks();
