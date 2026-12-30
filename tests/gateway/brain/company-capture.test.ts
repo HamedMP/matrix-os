@@ -42,11 +42,12 @@ describe("Company Brain stores only messages sent to Matrix (C-10)", () => {
     const mention = await service.captureMatrixMessage(projectScope, childScope, actors.owner, { ...base, kind: "mention", text: "@Matrix what did we decide on pricing?" });
     const reply = await service.captureMatrixMessage(projectScope, childScope, actors.owner, { ...base, eventId: "Ev2", kind: "matrix_reply", text: "Pricing stays at $20 [1]." });
     expect(await service.captureMatrixMessage(projectScope, childScope, actors.owner, { ...base, kind: "mention", text: "@Matrix what did we decide on pricing?" })).toEqual(mention);
-    const rows = await db.selectFrom("company_brain_documents").select(["title", "text"]).where("scope_id", "=", projectScope).orderBy("title").execute();
+    const rows = await db.selectFrom("company_brain_sender_captures").select(["title", "text"]).where("scope_id", "=", projectScope).orderBy("title").execute();
     expect(rows).toEqual([
       { title: "Matrix reply in Slack", text: "Pricing stays at $20 [1]." },
       { title: "Slack message to Matrix", text: "@Matrix what did we decide on pricing?" },
     ]);
+    expect(await db.selectFrom("company_brain_documents").select("source_id").execute()).toEqual([]);
     expect(reply.sourceId).not.toBe(mention.sourceId);
   });
 
@@ -56,6 +57,7 @@ describe("Company Brain stores only messages sent to Matrix (C-10)", () => {
     }
     await expect(service.captureMatrixMessage(projectScope, childScope, actors.owner, { ...base, kind: "channel_history", text: "hi" })).rejects.toThrow();
     await expect(service.captureMatrixMessage(projectScope, childScope, actors.owner, { ...base, kind: "mention", text: "x".repeat(8_001) })).rejects.toThrow();
-    expect(await db.selectFrom("company_brain_documents").select("source_id").execute()).toEqual([]);
+    expect(await db.selectFrom("company_brain_documents").select("source_id")
+      .unionAll(db.selectFrom("company_brain_sender_captures").select("source_id")).execute()).toEqual([]);
   });
 });

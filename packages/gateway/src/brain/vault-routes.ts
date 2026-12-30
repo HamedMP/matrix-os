@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import {
   BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
   BrainPauseRequestSchema, BrainWriteNoteRequestSchema, type BrainEvent, type BrainPrivacyFacts,
-  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, type BrainIndexState, type BrainStatus,
+  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, BRAIN_NOTE_MAX_BYTES, type BrainIndexState, type BrainStatus,
 } from "@matrix-os/contracts/brain";
 import {
   isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
@@ -20,6 +20,8 @@ import { createBrainAskRoutes } from "./ask/routes.js";
 import { BrainSettingsConflict, type BrainSettingsService } from "./settings-service.js";
 import type { BrainAnswerPort } from "./ask/service.js";
 import { createBrainOnboardingRoutes } from "./onboarding/routes.js";
+import { createBrainEntityRoutes } from "./entities/routes.js";
+import { BrainEntityConflict, type BrainEntityRepository } from "./entities/repository.js";
 import { BrainOnboardingConflict, type BrainOnboardingService } from "./onboarding/session-repository.js";
 import { BrainSuggestionConflict, type BrainSuggestionService } from "./onboarding/suggestions.js";
 
@@ -34,6 +36,8 @@ export interface BrainRuntime {
   settings: BrainSettingsService | null;
   answer: BrainAnswerPort | null;
   onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService } | null;
+  /** What Brain learned from sources (7B-L2); null without a database or owner. */
+  entities: BrainEntityRepository | null;
 }
 
 export interface BrainRouteOptions {
@@ -46,7 +50,8 @@ export interface BrainRouteOptions {
   now?: () => Date;
 }
 
-const NOTE_PUT_LIMIT = Math.ceil(1.1 * 1024 * 1024);
+/** Six wire bytes per decoded byte for JSON escapes, plus the path and request envelope. */
+const NOTE_PUT_LIMIT = 6 * BRAIN_NOTE_MAX_BYTES + 64 * 1024;
 /** Frames waiting for a slow event-stream client before it is disconnected. */
 export const SSE_QUEUE_MAX_BYTES = 256 * 1024;
 const SMALL_LIMIT = 16 * 1024;
@@ -72,6 +77,9 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       return c.json({ ...brainErrorResponse("conflict").body, session: error.current }, 409);
     }
     if (error instanceof BrainSettingsConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
+    }
+    if (error instanceof BrainEntityConflict) {
       return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
     }
     if (error instanceof BrainNoteConflict) {
@@ -122,8 +130,11 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   });
 
   app.put("/notes", bodyLimit({ maxSize: NOTE_PUT_LIMIT, onError: tooLarge }), async (c) => {
-    const input = BrainWriteNoteRequestSchema.parse(await c.req.json());
-    return c.json(await runtime().vault.write(input));
+    const body: unknown = await c.req.json();
+    // The wire limit leaves room for escaping, so an oversized note is refused here, as too large.
+    const content = typeof body === "object" && body !== null ? (body as { content?: unknown }).content : undefined;
+    if (typeof content === "string" && Buffer.byteLength(content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
+    return c.json(await runtime().vault.write(BrainWriteNoteRequestSchema.parse(body)));
   });
 
   app.delete("/notes", bodyLimit({ maxSize: DELETE_LIMIT, onError: tooLarge }), async (c) => {
@@ -178,7 +189,13 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   app.route("/", createBrainOnboardingRoutes(() => {
     const started = runtime();
     if (!started.onboarding) throw new BrainError("unavailable");
-    return { ...started.onboarding, vault: started.vault };
+    return { ...started.onboarding, vault: started.vault, entities: started.entities };
+  }, owner, options.flags));
+
+  app.route("/", createBrainEntityRoutes(() => {
+    const repository = runtime().entities;
+    if (!repository) throw new BrainError("unavailable");
+    return repository;
   }, owner, options.flags));
 
   app.get("/index", (c) => {

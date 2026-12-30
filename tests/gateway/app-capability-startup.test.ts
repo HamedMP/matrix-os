@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { Hono } from "hono";
 const state = vi.hoisted(() => ({
-  integration: vi.fn(), ai: vi.fn(), piClose: vi.fn(async () => {}), hermesClose: vi.fn(async () => {}),
+  integration: vi.fn(), ai: vi.fn(), aiRuntime: vi.fn(), piClose: vi.fn(async () => {}), hermesClose: vi.fn(async () => {}),
 }));
 vi.mock("../../packages/gateway/src/app-capabilities/routes.js", () => ({ createAppCapabilityRoutes: (options: unknown) => { state.integration(options); return new Hono().get("/", c => c.json({ ready: true })); } }));
-vi.mock("../../packages/gateway/src/app-ai/runtime.js", () => ({ isAppAiAllowed: async () => false, createRuntimeAppAiRoutes: (options: unknown) => { state.ai(options); return new Hono().get("/", c => c.json({ ready: true })); } }));
+vi.mock("../../packages/gateway/src/app-ai/runtime.js", () => ({ isAppAiAllowed: async () => false, createAppAiRouteRuntime: (options: unknown) => { state.aiRuntime(options); return {}; }, createRuntimeAppAiRoutes: (options: unknown) => { state.ai(options); return new Hono().get("/", c => c.json({ ready: true })); } }));
 vi.mock("../../packages/gateway/src/app-ai/pi-sdk-completion.js", () => ({ createPiSdkAppCompletion: () => ({ close: state.piClose }) }));
 vi.mock("../../packages/gateway/src/app-ai/hermes-completion.js", () => ({ createHermesAppCompletion: () => ({ close: state.hermesClose }) }));
 import { registerAppIntegrationCapabilities, registerAppAiCapabilities, createAppAiSubscriptionObservation } from "../../packages/gateway/src/server/app-capabilities.js";
@@ -17,6 +17,9 @@ it("mounts app integration and AI routes with injected owner dependencies and dr
   expect((await app.request("/api/bridge/ai")).status).toBe(200);
   expect(state.integration).toHaveBeenCalledWith(expect.objectContaining({ ownerIds: ["owner"], integrations: null }));
   expect(state.ai).toHaveBeenCalledWith(expect.objectContaining({ ownerIds: ["owner"], piSdkCompletion: expect.any(Object), hermesCompletion: expect.any(Object) }));
+  // The in-process runtime (Brain Ask) shares the HTTP routes' completions and request lifetime.
+  expect(state.aiRuntime.mock.calls[0]![0]).toBe(state.ai.mock.calls[0]![0]);
+  expect(runtime.routeRuntime).toBeDefined();
   state.piClose.mockRejectedValueOnce(new Error("synthetic drain failure"));
   await expect(runtime.close()).rejects.toThrow();
   expect(state.piClose).toHaveBeenCalledOnce();

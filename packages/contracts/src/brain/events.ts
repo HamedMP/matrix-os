@@ -1,4 +1,6 @@
 import { z } from "zod/v4";
+import { BrainCaptureChannelSchema } from "./capture.js";
+import { BrainOnboardingStageSchema } from "./onboarding.js";
 import { BrainEtagSchema, BrainNotePathSchema } from "./vault.js";
 
 export const BRAIN_EVENT_HEARTBEAT_MS = 15_000;
@@ -24,7 +26,36 @@ export const BrainPausedEventSchema = z.object({
   payload: z.object({ paused: z.boolean(), revision: z.number().int().positive() }),
 });
 
-export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema]);
+/** Learned entities changed (7B-L2): kinds and counts only, so views refresh without ids or content. */
+export const BrainEntityChangedEventSchema = z.object({
+  type: z.literal("brain.entity.changed"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.object({
+    kind: z.enum(["person", "subscription", "important_date", "recurring"]),
+    change: z.enum(["learned", "confirmed", "dismissed", "updated"]),
+    count: z.number().int().positive().max(100_000),
+  }),
+});
+
+export const BrainOnboardingStageEventSchema = z.object({
+  type: z.literal("brain.onboarding.stage"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.strictObject({ sessionId: z.uuid(), stage: BrainOnboardingStageSchema, revision: z.number().int().positive() }),
+});
+
+export const BrainCaptureSavedEventSchema = z.object({
+  type: z.literal("brain.capture.saved"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.strictObject({ captureId: z.uuid(), channel: BrainCaptureChannelSchema }),
+});
+
+export const BrainEventSchema = z.discriminatedUnion("type", [
+  BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema,
+  BrainOnboardingStageEventSchema, BrainCaptureSavedEventSchema,
+]);
 export type BrainEvent = z.infer<typeof BrainEventSchema>;
 export type BrainEventType = BrainEvent["type"];
 

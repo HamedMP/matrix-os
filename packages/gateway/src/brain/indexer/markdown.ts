@@ -6,24 +6,47 @@ export const BRAIN_INDEX_BODY_MAX_BYTES = 65_536;
 export interface ParsedNote {
   title: string;
   aliases: string[];
-  /** Normalized link targets (see `normalizeTarget`), deduplicated, in first-seen order. */
+  /** Normalized link targets (see `normalizeTarget`: a path when qualified, a name when bare), deduplicated, in first-seen order. */
   links: string[];
   tags: string[];
   /** Frontmatter as flat key → string pairs (lists joined by ", "). */
   properties: Record<string, string>;
 }
 
-/** `Projects/Launch.md` → `launch`; `[[Launch|the launch]]` → `launch`. Case-insensitive, no folder. */
+/** A vault path or link target without leading slashes or the `.md` suffix: `Projects/Launch.md` → `Projects/Launch`. */
+function withoutExtension(path: string): string {
+  return path.trim().replace(/^\/+/, "").replace(/\.md$/i, "").trim();
+}
+
+/**
+ * What a written link names, case-insensitive, without alias, heading or `.md`. A qualified target
+ * keeps its folder and names one path (`[[Projects/Launch|plan]]` → `projects/launch`); a bare one
+ * is a note name (`[[Launch#goals]]` → `launch`). The index stores this value.
+ */
 export function normalizeTarget(raw: string): string {
-  const withoutAlias = raw.split("|")[0] ?? "";
-  const withoutHeading = withoutAlias.split("#")[0] ?? "";
-  const leaf = withoutHeading.trim().split("/").pop() ?? "";
-  return leaf.replace(/\.md$/i, "").trim().toLowerCase();
+  return withoutExtension(raw.split(/[|#]/)[0] ?? "").toLowerCase();
 }
 
 export function noteNameFromPath(path: string): string {
   const leaf = path.split("/").pop() ?? path;
   return leaf.replace(/\.md$/i, "");
+}
+
+/** A qualified link to a root note uses ./ to distinguish it from a bare name. */
+export function qualifiedLinkTarget(path: string): string {
+  const relative = withoutExtension(path);
+  return relative.includes("/") ? relative : `./${relative}`;
+}
+
+/**
+ * The one link resolver: every normalized target that resolves to the note at `path`. Its own path
+ * (qualified links), then its file name and title (bare links, shared by same-named notes). A title
+ * containing `/` is never a target, because a link written that way names a path. Graph, Backlinks,
+ * rename and note-scoped Ask all match stored targets against this list.
+ */
+export function linkTargetsFor(path: string, title: string): string[] {
+  const names = [noteNameFromPath(path), title].map((name) => name.trim().toLowerCase()).filter((name) => name && !name.includes("/"));
+  return [...new Set([qualifiedLinkTarget(path).toLowerCase(), ...names])].filter(Boolean);
 }
 
 const WIKI_LINK = /\[\[([^\[\]\n]{1,300})\]\]/g;
@@ -162,31 +185,42 @@ export function findUnlinkedMentions(content: string, term: string): Array<{ ind
 }
 
 /** Wraps every unlinked mention of `term` in `[[...]]`, keeping the original casing as an alias when it differs. */
-export function linkMentions(content: string, term: string, target: string): { content: string; linked: number } {
+export function linkMentions(content: string, term: string, target: string, displayName = target): { content: string; linked: number } {
   const mentions = findUnlinkedMentions(content, term);
   let result = content;
   for (const mention of [...mentions].reverse()) {
     const original = result.slice(mention.index, mention.index + mention.length);
-    const link = original === target ? `[[${target}]]` : `[[${target}|${original}]]`;
+    const link = original === displayName ? `[[${target}]]` : `[[${target}|${original}]]`;
     result = result.slice(0, mention.index) + link + result.slice(mention.index + mention.length);
   }
   return { content: result, linked: mentions.length };
 }
 
-/**
- * Rewrites `[[Old]]`, `[[Old|alias]]` and `[[Old#h]]` (any folder prefix) to point at `newName`,
- * in prose only: frontmatter, fenced and inline code (examples) are left as written.
- */
-export function rewriteLinks(content: string, oldName: string, newName: string): { content: string; rewritten: number } {
-  const old = oldName.toLowerCase();
+/** Rewrite links that follow this move, preserving aliases, headings and code examples. */
+export function rewriteLinks(
+  content: string, from: string, to: string,
+  options: { title?: string; ambiguous?: ReadonlySet<string>; qualifyDestination?: boolean } = {},
+): { content: string; rewritten: number; ambiguousTargets?: string[] } {
+  const targets = linkTargetsFor(from, options.title ?? noteNameFromPath(from));
+  const newPath = qualifiedLinkTarget(to);
+  const newName = noteNameFromPath(to);
   const { bodyStart, blocked } = nonProseRanges(content, false);
+  const ambiguousTargets = new Set<string>();
   let rewritten = 0;
   const next = content.replace(WIKI_LINK, (whole, inner: string, index: number) => {
     if (index < bodyStart || blocked.some(([start, end]) => index >= start && index < end)) return whole;
-    if (normalizeTarget(inner) !== old) return whole;
+    const target = normalizeTarget(inner);
+    if (!targets.includes(target)) return whole;
+    if (options.ambiguous?.has(target)) {
+      ambiguousTargets.add(target);
+      return whole;
+    }
+    const explicit = target.includes("/");
+    const destination = explicit || options.qualifyDestination ? newPath : newName;
+    if (normalizeTarget(destination) === target) return whole;
+    const written = inner.split(/[|#]/)[0] ?? "";
     rewritten++;
-    const rest = inner.slice((inner.split(/[|#]/)[0] ?? "").length);
-    return `[[${newName}${rest}]]`;
+    return `[[${destination}${inner.slice(written.length)}]]`;
   });
-  return { content: next, rewritten };
+  return { content: next, rewritten, ...(ambiguousTargets.size ? { ambiguousTargets: [...ambiguousTargets] } : {}) };
 }

@@ -38,5 +38,7 @@ export const BrainGraphSchema = z.object({
   focus: z.string().nullable(),
   /** More links exist than the graph reads; some links (and neighbours) are not shown. */
   linksTruncated: z.boolean().optional(),
+  /** Edges between the returned nodes that the 8,000-edge response cap left out. */
+  hiddenEdgeCount: z.number().int().nonnegative().optional(),
 });
 export type BrainGraph = z.infer<typeof BrainGraphSchema>;
