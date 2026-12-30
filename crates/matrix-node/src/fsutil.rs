@@ -70,6 +70,15 @@ pub fn read_private_file(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>>
     Ok(Some(bytes))
 }
 
+/// Removes `path` itself (never what a symlink points at). Missing is fine.
+pub fn remove_file_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(Error::io("remove", path, err)),
+    }
+}
+
 /// True when `path` exists as a regular file (a symlink does not count).
 pub fn regular_file_exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
