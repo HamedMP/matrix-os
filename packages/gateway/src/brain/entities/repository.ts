@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import {
-  BrainEntityKindSchema, BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, BRAIN_ONBOARDING_REVIEWED_MAX, type BrainEntity, type BrainEntityCorrection, type BrainEntityKind, type BrainEntityStatus,
+  BrainEntityKindSchema, BrainEntitySchema, BrainEvidenceSchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, BRAIN_ONBOARDING_REVIEWED_MAX, type BrainEntity, type BrainEntityCorrection, type BrainEntityKind, type BrainEntityStatus,
   type BrainSubscriptionTotals,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
@@ -10,6 +10,8 @@ import { BrainNoteConflict, type VaultService } from "../vault-service.js";
 import { personFileName } from "../onboarding/person-notes.js";
 import { addPersonToApp, addSubscriptionToApp, appNameKey, type AppSlug } from "../onboarding/seed-apps.js";
 import { subscriptionTotals, type SubscriptionData } from "../extract/subscriptions.js";
+import { brainCopyHash, brainParentBindings, registerBrainCopy, requireBrainSource } from "../sources/provenance.js";
+import { writeGooglePersonNote } from "../sources/derived-note.js";
 import type { ExtractedEntity } from "../extract/types.js";
 
 export class BrainEntityConflict extends BrainError {
@@ -30,7 +32,7 @@ export interface BrainConfirmResult {
 }
 const UPSERT_BATCH = 200;
 
-type Row = { id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
+type Row = { google_source_id?: string | null; id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
 
 const CursorSchema = z.tuple([BrainEntityKindSchema, z.string().min(1).max(400)]);
 function encodeCursor(kind: string, key: string): string {
@@ -44,6 +46,10 @@ function decodeCursor(cursor: string): { kind: BrainEntityKind; key: string } {
     if (error instanceof SyntaxError || error instanceof z.ZodError) throw new BrainError("invalid");
     throw error;
   }
+}
+
+function toEvidence(row: { evidence: unknown }): string[] {
+  return z.array(BrainEvidenceSchema).max(BRAIN_ENTITY_EVIDENCE_MAX).parse(row.evidence).map(({ itemId }) => itemId);
 }
 
 function toEntity(row: Row): BrainEntity {
@@ -77,22 +83,44 @@ export class BrainEntityRepository {
     }
   }
 
-  async upsertCandidates(ownerId: string, entities: ReadonlyArray<ExtractedEntity<BrainEntityKind, unknown>>): Promise<number> {
+  async upsertCandidates(
+    ownerId: string, entities: ReadonlyArray<ExtractedEntity<BrainEntityKind, unknown>>,
+    googleSourceId?: string, signal?: AbortSignal,
+  ): Promise<number> {
+    if (googleSourceId && !this.db.isTransaction) {
+      return this.db.transaction().execute((trx) => new BrainEntityRepository(trx, null).upsertCandidates(ownerId, entities, googleSourceId, signal));
+    }
     let written = 0;
     const learned = new Map<BrainEntityKind, number>();
     for (let i = 0; i < entities.length; i += UPSERT_BATCH) {
+      signal?.throwIfAborted();
       const rows = entities.slice(i, i + UPSERT_BATCH).map((entity) => {
         // Validated against the shared schema before anything is stored.
         BrainEntitySchema.parse({ id: "00000000-0000-4000-8000-000000000000", kind: entity.kind, status: "candidate", data: entity.data, evidence: entity.evidence.slice(-BRAIN_ENTITY_EVIDENCE_MAX), revision: 1 });
-        return { owner_id: ownerId, kind: entity.kind, key: entity.key, data: JSON.stringify(entity.data), evidence: JSON.stringify(entity.evidence.slice(-BRAIN_ENTITY_EVIDENCE_MAX)) };
+        return {
+          owner_id: ownerId, kind: entity.kind, key: entity.key, data: JSON.stringify(entity.data),
+          evidence: JSON.stringify(entity.evidence.slice(-BRAIN_ENTITY_EVIDENCE_MAX)), google_source_id: googleSourceId ?? null,
+        };
       });
       const result = await this.db.insertInto("brain_entities").values(rows)
         .onConflict((oc) => oc.columns(["owner_id", "key"]).doUpdateSet({
-          data: sql`excluded.data`, evidence: sql`excluded.evidence`, revision: sql`brain_entities.revision + 1`, updated_at: sql`now()`,
-        }).where("brain_entities.status", "=", "candidate").where("brain_entities.owner_edited", "=", false).where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
-        .returning(["id", "kind"]).execute();
+          data: sql`excluded.data`, evidence: sql`excluded.evidence`, google_source_id: sql`excluded.google_source_id`, revision: sql`brain_entities.revision + 1`, updated_at: sql`now()`,
+        }).where("brain_entities.status", "=", "candidate").where("brain_entities.owner_edited", "=", false)
+          .where("brain_entities.deleted_at", "is", null)
+          .where(sql<boolean>`(brain_entities.google_source_id IS NULL OR brain_entities.google_source_id = excluded.google_source_id)`).where(sql<boolean>`(brain_entities.data, brain_entities.evidence, brain_entities.google_source_id)
+          IS DISTINCT FROM (excluded.data, excluded.evidence, excluded.google_source_id)`))
+        .returning(["id", "kind", "data", "evidence"]).execute();
       written += result.length;
-      for (const row of result) learned.set(row.kind, (learned.get(row.kind) ?? 0) + 1);
+      const evidence = googleSourceId ? result.map(toEvidence) : [];
+      const parents = evidence.length ? await brainParentBindings(this.db, ownerId, "item", evidence.flat()) : null;
+      for (const [index, row] of result.entries()) {
+        signal?.throwIfAborted();
+        if (parents) {
+          const bindings = evidence[index]!.flatMap((id) => parents.get(id) ?? []);
+          await registerBrainCopy(this.db, ownerId, "entity", row.id, brainCopyHash(JSON.stringify([row.data, row.evidence])), bindings);
+        }
+        learned.set(row.kind, (learned.get(row.kind) ?? 0) + 1);
+      }
     }
     await this.publish(ownerId, [...learned].map(([kind, count]) => ({ kind, change: "learned" as const, count })));
     return written;
@@ -149,17 +177,18 @@ export class BrainEntityRepository {
    */
   async decide(ownerId: string, id: string, decision: "confirm" | "dismiss", baseRevision: number): Promise<BrainEntity> {
     const updated = await this.db.transaction().execute(async (trx) => {
+      await this.lockGoogleSources(trx, ownerId);
       const row = await trx.updateTable("brain_entities")
         .set({ status: decision === "confirm" ? "confirmed" : "dismissed", revision: sql`revision + 1`, updated_at: sql`now()` })
         .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null)
-        .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
+        .returning(["id", "kind", "status", "data", "evidence", "revision", "google_source_id"]).executeTakeFirst();
       if (!row) return null;
       const entity = toEntity(row);
-      if (decision === "confirm") await this.addToApps(trx, entity);
+      if (decision === "confirm") await this.addToApps(trx, ownerId, entity, row.google_source_id);
       return entity;
     });
     if (updated) {
-      if (decision === "confirm") await this.writeNotes([updated]);
+      if (decision === "confirm") await this.writeNotes(ownerId, [updated]);
       await this.publish(ownerId, [{ kind: updated.kind, change: decision === "confirm" ? "confirmed" : "dismissed", count: 1 }]);
       return updated;
     }
@@ -190,23 +219,24 @@ export class BrainEntityRepository {
     const result: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
     if (reviewed.length === 0) return result;
     if (reviewed.length > CONFIRM_REVIEWED_MAX) throw new BrainError("invalid");
+    await this.lockGoogleSources(trx, ownerId);
     const rows = await sql<Row>`
       UPDATE brain_entities AS e SET status = 'confirmed', revision = e.revision + 1, updated_at = now()
       FROM jsonb_to_recordset(${JSON.stringify(reviewed.map((entry) => ({ id: entry.id, revision: entry.revision })))}::jsonb) AS r(id uuid, revision integer)
       WHERE e.id = r.id AND e.revision = r.revision AND e.owner_id = ${ownerId} AND e.status = 'candidate' AND e.deleted_at IS NULL
-      RETURNING e.id, e.kind, e.status, e.data, e.evidence, e.revision`.execute(trx);
+      RETURNING e.id, e.kind, e.status, e.data, e.evidence, e.revision, e.google_source_id`.execute(trx);
     for (const row of rows.rows) {
       const entity = toEntity(row);
       result.counts[entity.kind] += 1;
       result.confirmed.push(entity);
-      await this.addToApps(trx, entity);
+      await this.addToApps(trx, ownerId, entity, row.google_source_id);
     }
     return result;
   }
 
   /** After the commit: person notes (outside any transaction) and the change events. */
   async afterConfirmed(ownerId: string, result: BrainConfirmResult): Promise<void> {
-    await this.writeNotes(result.confirmed);
+    await this.writeNotes(ownerId, result.confirmed);
     await this.publish(ownerId, BRAIN_ENTITY_KINDS.map((kind) => ({ kind, change: "confirmed" as const, count: result.counts[kind] })));
   }
 
@@ -218,6 +248,7 @@ export class BrainEntityRepository {
   /** One bounded batch, locked, so every confirmed row also gets its app row. */
   private async confirmBatch(trx: Kysely<BrainDatabase>, ownerId: string): Promise<BrainConfirmResult> {
     const result: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
+    await this.lockGoogleSources(trx, ownerId);
     const batch = await trx.selectFrom("brain_entities").select("id")
       .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
       .orderBy("created_at").limit(CONFIRM_BATCH).forUpdate().execute();
@@ -225,20 +256,33 @@ export class BrainEntityRepository {
     const rows = await trx.updateTable("brain_entities")
       .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
       .where("id", "in", batch.map((row) => row.id)).where("status", "=", "candidate")
-      .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
+      .returning(["id", "kind", "status", "data", "evidence", "revision", "google_source_id"]).execute();
     for (const row of rows) {
       const entity = toEntity(row);
       result.counts[entity.kind] += 1;
       result.confirmed.push(entity);
-      await this.addToApps(trx, entity);
+      await this.addToApps(trx, ownerId, entity, row.google_source_id);
     }
     return result;
   }
 
-  /** What confirming adds outside the row: the person's note (created only when missing) and the app rows. */
-  private async addToApps(trx: Kysely<BrainDatabase>, entity: BrainEntity): Promise<void> {
-    if (entity.kind === "person") await addPersonToApp(trx, entity.data);
-    if (entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data);
+  private async lockGoogleSources(trx: Kysely<BrainDatabase>, ownerId: string): Promise<void> {
+    await trx.selectFrom("brain_sources").select("id").where("scope_kind", "=", "personal")
+      .where("scope_id", "=", ownerId).where("kind", "in", ["gmail", "calendar"]).orderBy("id").forShare().execute();
+  }
+
+  private async addToApps(trx: Kysely<BrainDatabase>, ownerId: string, entity: BrainEntity, sourceId?: string | null): Promise<void> {
+    if (sourceId) await requireBrainSource(trx, ownerId, sourceId);
+    const track = sourceId ? async (app: AppSlug, appId: string) => {
+      const parents = await brainParentBindings(trx, ownerId, "entity", [entity.id]);
+      const artifact = await trx.insertInto("brain_source_artifacts")
+        .values({ source_id: sourceId, kind: "app", ref: appId, app,
+          name_key: entity.kind === "person" || entity.kind === "subscription" ? appNameKey(entity.data.name) : null,
+        }).returning("id").executeTakeFirstOrThrow();
+      await registerBrainCopy(trx, ownerId, "app", artifact.id, brainCopyHash(JSON.stringify(entity.data)), parents.get(entity.id)!);
+    } : undefined;
+    if (entity.kind === "person") await addPersonToApp(trx, entity.data, track);
+    if (entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data, track);
   }
 
   /**
@@ -246,13 +290,19 @@ export class BrainEntityRepository {
    * connection, so it must not wait inside an open transaction. Create-only, so a retry is harmless; a
    * failed write is logged and the confirmation stands (the person can add the note by hand).
    */
-  private async writeNotes(entities: readonly BrainEntity[]): Promise<void> {
+  private async writeNotes(ownerId: string, entities: readonly BrainEntity[]): Promise<void> {
     if (!this.vault) return;
     for (const entity of entities) {
       if (entity.kind !== "person") continue;
       try {
-        const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
-        if (notePath) await this.db.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", entity.id).execute();
+        const row = await this.db.selectFrom("brain_entities").select("google_source_id")
+          .where("id", "=", entity.id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
+        if (!row) continue;
+        const notePath = row.google_source_id
+          ? await writeGooglePersonNote(this.db, this.vault, ownerId, row.google_source_id, entity.id, entity.data.name, entity.data.relation)
+          : await this.writePersonNote(entity.data.name, entity.data.relation);
+        if (notePath) await this.db.updateTable("brain_entities").set({ note_path: notePath })
+          .where("id", "=", entity.id).where("owner_id", "=", ownerId).execute();
       } catch (error: unknown) {
         console.warn("[brain] person note failed:", error instanceof Error ? error.name : typeof error);
       }

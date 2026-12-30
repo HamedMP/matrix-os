@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { BrainSourcesProgressSchema } from "./sources.js";
 
 /** Her onboarding stages, in order (Figma C1 … C8). */
 export const BRAIN_ONBOARDING_STAGES = ["hello", "life", "sources", "analysing", "learned", "suggestions", "hatch", "done"] as const;
@@ -58,6 +59,10 @@ export const BrainOnboardingStateSchema = z.object({
   expiresAt: z.iso.datetime(),
 });
 export type BrainOnboardingState = z.infer<typeof BrainOnboardingStateSchema>;
+export const BrainOnboardingStateResponseSchema = z.object({
+  session: BrainOnboardingStateSchema.nullable(),
+  progress: BrainSourcesProgressSchema.optional(),
+});
 
 /** Typed or transcribed utterance text only: never source content (O-2). */
 /** Every write names the session it was based on, so a stale tab can never change a newer session. */

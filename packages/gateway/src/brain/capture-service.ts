@@ -141,8 +141,8 @@ export class BrainCaptureService implements BrainCapturePort {
     return toCapture(current, known !== undefined);
   }
 
-  async trackMove(ownerId: string, from: string, to: string): Promise<void> {
-    await this.options.db.updateTable("brain_captures").set({ target_path: to })
+  async trackMove(ownerId: string, from: string, to: string, db = this.options.db): Promise<void> {
+    await db.updateTable("brain_captures").set({ target_path: to })
       .where("owner_id", "=", ownerId).where("target_path", "=", from).execute();
   }
 

@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { BrainOnboardingStateSchema } from "@matrix-os/contracts/brain";
 import { extractNotedLocally, mergeNoted, nextQuestion } from "../../../packages/gateway/src/brain/onboarding/noted-extractor.js";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
-import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
+import { testAllowance, createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 const session = async (res: Response) => BrainOnboardingStateSchema.parse((await res.json()).session);
@@ -64,7 +64,7 @@ describe("Her onboarding sessions", () => {
     const prompts: string[] = [];
     let reply = '{"noted":[{"kind":"pet","label":"Miso","detail":"cat"}]}';
     const answer: BrainAnswerPort = { describe: async () => ({ available: true, label: "Matrix AI", allowsGoogleData: false }), complete: async (prompt) => { prompts.push(prompt); return reply; } };
-    h = await createBrainHarness({ answer });
+    h = await createBrainHarness({ answer, ports: { "lifecycle.freeOnboardingAllowance": testAllowance } });
     const started = await session(await h.request("/onboarding/start", { method: "POST" }));
     expect(started.notedBy).toEqual({ kind: "model", label: "Matrix AI" });
     const one = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "We have a cat." }) }));
