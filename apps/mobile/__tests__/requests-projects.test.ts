@@ -25,6 +25,7 @@ const summary = {
   slug: "field-notes",
   kind: "scratch",
   updatedAt: serverProject.updatedAt,
+  localPath: serverProject.localPath,
 };
 
 function respond(body: unknown, status = 200): Response {

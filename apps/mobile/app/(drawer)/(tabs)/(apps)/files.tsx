@@ -6,6 +6,8 @@ import File01Icon from "@hugeicons/core-free-icons/File01Icon";
 import Folder01Icon from "@hugeicons/core-free-icons/Folder01Icon";
 
 import { EmptyFolderState } from "@/components/files/EmptyFolderState";
+import { readFailureNotice } from "@/components/files/file-notices";
+import { FileNotice } from "@/components/files/FileNotice";
 import { BackTopBar } from "@/components/shell/BackTopBar";
 import { TabScreen } from "@/components/shell/TabScreen";
 import { FileCreationControls } from "@/components/files/FileCreationControls";
@@ -32,7 +34,7 @@ export default function FilesRoute() {
 function FilesScreen() {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const { computer, entries, isPending, isError, refresh } = useComputerDirectory("");
+  const { computer, entries, isPending, isError, failure, refresh } = useComputerDirectory("");
   const pullToRefresh = usePullToRefresh(refresh);
   const visibleEntries = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -61,7 +63,9 @@ function FilesScreen() {
         </View>
         <Spacer size="md" />
         {isPending ? <FileTileSkeletonGrid /> : null}
-        {isError ? <Text style={styles.statusText}>Files unavailable. Try again.</Text> : null}
+        {failure ? (
+          <FileNotice {...readFailureNotice("folder", failure)} retrying={pullToRefresh.refreshing} onRetry={pullToRefresh.onRefresh} />
+        ) : null}
         {!isPending && !isError && entries.length === 0 ? <EmptyFolderState /> : null}
         {!isPending && !isError && entries.length > 0 && visibleEntries.length === 0 ? (
           <Text style={styles.statusText}>No files match “{query.trim()}”.</Text>

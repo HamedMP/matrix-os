@@ -6,6 +6,11 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import { FileCreationControls } from "@/components/files/FileCreationControls";
 import { IconButton } from "@/components/ui";
+import { fileScreenTitle } from "@/lib/computer-files";
+
+interface FileRoute {
+  route: { params?: Partial<Record<"folder" | "name" | "path", string | string[]>> };
+}
 
 export default function FileBrowserLayout() {
   const router = useRouter();
@@ -14,6 +19,7 @@ export default function FileBrowserLayout() {
   const params = useGlobalSearchParams<{
     folder?: string | string[];
     path?: string | string[];
+    projectId?: string | string[];
   }>();
   const currentPath = resolveFileCreationPath(pathname, params);
   const closeButton = () => (
@@ -27,9 +33,10 @@ export default function FileBrowserLayout() {
       onPress={() => router.dismiss()}
     />
   );
+  // Folders and files can be opened from a chat, a search or another file too.
   const backButton = () => (
     <IconButton
-      accessibilityLabel="Back to previous folder"
+      accessibilityLabel="Back"
       icon={ArrowLeft01Icon}
       iconSize={22}
       iconColor={theme.v2.appColors.ink}
@@ -51,10 +58,11 @@ export default function FileBrowserLayout() {
           contentStyle: { backgroundColor: theme.v2.appColors.canvas },
         }}
       >
+        {/* Named here, not by the screens: a name they set comes after the stack has shown the route's. */}
         <Stack.Screen
           name="index"
-          options={{
-            title: "Files",
+          options={({ route: { params } }: FileRoute) => ({
+            title: fileScreenTitle({ path: params?.folder }) || "Projects",
             headerBackVisible: false,
             headerLeft: closeButton,
             unstable_headerLeftItems: () => [{
@@ -62,11 +70,12 @@ export default function FileBrowserLayout() {
               element: closeButton(),
               hidesSharedBackground: true,
             }],
-          }}
+          })}
         />
         <Stack.Screen
           name="[...path]"
-          options={{
+          options={({ route: { params } }: FileRoute) => ({
+            title: fileScreenTitle(params) || "Files",
             headerBackVisible: false,
             headerLeft: backButton,
             unstable_headerLeftItems: () => [{
@@ -74,11 +83,12 @@ export default function FileBrowserLayout() {
               element: backButton(),
               hidesSharedBackground: true,
             }],
-          }}
+          })}
         />
         <Stack.Screen
           name="file"
-          options={{
+          options={({ route: { params } }: FileRoute) => ({
+            title: fileScreenTitle(params) || "File",
             headerBackVisible: false,
             headerLeft: backButton,
             unstable_headerLeftItems: () => [{
@@ -86,10 +96,11 @@ export default function FileBrowserLayout() {
               element: backButton(),
               hidesSharedBackground: true,
             }],
-          }}
+          })}
         />
       </Stack>
-      <FileCreationControls currentPath={currentPath} />
+      {/* A file in a project's own folder has no place in the home to create another beside it. */}
+      {params.projectId ? null : <FileCreationControls currentPath={currentPath} />}
     </View>
   );
 }

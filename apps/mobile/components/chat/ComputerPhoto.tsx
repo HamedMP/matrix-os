@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 
 import { Skeleton } from "@/components/ui";
-import { useComputerFilePreview } from "@/lib/queries/use-computer-file-preview";
+import { useComputerPhoto } from "@/lib/queries/use-computer-photo";
 
 import { AttachmentFileChip, type ComputerPhotoRequest } from "./MessageAttachments";
 
@@ -11,14 +11,14 @@ import { AttachmentFileChip, type ComputerPhotoRequest } from "./MessageAttachme
  * is held while it is asked for, and it is named instead when it cannot be shown.
  */
 export function ComputerPhoto({ path, label, style, fit }: ComputerPhotoRequest) {
-  const { preview, isPending } = useComputerFilePreview(path);
-  const [failedPreview, setFailedPreview] = useState<typeof preview>();
+  const { photo, isPending } = useComputerPhoto(path);
+  const [failedPhoto, setFailedPhoto] = useState<typeof photo>();
   const [width, setWidth] = useState(0);
   const isReplyPhoto = fit === "contain";
   const frameStyle = [style, isReplyPhoto && width > 0 ? { height: width } : null];
 
   if (isPending) return <Skeleton testID="message-photo-loading" style={frameStyle} />;
-  if (preview?.kind !== "image" || preview === failedPreview) return <AttachmentFileChip label={label} />;
+  if (!photo || photo === failedPhoto) return <AttachmentFileChip label={label} />;
   // Give the reply image an explicit height once its full-width frame is measured.
   return (
     <View
@@ -28,9 +28,9 @@ export function ComputerPhoto({ path, label, style, fit }: ComputerPhotoRequest)
     >
       <Image
         accessibilityLabel={label}
-        source={{ uri: preview.uri, headers: { Authorization: preview.authorization } }}
+        source={{ uri: photo.uri, headers: { Authorization: photo.authorization } }}
         resizeMode={fit}
-        onError={() => setFailedPreview(preview)}
+        onError={() => setFailedPhoto(photo)}
         style={styles.photo}
       />
     </View>
