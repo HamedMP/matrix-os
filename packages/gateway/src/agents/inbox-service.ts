@@ -1,0 +1,338 @@
+import { randomUUID } from "node:crypto";
+import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import {
+  ActivityInboxItemSchema, InboxSourceUpsertSchema, inboxFilterOf, isNeedsYou,
+  type ActivityInboxItem, type InboxActRequest, type InboxCounts, type InboxFilter, type InboxListQuery,
+  type InboxListResponse, type InboxSourceUpsert, type InboxMarkReadRequest,
+} from "@matrix-os/contracts/agents-orchestration";
+import type { AgentInboxItemsTable, AgentsDatabase } from "./database.js";
+import { appendAgentEvent } from "./events.js";
+import { AgentsError } from "./errors.js";
+
+/** Above this many open items the oldest `done`/`info` items auto-resolve (needs-you never do). */
+export const INBOX_SOFT_CAP = 2_000;
+/** Above this, new source items are rejected and one pinned "Too many open items" item shows. */
+export const INBOX_HARD_CAP = 5_000;
+const RESOLVED_RETENTION_DAYS = 30;
+const OPEN_STATES = ["open", "snoozed"] as const;
+
+type Row = Selectable<AgentInboxItemsTable>;
+
+function iso(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return (value instanceof Date ? value : new Date(value)).toISOString();
+}
+
+function json<T>(value: unknown): T {
+  return (typeof value === "string" ? JSON.parse(value) : value) as T;
+}
+
+export function inboxItemFromRow(row: Row): ActivityInboxItem {
+  return ActivityInboxItemSchema.parse({
+    id: row.id,
+    source: row.source,
+    sourceRef: row.source_ref,
+    kind: row.kind,
+    state: row.state,
+    revision: row.revision,
+    title: row.title,
+    preview: row.preview,
+    harness: row.harness,
+    computerId: row.computer_id,
+    target: json(row.target),
+    actions: json(row.actions),
+    suggestedReplies: json(row.suggested_replies),
+    readAt: iso(row.read_at as Date | null),
+    readDevice: row.read_device,
+    snoozedUntil: iso(row.snoozed_until as Date | null),
+    createdAt: iso(row.created_at as Date)!,
+    updatedAt: iso(row.updated_at as Date)!,
+    seq: Number(row.last_seq),
+  });
+}
+
+function encodeCursor(row: { updatedAt: string; id: string }): string {
+  return Buffer.from(`${row.updatedAt}|${row.id}`, "utf8").toString("base64url");
+}
+
+function decodeCursor(cursor: string): { updatedAt: Date; id: string } {
+  const [at, id] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const updatedAt = new Date(at ?? "");
+  if (!id || !/^[0-9a-f-]{36}$/.test(id) || Number.isNaN(updatedAt.getTime())) throw new AgentsError("invalid_request");
+  return { updatedAt, id };
+}
+
+export interface InboxChange {
+  ownerId: string;
+  seq: number;
+}
+
+export interface InboxService {
+  /** A source reports a condition. Idempotent on `(source, sourceRef)`; returns null when nothing changed. */
+  upsert(ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null>;
+  /** The same upsert inside a caller's transaction; the caller notifies after commit. */
+  upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null>;
+  resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
+  /** A source reports the condition cleared. Returns null when there was no open item. */
+  resolveBySource(ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
+  list(ownerId: string, query: InboxListQuery): Promise<InboxListResponse>;
+  counts(ownerId: string): Promise<InboxCounts>;
+  get(ownerId: string, itemId: string): Promise<ActivityInboxItem>;
+  act(ownerId: string, itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
+  markRead(ownerId: string, request: InboxMarkReadRequest): Promise<{ itemIds: string[] }>;
+  /** Retention: resolved rows older than 30 days. */
+  sweep(): Promise<number>;
+}
+
+export function createInboxService(options: {
+  db: Kysely<AgentsDatabase>;
+  now?: () => Date;
+  /** Called after each committed change, outside the transaction. */
+  onChange?: (change: InboxChange) => void;
+  softCap?: number;
+  hardCap?: number;
+}): InboxService {
+  const { db } = options;
+  const now = options.now ?? (() => new Date());
+  const softCap = options.softCap ?? INBOX_SOFT_CAP;
+  const hardCap = options.hardCap ?? INBOX_HARD_CAP;
+  const changed = (ownerId: string, seq: number) => {
+    try {
+      options.onChange?.({ ownerId, seq });
+    } catch (error: unknown) {
+      console.warn("[agents] inbox change listener failed:", error instanceof Error ? error.name : "unknown_error");
+    }
+  };
+
+  async function openCount(trx: Transaction<AgentsDatabase> | Kysely<AgentsDatabase>, ownerId: string): Promise<number> {
+    const row = await trx.selectFrom("agent_inbox_items").select(sql<string>`count(*)`.as("n"))
+      .where("owner_id", "=", ownerId).where("state", "in", OPEN_STATES).executeTakeFirstOrThrow();
+    return Number(row.n);
+  }
+
+  async function writeEvent(trx: Transaction<AgentsDatabase>, ownerId: string, row: Row, type: "inbox.item.upserted" | "inbox.item.resolved"): Promise<ActivityInboxItem> {
+    const seq = await appendAgentEvent(trx, {
+      ownerId, type, subjectKind: "inbox_item", subjectId: row.id, revision: row.revision, at: now(),
+      payload: { item: inboxItemFromRow({ ...row, last_seq: "0" }) },
+    });
+    // The row records its latest seq so "mark all read" can send `upToSeq`. Event first,
+    // then this one-column write, both inside the transaction holding the sequence lock.
+    const updated = await trx.updateTable("agent_inbox_items").set({ last_seq: seq }).where("id", "=", row.id)
+      .returningAll().executeTakeFirstOrThrow();
+    return inboxItemFromRow(updated);
+  }
+
+  async function enforceSoftCap(trx: Transaction<AgentsDatabase>, ownerId: string): Promise<void> {
+    const open = await openCount(trx, ownerId);
+    if (open <= softCap) return;
+    const excess = open - softCap;
+    const victims = await trx.selectFrom("agent_inbox_items").select("id")
+      .where("owner_id", "=", ownerId).where("state", "in", OPEN_STATES).where("kind", "in", ["done", "info"])
+      .orderBy("updated_at", "asc").orderBy("id", "asc").limit(excess).execute();
+    for (const victim of victims) {
+      const row = await trx.updateTable("agent_inbox_items")
+        .set({ state: "resolved", resolved_at: now(), updated_at: now(), revision: sql<number>`revision + 1` })
+        .where("id", "=", victim.id).returningAll().executeTakeFirstOrThrow();
+      await writeEvent(trx, ownerId, row, "inbox.item.resolved");
+    }
+  }
+
+  async function upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, rawInput: InboxSourceUpsert): Promise<ActivityInboxItem | null> {
+      const input = InboxSourceUpsertSchema.parse(rawInput);
+      const at = now();
+        const existing = await trx.selectFrom("agent_inbox_items").select(["id", "state"])
+        .where("owner_id", "=", ownerId).where("source", "=", input.source).where("source_ref", "=", input.sourceRef)
+        .executeTakeFirst();
+      const reopening = !existing || !(OPEN_STATES as readonly string[]).includes(existing.state);
+      if (reopening && (await openCount(trx, ownerId)) >= hardCap) {
+        console.warn("[agents] inbox hard cap reached; source item rejected", input.source);
+        throw new AgentsError("rate_limited");
+      }
+      const target = JSON.stringify(input.target);
+      const actions = JSON.stringify(input.actions ?? [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]);
+      const replies = JSON.stringify(input.suggestedReplies ?? []);
+      // INSERT … ON CONFLICT, never check-then-insert. The WHERE skips no-op updates, so a
+      // source that re-reports the same condition writes nothing and emits no event. A
+      // dismissed or snoozed item stays so while the source repeats the same condition.
+      const row = await trx.insertInto("agent_inbox_items").values({
+        id: randomUUID(), owner_id: ownerId, source: input.source, source_ref: input.sourceRef,
+        kind: input.kind, state: "open", revision: 1, title: input.title, preview: input.preview ?? null,
+        harness: input.harness ?? null, computer_id: input.computerId ?? null, target, actions, suggested_replies: replies,
+        read_at: null, read_device: null, snoozed_until: null, last_seq: 0, created_at: at, updated_at: at, resolved_at: null,
+      }).onConflict((conflict) => conflict.columns(["owner_id", "source", "source_ref"]).doUpdateSet({
+        kind: sql`EXCLUDED.kind`, title: sql`EXCLUDED.title`, preview: sql`EXCLUDED.preview`,
+        harness: sql`EXCLUDED.harness`, computer_id: sql`EXCLUDED.computer_id`, target: sql`EXCLUDED.target`,
+        actions: sql`EXCLUDED.actions`, suggested_replies: sql`EXCLUDED.suggested_replies`,
+        state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
+          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.state ELSE 'open' END`,
+        read_at: sql`CASE WHEN agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.read_at ELSE NULL END`,
+        resolved_at: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
+          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          THEN agent_inbox_items.resolved_at ELSE NULL END`,
+        revision: sql`agent_inbox_items.revision + 1`,
+        updated_at: sql`EXCLUDED.updated_at`,
+      }).where(sql<boolean>`(agent_inbox_items.kind, agent_inbox_items.title, agent_inbox_items.preview, agent_inbox_items.harness,
+          agent_inbox_items.computer_id, agent_inbox_items.target, agent_inbox_items.actions, agent_inbox_items.suggested_replies)
+        IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.title, EXCLUDED.preview, EXCLUDED.harness, EXCLUDED.computer_id,
+          EXCLUDED.target, EXCLUDED.actions, EXCLUDED.suggested_replies)
+        OR agent_inbox_items.state IN ('resolved','expired')`))
+        .returningAll().executeTakeFirst();
+      if (!row) return null;
+      if (reopening) await enforceSoftCap(trx, ownerId);
+      return writeEvent(trx, ownerId, row, "inbox.item.upserted");
+  }
+
+  async function resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null> {
+    const row = await trx.updateTable("agent_inbox_items")
+      .set({ state: "resolved", resolved_at: now(), updated_at: now(), revision: sql<number>`revision + 1` })
+      .where("owner_id", "=", ownerId).where("source", "=", source).where("source_ref", "=", sourceRef)
+      .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
+    return row ? writeEvent(trx, ownerId, row, "inbox.item.resolved") : null;
+  }
+
+  return {
+    async upsert(ownerId, rawInput) {
+      const result = await db.transaction().execute((trx) => upsertIn(trx, ownerId, rawInput));
+      if (result) changed(ownerId, result.seq);
+      return result;
+    },
+    upsertIn,
+    resolveIn,
+
+    async resolveBySource(ownerId, source, sourceRef) {
+      const result = await db.transaction().execute((trx) => resolveIn(trx, ownerId, source, sourceRef));
+      if (result) changed(ownerId, result.seq);
+      return result;
+    },
+
+    async list(ownerId, query) {
+      const at = now();
+      // The head is read before the rows, so a client resuming the stream from it
+      // can only see an event twice (deduped by revision), never miss one.
+      const head = await db.selectFrom("agent_events").select(sql<string | null>`max(seq)`.as("seq"))
+        .where("owner_id", "=", ownerId).executeTakeFirst();
+      let builder = db.selectFrom("agent_inbox_items").selectAll().where("owner_id", "=", ownerId)
+        .where((eb) => eb.or([
+          eb("state", "=", "open"),
+          eb.and([eb("state", "=", "snoozed"), eb("snoozed_until", "<=", at)]),
+        ]));
+      if (query.filter !== "all") {
+        const sources = query.filter === "rabbits" ? ["rabbit"] : query.filter === "computers" ? ["computer"] : null;
+        builder = sources ? builder.where("source", "in", sources) : builder.where("source", "not in", ["rabbit", "computer"]);
+      }
+      if (query.cursor) {
+        const cursor = decodeCursor(query.cursor);
+        builder = builder.where((eb) => eb.or([
+          eb("updated_at", "<", cursor.updatedAt),
+          eb.and([eb("updated_at", "=", cursor.updatedAt), eb("id", "<", cursor.id)]),
+        ]));
+      }
+      const rows = await builder.orderBy("updated_at", "desc").orderBy("id", "desc").limit(query.limit + 1).execute();
+      const items = rows.slice(0, query.limit).map(inboxItemFromRow);
+      const last = items.at(-1);
+      return {
+        items,
+        nextCursor: rows.length > query.limit && last ? encodeCursor(last) : null,
+        counts: { ...(await this.counts(ownerId)), seq: Number(head?.seq ?? 0) },
+      };
+    },
+
+    async counts(ownerId) {
+      const at = now();
+      const rows = await db.selectFrom("agent_inbox_items").select(["source", "kind", sql<string>`count(*)`.as("n")])
+        .where("owner_id", "=", ownerId)
+        .where((eb) => eb.or([eb("state", "=", "open"), eb.and([eb("state", "=", "snoozed"), eb("snoozed_until", "<=", at)])]))
+        .groupBy(["source", "kind"]).execute();
+      const head = await db.selectFrom("agent_events").select(sql<string | null>`max(seq)`.as("seq"))
+        .where("owner_id", "=", ownerId).executeTakeFirst();
+      const byFilter: Record<InboxFilter, number> = { all: 0, agents: 0, rabbits: 0, computers: 0 };
+      let needsYou = 0;
+      for (const row of rows) {
+        const n = Number(row.n);
+        byFilter.all += n;
+        byFilter[inboxFilterOf(row.source)] += n;
+        if (isNeedsYou(row.kind)) needsYou += n;
+      }
+      return { needsYou, open: byFilter.all, byFilter, seq: Number(head?.seq ?? 0) };
+    },
+
+    async get(ownerId, itemId) {
+      const row = await db.selectFrom("agent_inbox_items").selectAll().where("owner_id", "=", ownerId).where("id", "=", itemId).executeTakeFirst();
+      if (!row) throw new AgentsError("not_found");
+      return inboxItemFromRow(row);
+    },
+
+    async act(ownerId, itemId, request) {
+      const at = now();
+      const result = await db.transaction().execute(async (trx) => {
+        const base = trx.updateTable("agent_inbox_items").where("owner_id", "=", ownerId).where("id", "=", itemId)
+          // Revision-checked in the write itself (READ COMMITTED safe).
+          .where("revision", "=", request.baseRevision);
+        let row: Row | undefined;
+        switch (request.type) {
+          case "dismiss":
+            row = await base.set({ state: "dismissed", resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
+              .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
+            break;
+          case "snooze":
+            row = await base.set({ state: "snoozed", snoozed_until: new Date(at.getTime() + request.hours * 3_600_000), updated_at: at, revision: sql<number>`revision + 1` })
+              .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
+            break;
+          case "reopen":
+            row = await base.set({ state: "open", snoozed_until: null, resolved_at: null, updated_at: at, revision: sql<number>`revision + 1` })
+              .where("state", "in", ["dismissed", "snoozed"]).returningAll().executeTakeFirst();
+            break;
+          case "resolve":
+            row = await base.set({ state: "resolved", resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
+              .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
+            break;
+          case "nudge":
+          case "interrupt":
+            // Terminal verbs, not inbox writes: the route runs them (routes/inbox.ts).
+            throw new AgentsError("invalid_request");
+          default: {
+            const exhaustive: never = request;
+            throw new AgentsError("invalid_request", exhaustive);
+          }
+        }
+        if (!row) {
+          const exists = await trx.selectFrom("agent_inbox_items").select("revision").where("owner_id", "=", ownerId).where("id", "=", itemId).executeTakeFirst();
+          throw new AgentsError(exists ? "stale_revision" : "not_found");
+        }
+        const type = row.state === "open" || row.state === "snoozed" ? "inbox.item.upserted" : "inbox.item.resolved";
+        return writeEvent(trx, ownerId, row, type);
+      });
+      changed(ownerId, result.seq);
+      return result;
+    },
+
+    async markRead(ownerId, request) {
+      const at = now();
+      const result = await db.transaction().execute(async (trx) => {
+        let builder = trx.updateTable("agent_inbox_items").set({ read_at: at, read_device: request.device })
+          .where("owner_id", "=", ownerId).where("read_at", "is", null).where("state", "in", OPEN_STATES);
+        if (request.itemIds) builder = builder.where("id", "in", request.itemIds.length ? request.itemIds : ["00000000-0000-0000-0000-000000000000"]);
+        if (request.upToSeq !== undefined) builder = builder.where("last_seq", "<=", String(request.upToSeq));
+        const rows = await builder.returning("id").execute();
+        const itemIds = rows.map((row) => row.id).slice(0, 2_000);
+        if (itemIds.length === 0) return { itemIds, seq: null };
+        const seq = await appendAgentEvent(trx, {
+          ownerId, type: "inbox.read", subjectKind: "owner", subjectId: ownerId, revision: 0, at,
+          payload: { itemIds: itemIds.slice(0, 200), readAt: at.toISOString(), device: request.device },
+        });
+        return { itemIds, seq };
+      });
+      if (result.seq !== null) changed(ownerId, result.seq);
+      return { itemIds: result.itemIds };
+    },
+
+    async sweep() {
+      const cutoff = new Date(now().getTime() - RESOLVED_RETENTION_DAYS * 86_400_000);
+      const deleted = await db.deleteFrom("agent_inbox_items").where("state", "in", ["resolved", "dismissed", "expired"])
+        .where("resolved_at", "<", cutoff).returning("id").execute();
+      return deleted.length;
+    },
+  };
+}
