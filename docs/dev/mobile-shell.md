@@ -824,6 +824,12 @@ with **Try again**. An answer whose phase this build does not know shows "We
 can't show your setup" instead of a spinner; add new platform phases to
 `JOURNEY_PHASES` in `apps/mobile/lib/journey.ts`.
 
+The waits before the gate are in `apps/mobile/components/LaunchGate.tsx`. Clerk
+loads once per start of the app's code and does not try again after a failure,
+so a launch without a connection never finishes loading: after 15 seconds the
+app says so, and **Try again** restarts its code (`reloadAppAsync`). A
+cancelled or failed Face ID check shows a locked screen with **Unlock**.
+
 The Agents route relies on its root scroll view's automatic iOS content inset.
 Keep top and bottom content padding independent of safe-area values so the
 notch and home-indicator insets are not applied twice. Its attention-first

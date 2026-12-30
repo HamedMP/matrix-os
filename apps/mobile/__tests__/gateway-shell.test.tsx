@@ -40,7 +40,8 @@ jest.mock("expo-splash-screen", () => ({
 }));
 
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
-jest.mock("@expo-google-fonts/inter", () => ({ useFonts: () => [true] }));
+const mockUseFonts = jest.fn((): [boolean, Error | null] => [true, null]);
+jest.mock("@expo-google-fonts/inter", () => ({ useFonts: () => mockUseFonts() }));
 jest.mock("@expo-google-fonts/jetbrains-mono", () => ({}));
 jest.mock("@expo-google-fonts/bricolage-grotesque", () => ({}));
 jest.mock("@expo-google-fonts/geist", () => ({}));
@@ -236,6 +237,18 @@ describe("GatewayShell", () => {
       expect(screen.UNSAFE_getByType(KeyboardProvider)).toBeTruthy();
     } finally {
       Platform.OS = platform;
+    }
+  });
+
+  it("opens in the system font when the app's fonts cannot be loaded", async () => {
+    signedInAuth();
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    mockUseFonts.mockReturnValue([false, new Error("font file unreadable")]);
+    try {
+      await renderShell();
+      expect(jest.requireMock<typeof import("expo-splash-screen")>("expo-splash-screen").hideAsync).toHaveBeenCalled();
+    } finally {
+      mockUseFonts.mockReturnValue([true, null]);
     }
   });
 
