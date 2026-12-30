@@ -1,4 +1,5 @@
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { GUARDIAN_JOURNEY_PHASES } from "@matrix-os/contracts/onboarding-guardian";
 import { PROVISION_START_MESSAGES, fetchMobileJourney, isConnectablePhase, requestMobileProvisionStart } from "../lib/journey";
 
 describe("fetchMobileJourney", () => {
@@ -36,6 +37,22 @@ describe("fetchMobileJourney", () => {
   it("maps 401/403 to unauthorized (re-sign-in, not a dead retry)", async () => {
     global.fetch = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
     expect((await fetchMobileJourney("https://app.matrix-os.com", "tok")).status).toBe("unauthorized");
+  });
+
+  it.each(GUARDIAN_JOURNEY_PHASES)("knows the platform's %s phase", async (phase) => {
+    global.fetch = (async () => new Response(JSON.stringify({ phase, detail: "d", nextAction: { kind: "wait" } }), { status: 200 })) as unknown as typeof fetch;
+    expect((await fetchMobileJourney("https://app.matrix-os.com", "tok")).status).toBe("ok");
+  });
+
+  it.each([
+    ["a phase this build does not know", { phase: "waiting_list", detail: "d", nextAction: { kind: "wait" } }],
+    ["no phase", { detail: "d", nextAction: { kind: "wait" } }],
+    ["no next action", { phase: "install_choices_required", detail: "d" }],
+    ["nothing at all", null],
+  ])("says the answer is not recognised when it holds %s", async (_name, body) => {
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    global.fetch = (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch;
+    expect(await fetchMobileJourney("https://app.matrix-os.com", "tok")).toEqual({ status: "unrecognized" });
   });
 
   it("maps a 5xx / network failure to unreachable", async () => {

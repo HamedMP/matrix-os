@@ -12,6 +12,7 @@ import type { JourneyFetchResult } from "@/lib/journey";
 import { canDeleteAccountFrom, journeyScreen, type JourneyScreen } from "@/lib/journey-screen";
 import { fetchAppStoreBillingStatus } from "@/lib/requests/app-store";
 import { allowsExternalPurchaseLinks, purchaseMode } from "@/lib/store-policy";
+import { withTimeLimit } from "@/lib/time-limit";
 import { ChooseRegion } from "./ChooseRegion";
 import { PaymentPausedScreen, PaywallStatusScreen } from "./PaywallStatusScreen";
 import { PlansScreen } from "./PlansScreen";
@@ -19,6 +20,8 @@ import { usePaywall } from "./use-paywall";
 import { useUnfinishedPlanCharge } from "./use-unfinished-plan-charge";
 
 const SUPPORT_URL = "mailto:support@matrix-os.com";
+/** The loading screen waits for this read, whose session token has no limit of its own. */
+const BILLING_STATUS_LIMIT_MS = 15_000;
 /** Screens billing status changes on every platform: the paid set-up and the region step. */
 const STATUS_SCREENS: ReadonlySet<JourneyScreen["kind"]> = new Set(["set-up", "choose-region"]);
 /** Screens with a paid-plan button, where the App Store build sells plans (Figma 3.1, 3.4, 3.7, J2). */
@@ -245,7 +248,7 @@ function useBillingStatus(
   useEffect(() => {
     if (!needed || !result) return;
     let active = true;
-    fetchAppStoreBillingStatus(session.getToken).then(
+    withTimeLimit(fetchAppStoreBillingStatus(session.getToken), BILLING_STATUS_LIMIT_MS).then(
       (value) => { if (active) setLoaded({ value }); },
       (error: unknown) => {
         console.warn("[mobile] billing status unavailable", error instanceof Error ? error.name : typeof error);

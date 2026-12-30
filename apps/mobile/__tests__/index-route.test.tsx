@@ -37,6 +37,7 @@ jest.mock("@/lib/journey", () => ({
 jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null }));
 
 import Index from "../app/index";
+import { PROVISION_START_MESSAGES } from "../lib/journey";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
 
 const mockGetToken = jest.fn(async () => "session-token");
@@ -180,6 +181,59 @@ it("stays in the shell on a remembered answer when the journey cannot be reached
   expect(mockReplace).toHaveBeenCalledTimes(1);
   expect(mockShowGate).not.toHaveBeenCalled();
   expect(await wasJourneyConnectable("user_a")).toBe(true);
+});
+
+it("stays in the shell on a remembered answer when the new one is not recognised", async () => {
+  await rememberJourneyConnectable("user_a");
+  const settle = pendingJourney();
+  render(<Index />);
+  await flush();
+
+  await settle({ status: "unrecognized" });
+
+  expect(mockShowGate).not.toHaveBeenCalled();
+  expect(await wasJourneyConnectable("user_a")).toBe(true);
+});
+
+describe("when Clerk never hands over a session token", () => {
+  beforeEach(() => { jest.useFakeTimers({ doNotFake: ["setImmediate", "queueMicrotask"] }); });
+  afterEach(() => { jest.useRealTimers(); });
+  const wait = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+
+  it("stops loading and offers to try again", async () => {
+    mockGetToken.mockReturnValueOnce(new Promise<string>(() => undefined));
+    render(<Index />);
+    await flush();
+    expect(screen.getByTestId("journey-loading")).toBeTruthy();
+
+    await wait(15_000);
+    expect(screen.queryByTestId("journey-loading")).toBeNull();
+    expect(mockFetchMobileJourney).not.toHaveBeenCalled();
+
+    mockFetchMobileJourney.mockResolvedValue(journey("plan_required"));
+    fireEvent.press(screen.getByTestId("journey-check-connection"));
+    await flush();
+    await wait(1_000);
+    expect(screen.getByTestId("journey-refresh")).toBeTruthy();
+  });
+
+  it("frees the Set up button and says why nothing started", async () => {
+    mockFetchMobileJourney.mockResolvedValue({
+      status: "ok",
+      journey: { phase: "install_choices_required", detail: "d", nextAction: { kind: "start_provision" } },
+    });
+    render(<Index />);
+    await flush();
+    await wait(100);
+    // One token for the start that never comes; the check after it gets its own.
+    mockGetToken.mockReturnValueOnce(new Promise<string>(() => undefined));
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await wait(15_000);
+    await flush();
+
+    expect(screen.getByText(PROVISION_START_MESSAGES.unreachable)).toBeTruthy();
+    expect(screen.getByTestId("journey-start").props.accessibilityState?.busy).toBe(false);
+  });
 });
 
 it("shows the onboarding phase when the computer is not ready and nothing is remembered", async () => {
