@@ -37,6 +37,16 @@ impl FakePlatform {
     /// `handler(request, n)` answers the `n`th request (from 0) to that
     /// request's path with a status and a JSON body.
     pub fn start(handler: impl Fn(&Recorded, usize) -> (u16, String) + Send + 'static) -> FakePlatform {
+        FakePlatform::start_bytes(move |request, nth| {
+            let (status, body) = handler(request, nth);
+            (status, body.into_bytes())
+        })
+    }
+
+    /// Like `start`, for replies that are not text (release archives).
+    pub fn start_bytes(
+        handler: impl Fn(&Recorded, usize) -> (u16, Vec<u8>) + Send + 'static,
+    ) -> FakePlatform {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").expect("bind fake platform"));
         let port = server.server_addr().to_ip().expect("ip listener").port();
         let requests: Arc<Mutex<Vec<Recorded>>> = Arc::default();
@@ -66,11 +76,9 @@ impl FakePlatform {
                         nth
                     };
                     let (status, body) = handler(&recorded, nth);
-                    let response =
-                        tiny_http::Response::from_string(body).with_status_code(status).with_header(
-                            tiny_http::Header::from_bytes("content-type", "application/json")
-                                .expect("header"),
-                        );
+                    let response = tiny_http::Response::from_data(body).with_status_code(status).with_header(
+                        tiny_http::Header::from_bytes("content-type", "application/json").expect("header"),
+                    );
                     // The client may have gone away (timeout tests); that is fine.
                     let _ = request.respond(response);
                 }

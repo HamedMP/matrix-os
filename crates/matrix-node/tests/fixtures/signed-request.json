@@ -1,0 +1,13 @@
+{
+  "body": "{\"agentVersion\":\"0.1.0\"}",
+  "message": "[\"matrix-compute-node-v1\",\"user_1\",\"0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77\",3,\"AAECAwQFBgcICQoLDA0ODw\",1796752805123,\"POST\",\"/api/compute-nodes/heartbeat\",\"823338520cbfd5119f23c8b64ce5539dd787a11922d6ce6f8c8381108f467749\"]",
+  "method": "POST",
+  "nodeId": "0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77",
+  "nonce": "AAECAwQFBgcICQoLDA0ODw",
+  "ownerId": "user_1",
+  "path": "/api/compute-nodes/heartbeat",
+  "publicKey": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+  "revision": 3,
+  "signature": "C_YdMHlwTvz6LvhbCihbpxMoWmd2togwANlRE9TRrC7fyLODlI9sqQ-p26ke7Ah40m-RFQ7270gn4w-2kIUrDA",
+  "timestampMs": 1796752805123
+}
