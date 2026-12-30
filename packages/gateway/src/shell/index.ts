@@ -19,7 +19,6 @@ export * from "./reaper.js";
 export * from "./output-pipeline.js";
 export * from "./zellij.js";
 export * from "@matrix-os/terminal-runtime/user-systemd-controller";
-export * from "./user-systemd-zellij-adapter.js";
 export * from "./terminal-acceptance-routes.js";
 export * from "./terminal-window-layout-routes.js";
 export * from "./terminal-window-layout-store.js";
