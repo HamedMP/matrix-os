@@ -41,13 +41,13 @@ import { mobileQueryPersistence } from "@/lib/query-cache-persistence";
 import { ROOT_SCREEN_OPTIONS } from "@/lib/root-screens";
 import { forgetJourneyConnectable } from "@/lib/journey-cache";
 import { getSelectedGatewayConnection, isHostedGatewayUrl, type GatewayConnection } from "@/lib/storage";
-import { authenticateBiometric } from "@/lib/auth";
 import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
 import { AppStoreTransactionSync } from "@/components/purchase/AppStoreTransactionSync";
 import { AppStatusBar } from "@/components/AppStatusBar";
-import { StartupLoading, StartupScreen } from "@/components/StartupScreen";
+import { LaunchGate } from "@/components/LaunchGate";
+import { StartupScreen } from "@/components/StartupScreen";
 import { NativeBuildBoundary } from "@/components/NativeBuildBoundary";
 import { startMobileThemeController } from "@/lib/theme-preference";
 import { createNotificationChannelsAtStartup } from "@/lib/notification-channels";
@@ -118,7 +118,7 @@ export function useGateway() {
 }
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontsError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -133,7 +133,12 @@ export default function RootLayout() {
     Geist_700Bold,
     Geist_800ExtraBold,
   });
+  // Fonts that cannot be loaded leave the system font, never an endless splash.
+  const fontsReady = fontsLoaded || Boolean(fontsError);
 
+  useEffect(() => {
+    if (fontsError) console.warn("[mobile] Fonts could not be loaded:", fontsError.name);
+  }, [fontsError]);
   useEffect(() => startMobileThemeController(), []);
   useEffect(() => createNotificationChannelsAtStartup(), []);
 
@@ -146,7 +151,7 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (!fontsLoaded) return;
+    if (!fontsReady) return;
 
     let cancelled = false;
     nativeSplashRegistration.then((registered) => {
@@ -158,20 +163,20 @@ export default function RootLayout() {
     return () => {
       cancelled = true;
     };
-  }, [fontsLoaded]);
+  }, [fontsReady]);
 
   return (
     <>
       {/* Above every screen, launch screens included, and mounted before them:
           a screen that mounts its own status bar later takes precedence. */}
       <AppStatusBar />
-      <RootContent fontsLoaded={fontsLoaded} />
+      <RootContent fontsReady={fontsReady} />
     </>
   );
 }
 
-function RootContent({ fontsLoaded }: { fontsLoaded: boolean }) {
-  if (!fontsLoaded) {
+function RootContent({ fontsReady }: { fontsReady: boolean }) {
+  if (!fontsReady) {
     // Still behind the native splash, and drawn to match it -- see StartupScreen
     // for why the title waits for its font.
     return <StartupScreen showTitle={false} />;
@@ -186,43 +191,14 @@ function RootContent({ fontsLoaded }: { fontsLoaded: boolean }) {
       <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
         <QueryClientProvider client={mobileQueryClient}>
           <AnalyticsProvider>
-            <BiometricGate>
+            <LaunchGate>
               <GatewayShell />
-            </BiometricGate>
+            </LaunchGate>
           </AnalyticsProvider>
         </QueryClientProvider>
       </ClerkProvider>
     </NativeBuildBoundary>
   );
-}
-
-// Face ID / Touch ID only guards an existing signed-in session -- there is
-// nothing to protect before the user has signed in, so the sign-in screen
-// itself never prompts for biometrics.
-function BiometricGate({ children }: { children: React.ReactNode }) {
-  const { isLoaded, isSignedIn } = useAuth();
-  const [authenticated, setAuthenticated] = useState<boolean | undefined>(undefined);
-
-  useEffect(() => {
-    if (!isLoaded) return;
-    if (!isSignedIn) {
-      setAuthenticated(true);
-      return;
-    }
-    let cancelled = false;
-    // react-doctor-disable-next-line react-doctor/no-initialize-state -- intentional: `authenticated` derives from an async biometric check (authenticateBiometric); there is no synchronous initializer and useSyncExternalStore does not apply to a one-shot promise. Starts undefined and resolves once.
-    authenticateBiometric().then((authed) => {
-      if (!cancelled) setAuthenticated(authed);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoaded, isSignedIn]);
-
-  if (!isLoaded || authenticated === undefined) return <StartupLoading />;
-  if (!authenticated) return <StartupLoading message="Authenticating…" />;
-
-  return <>{children}</>;
 }
 
 // Wraps the app in PostHog's provider when analytics is enabled (key present).
