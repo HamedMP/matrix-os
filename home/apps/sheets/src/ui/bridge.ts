@@ -4,7 +4,7 @@
  * small fake. Electron Desktop may lack members: every optional one is
  * checked before use.
  */
-import type { MatrixOSAi, MatrixOSDb, MatrixOSFiles } from "../../../_shared/matrix-os";
+import type { MatrixOSAi, MatrixOSDb, MatrixOSFiles, MatrixOSOfficeHome } from "../../../_shared/matrix-os";
 
 export interface SheetsBridge {
   files: Pick<MatrixOSFiles, "list" | "read" | "write" | "openRequest" | "onOpenRequest">;
@@ -16,6 +16,11 @@ export interface SheetsBridge {
   ai?: Pick<MatrixOSAi, "generate"> | null;
   /** What the host lets this app do; `ai` is false until the owner allows AI for Sheets. */
   capabilities?: () => Promise<{ ai?: unknown }>;
+  /** The office home (spec 2788), present on hosts that serve it. */
+  officeHome?: MatrixOSOfficeHome;
+  /** The WS-2 program flag snapshot, when the host provides it. */
+  features?: { office_v2?: boolean | null };
+  onFeaturesChange?: (listener: () => void) => () => void;
 }
 
 /** The injected bridge, or null when this window has no file access. */
