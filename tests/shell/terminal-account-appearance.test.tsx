@@ -42,7 +42,7 @@ describe("account terminal appearance in the Web Terminal", () => {
     const second = render(<><TerminalAccountAppearanceSync /><TerminalThemeFooterControl fallback={<span>legacy picker</span>} /></>);
     await waitFor(() => expect(useTerminalSettings.getState().account?.themeId).toBe("matrix-night"));
     // One owner loads the shared look.
-    expect(fetchMock.mock.calls.filter(([, init]) => !init?.method || init.method === "GET")).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url, init]) => url.endsWith("/api/terminal/appearance") && (!init?.method || init.method === "GET"))).toHaveLength(1);
     first.unmount();
     await waitFor(() => expect(screen.getByRole("button", { name: "Terminal theme" })).toBeTruthy());
     expect(useTerminalSettings.getState().account?.themeId).toBe("matrix-night");
