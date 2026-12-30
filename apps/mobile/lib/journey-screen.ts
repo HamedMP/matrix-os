@@ -5,6 +5,8 @@ import { PROVISION_START_MESSAGES, type JourneyFetchResult } from "./journey";
 export type JourneyScreen =
   | { kind: "sign-in-again" }
   | { kind: "unreachable" }
+  /** A setup state this build does not know. */
+  | { kind: "unknown-state" }
   | { kind: "invite-only" }
   | { kind: "no-plan" }
   | { kind: "choose-plan"; plansUrl?: string }
@@ -42,6 +44,7 @@ function startRefusal(setupError: string | null, paidPlan: boolean): { capacity:
 export function journeyScreen(result: JourneyFetchResult, { setupError, planLinks, paidPlan = false }: JourneyScreenOptions): JourneyScreen {
   if (result.status === "unauthorized") return { kind: "sign-in-again" };
   if (result.status === "unreachable") return { kind: "unreachable" };
+  if (result.status === "unrecognized") return { kind: "unknown-state" };
 
   const { journey } = result;
   const refusal = startRefusal(setupError, paidPlan);
@@ -68,8 +71,9 @@ export function journeyScreen(result: JourneyFetchResult, { setupError, planLink
       if (!journey.failure?.retryable) return { kind: "needs-attention" };
       if (refusal.capacity) return { kind: "capacity" };
       return refusal.error ? { kind: "setup-failed", error: refusal.error } : { kind: "setup-failed" };
-    default:
-      // first_run / ready: the caller is opening the computer.
+    case "first_run":
+    case "ready":
+      // The caller is opening the computer.
       return { kind: "connecting" };
   }
 }
@@ -79,5 +83,7 @@ export function journeyScreen(result: JourneyFetchResult, { setupError, planLink
  * the platform has answered for one (App Store Guideline 5.1.1(v)).
  */
 export function canDeleteAccountFrom(result: JourneyFetchResult): boolean {
+  // Matrix answered this session, so an outdated build still offers it.
+  if (result.status === "unrecognized") return true;
   return result.status === "ok" && result.journey.phase !== "account_required";
 }

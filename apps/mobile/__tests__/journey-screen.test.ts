@@ -17,6 +17,7 @@ describe("journeyScreen", () => {
     ["an expired session", { status: "unauthorized" } as JourneyFetchResult, "sign-in-again"],
     ["a session without an account", ok({ phase: "account_required" }), "sign-in-again"],
     ["no connection", { status: "unreachable" } as JourneyFetchResult, "unreachable"],
+    ["an answer this build does not know", { status: "unrecognized" } as JourneyFetchResult, "unknown-state"],
     ["a free start", freeStart, "set-up"],
     ["a paid account that still needs its install choices", ok({ phase: "install_choices_required", nextAction: { kind: "choose_default_installs" } }), "finish-on-web"],
     ["a build", ok({ phase: "provisioning", nextAction: { kind: "wait" } }), "building"],
@@ -95,6 +96,7 @@ describe("journeyScreen", () => {
 
   it("offers deletion only once the account is known", () => {
     expect(canDeleteAccountFrom(freeStart)).toBe(true);
+    expect(canDeleteAccountFrom({ status: "unrecognized" })).toBe(true);
     expect(canDeleteAccountFrom({ status: "unreachable" })).toBe(false);
     expect(canDeleteAccountFrom({ status: "unauthorized" })).toBe(false);
     expect(canDeleteAccountFrom(ok({ phase: "account_required" }))).toBe(false);

@@ -97,6 +97,22 @@ const SCREENS: ScreenRenderers = {
       actions={<Primary label="Try again" testID="journey-check-connection" onPress={gate.onRefresh} />}
     />
   ),
+  "unknown-state": (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-unknown-state"
+      icon={AlertIcon}
+      tone="danger"
+      title="We can’t show your setup"
+      body="Try again. If this keeps happening, update the app or contact support."
+      menu={gate.menu}
+      actions={
+        <>
+          <Primary label="Try again" testID="journey-refresh" onPress={gate.onRefresh} />
+          <Secondary label="Contact support" testID="journey-support" onPress={gate.onContactSupport} />
+        </>
+      }
+    />
+  ),
   "invite-only": (_screen, gate) => (
     <AuthStatusScreen
       testID="journey-invite-only"

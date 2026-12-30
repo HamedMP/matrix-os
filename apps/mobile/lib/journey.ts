@@ -1,16 +1,26 @@
 // Mobile consumer of the platform journey contract (spec 092). The app renders
 // the user's onboarding phase instead of assuming a running machine exists.
 import { FREE_CAPACITY_FULL_CODE, FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { z } from "zod/v4";
 
-export type JourneyPhase =
-  | "account_required"
-  | "plan_required"
-  | "payment_settling"
-  | "install_choices_required"
-  | "provisioning"
-  | "provisioning_failed"
-  | "first_run"
-  | "ready";
+const JOURNEY_PHASES = [
+  "account_required",
+  "plan_required",
+  "payment_settling",
+  "install_choices_required",
+  "provisioning",
+  "provisioning_failed",
+  "first_run",
+  "ready",
+] as const;
+
+export type JourneyPhase = (typeof JOURNEY_PHASES)[number];
+
+/** What every screen needs of an answer; the optional parts are read as sent. */
+const KnownJourneySchema = z.looseObject({
+  phase: z.enum(JOURNEY_PHASES),
+  nextAction: z.looseObject({ kind: z.string() }),
+});
 
 export interface MobileJourneyState {
   phase: JourneyPhase;
@@ -29,6 +39,8 @@ export interface MobileJourneyState {
 
 export type JourneyFetchResult =
   | { status: "ok"; journey: MobileJourneyState }
+  /** The platform answered with a state this build does not know, as an older build can meet. */
+  | { status: "unrecognized" }
   | { status: "unauthorized" }
   | { status: "unreachable" };
 
@@ -51,7 +63,12 @@ export async function fetchMobileJourney(baseUrl: string, token: string | null, 
     });
     if (res.status === 401 || res.status === 403) return { status: "unauthorized" };
     if (!res.ok) return { status: "unreachable" };
-    return { status: "ok", journey: (await res.json()) as MobileJourneyState };
+    const answer: unknown = await res.json();
+    if (!KnownJourneySchema.safeParse(answer).success) {
+      console.warn("[mobile] journey answer not recognised");
+      return { status: "unrecognized" };
+    }
+    return { status: "ok", journey: answer as MobileJourneyState };
   } catch (err: unknown) {
     // Timeouts/aborts (DOMException) and network drops (TypeError) are expected
     // and surface as `unreachable` (the gate offers retry). Log anything else.

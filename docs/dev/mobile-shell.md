@@ -818,6 +818,12 @@ the remembered one; a check that could not be made leaves them in the shell.
 The remembered answer is a hint about where to land, not an entitlement: the
 platform checks machine access and billing on every request the shell makes.
 
+No wait at the gate is open-ended. Clerk's `getToken` has no limit of its own,
+so the gate gives it 10 seconds (`withTimeLimit`) before "Can't reach Matrix"
+with **Try again**. An answer whose phase this build does not know shows "We
+can't show your setup" instead of a spinner; add new platform phases to
+`JOURNEY_PHASES` in `apps/mobile/lib/journey.ts`.
+
 The Agents route relies on its root scroll view's automatic iOS content inset.
 Keep top and bottom content padding independent of safe-area values so the
 notch and home-indicator insets are not applied twice. Its attention-first

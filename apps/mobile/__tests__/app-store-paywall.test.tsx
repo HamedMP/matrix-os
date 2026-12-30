@@ -289,6 +289,21 @@ describe("other ways into 6.1", () => {
     expect(screen.getByRole("header", { name: "Set up your computer" })).toBeTruthy();
   });
 
+  it("goes on without billing status when it never answers", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate", "queueMicrotask"] });
+    try {
+      world.account.statusHeld = new Promise<void>(() => undefined);
+      await openGate();
+      expect(screen.getByTestId("journey-loading")).toBeTruthy();
+
+      await act(async () => { await jest.advanceTimersByTimeAsync(20_000); });
+      await settle();
+      expect(screen.getByRole("header", { name: "Set up your free computer" })).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("offers no paid plan when billing status cannot be read, and still sets up the free computer", async () => {
     world.account.statusDown = true;
     await openGate();

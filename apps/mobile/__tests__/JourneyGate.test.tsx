@@ -228,6 +228,20 @@ describe("JourneyGate", () => {
     });
   });
 
+  it("says so and offers a way on when it does not know the account's setup state", () => {
+    const actions = handlers();
+    render(<JourneyGate result={{ status: "unrecognized" }} {...actions} />);
+
+    expect(screen.getByRole("header", { name: "We can’t show your setup" })).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    fireEvent.press(screen.getByLabelText("Try again"));
+    fireEvent.press(screen.getByTestId("journey-support"));
+    expect(actions.onRefresh).toHaveBeenCalledTimes(1);
+    expect(actions.onOpenUrl).toHaveBeenCalledWith(SUPPORT);
+    expect(actions.onRetry).not.toHaveBeenCalled();
+    expect(menuItems()).toEqual(["Contact support", "Sign out", "Delete account"]);
+  });
+
   describe("account menu", () => {
     it.each([
       ["set up", freeStart],

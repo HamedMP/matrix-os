@@ -20,10 +20,13 @@ import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
 import { openLink } from "@/lib/open-link";
+import { withTimeLimit } from "@/lib/time-limit";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
 // user isn't stranded on a static spinner waiting for a phase transition.
 const JOURNEY_POLL_INTERVAL_MS = 5_000;
+// Clerk's getToken has no limit of its own; the requests after it do.
+const SESSION_TOKEN_LIMIT_MS = 10_000;
 
 // Signed-in users are routed through the journey gate: only a connectable phase
 // (first_run/ready) enters the drawer shell; otherwise the user sees their
@@ -80,7 +83,7 @@ function SignedInJourneyGate() {
           enteredFromMemory = true;
           router.replace("/(drawer)" as any);
         }
-        const token = await getTokenRef.current();
+        const token = await withTimeLimit(getTokenRef.current(), SESSION_TOKEN_LIMIT_MS);
         // Asked about the selected computer: an account's other computers can
         // be down while this one runs.
         const next = await fetchMobileJourney(
@@ -100,7 +103,7 @@ function SignedInJourneyGate() {
           // Only a definite answer brings the user back to this gate. A check
           // that could not be made leaves them in the shell, which reports its
           // own connection errors.
-          if (next.status === "unreachable") return;
+          if (next.status === "unreachable" || next.status === "unrecognized") return;
           // The answer is about this user's account, so their remembered
           // answer goes whoever is signed in now.
           await forgetJourneyConnectable(userId);
@@ -120,8 +123,8 @@ function SignedInJourneyGate() {
           timer = setTimeout(() => { if (active) setNonce((n) => n + 1); }, JOURNEY_POLL_INTERVAL_MS);
         }
       } catch (err: unknown) {
-        // getToken() (Clerk token refresh) can reject; don't strand the user on
-        // a permanent spinner — surface a retryable unreachable state instead.
+        // getToken() (Clerk token refresh) can reject or run out of time; don't
+        // strand the user on a permanent spinner — surface a retryable unreachable state instead.
         console.warn("[mobile] journey load failed", err instanceof Error ? err.name : typeof err);
         if (active && !enteredFromMemory) show({ status: "unreachable" });
       }
@@ -156,9 +159,10 @@ function SignedInJourneyGate() {
       // A refused start says why; the journey's next answer shows the real state.
       // The start is for the computer whose state the gate shows.
       const gateway = await getSelectedGatewayConnection();
-      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, await getToken(), getMobileJourneyRuntimeSlot(gateway.url));
+      const token = await withTimeLimit(getToken(), SESSION_TOKEN_LIMIT_MS);
+      refusal = await requestMobileProvisionStart(HOSTED_GATEWAY_URL, token, getMobileJourneyRuntimeSlot(gateway.url));
     } catch (err: unknown) {
-      // getToken() (Clerk token refresh) can reject.
+      // getToken() (Clerk token refresh) can reject or run out of time.
       console.warn("[mobile] retry-provision failed", err instanceof Error ? err.name : typeof err);
       refusal = PROVISION_START_MESSAGES.unreachable;
     }
