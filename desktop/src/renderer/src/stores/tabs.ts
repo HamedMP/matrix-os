@@ -19,6 +19,7 @@ export type TabKind =
   | "editor"
   | "vscode"
   | "notes"
+  | "discover"
   | "apps"
   | "app"
   | "settings"
