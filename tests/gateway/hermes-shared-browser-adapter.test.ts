@@ -1,11 +1,13 @@
 import { expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { fakeGateway, baseInput } from "./hermes-test-gateway.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
+const HOME = useDisposableHermesHome();
 async function collect(iterable: AsyncIterable<unknown>) { const rows = []; for await (const row of iterable) rows.push(row); return rows; }
 it("injects the exact run MCP through native bootstrap and requires native catalog proof before inference", async () => {
   const gateway = fakeGateway();
   const broker = { openRun: vi.fn(() => ({ token: "a".repeat(43), expiresAt: Date.now()+60000 })), closeRun: vi.fn(async () => undefined) };
-  const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn, sharedBrowser: broker as never, sharedBrowserGatewayPort: 4000 });
+  const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn, sharedBrowser: broker as never, sharedBrowserGatewayPort: 4000 });
   const work = collect(adapter.start(baseInput));
   await vi.waitFor(() => expect(gateway.requests.some(request => request.method === "config.set" && request.params.key === "yolo")).toBe(true));
   expect(gateway.requests.some(request => request.method === "prompt.submit")).toBe(false);
@@ -22,7 +24,7 @@ it("injects the exact run MCP through native bootstrap and requires native catal
 it("revokes the browser on cancellation while keeping native startup/run cleanup attached", async () => {
   const gateway = fakeGateway(); const controller = new AbortController();
   const broker = { openRun: vi.fn(() => ({ token: "a".repeat(43), expiresAt: Date.now()+60000 })), closeRun: vi.fn(async () => undefined) };
-  const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn, sharedBrowser: broker as never, sharedBrowserGatewayPort: 4000 });
+  const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn, sharedBrowser: broker as never, sharedBrowserGatewayPort: 4000 });
   const work = collect(adapter.start({ ...baseInput, signal: controller.signal }));
   await vi.waitFor(() => expect(gateway.requests.some(request => request.method === "session.create")).toBe(true));
   controller.abort();
