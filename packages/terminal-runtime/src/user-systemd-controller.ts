@@ -687,6 +687,15 @@ export function createUserSystemdTerminalRuntime(options: {
       await runSystemctl(restart ? ["restart", "matrix-herdr-core.service"] : ["start", "--no-block", "matrix-herdr-core.service"]);
     },
 
+    async stopZellijUnits(): Promise<void> {
+      await withMutationLock(async () => {
+        const descriptors = await listDescriptors();
+        const units = descriptors.filter((descriptor) => descriptor.scope === "workspace")
+          .map((descriptor) => unitName(descriptor.runtimeId));
+        if (units.length > 0) await runSystemctl(["stop", ...units]);
+      });
+    },
+
     async assertInstallationReady(): Promise<void> {
       const { stdout } = await runSystemctl([
         "list-unit-files",

@@ -15,6 +15,29 @@ export const HerdrCoreUnavailableReasonSchema = z.enum([
 ]);
 export type HerdrCoreUnavailableReason = z.infer<typeof HerdrCoreUnavailableReasonSchema>;
 
+export const TerminalMigrationReasonSchema = z.enum([
+  "recent_input", "working", "waiting", "needs_you", "agent_unknown",
+  "busy", "moves_in_one_hour", "unsupported_tab", "step_timeout", "input_fence", "migration_failed",
+]);
+export type TerminalMigrationReason = z.infer<typeof TerminalMigrationReasonSchema>;
+
+const CountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const TerminalMigrationReportSchema = z.object({
+  revision: CountSchema,
+  moved: CountSchema,
+  relaunched: CountSchema,
+  waiting: CountSchema,
+  failed: CountSchema,
+  reasons: z.partialRecord(TerminalMigrationReasonSchema, CountSchema),
+}).strict();
+export type TerminalMigrationReport = z.infer<typeof TerminalMigrationReportSchema>;
+
+export const TerminalMigrationEventSchema = z.object({
+  type: z.literal("terminal.engine.migration"),
+  report: TerminalMigrationReportSchema,
+}).strict();
+export type TerminalMigrationEvent = z.infer<typeof TerminalMigrationEventSchema>;
+
 const HerdrVersionSchema = z.string().regex(/^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}$/);
 
 export const HerdrCoreStatusSchema = z.discriminatedUnion("ready", [
@@ -43,6 +66,7 @@ export const TerminalEngineStatusSchema = z.object({
   herdr: HerdrCoreStatusSchema,
   /** When the runtime last probed the core (ISO 8601); staleness is the reader's call. */
   observedAt: z.string().datetime(),
+  migration: TerminalMigrationReportSchema.optional(),
 }).strict();
 export type TerminalEngineStatus = z.infer<typeof TerminalEngineStatusSchema>;
 

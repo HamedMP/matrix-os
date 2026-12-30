@@ -1,8 +1,12 @@
 // GET /api/terminal/engine (spec 2772 A1, M5): which engine new workspaces take
 // and whether herdr-core is ready. Owner-only; generic errors only.
+import { setTimeout as delay } from "node:timers/promises";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
 import {
   TerminalEngineStatusSchema,
+  TerminalMigrationEventSchema,
   type TerminalEngineStatus,
 } from "@matrix-os/contracts/terminal-engine";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
@@ -13,6 +17,7 @@ import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 export interface TerminalEngineRuntime {
   /** Null from a runtime that predates the EngineStatus op. */
   engineStatus(): Promise<TerminalEngineStatus | null>;
+  requestMigration?(): Promise<boolean>;
 }
 
 export interface TerminalEngineRouteDeps {
@@ -32,8 +37,9 @@ const RUNTIME_TIMEOUT_MS = 5_000;
  * The runtime socket client as an engine source. A runtime from before spec
  * 2772 refuses the unknown op with `invalid_request`; that reads as "no herdr".
  */
-export function terminalEngineRuntimeFromSocket(client: { engineStatus(): Promise<TerminalEngineStatus | null> }): TerminalEngineRuntime {
+export function terminalEngineRuntimeFromSocket(client: TerminalEngineRuntime): TerminalEngineRuntime {
   return {
+    ...(client.requestMigration ? { requestMigration: () => client.requestMigration!() } : {}),
     async engineStatus() {
       try {
         return await client.engineStatus();
@@ -62,8 +68,10 @@ export function createTerminalEngineRoutes(deps: TerminalEngineRouteDeps): Hono 
   const enabled = deps.enabled ?? (() => studioV2TerminalsEnabled());
   const limiter = deps.rateLimiter ?? createRateLimiter({ maxAttempts: 60, windowMs: 60_000, lockoutMs: 0, maxKeys: 1_000 });
   const now = deps.now ?? Date.now;
+  const migrationLimiter = createRateLimiter({ maxAttempts: 1, windowMs: 60_000, lockoutMs: 0, maxKeys: 32 });
+  let streams = 0;
 
-  app.get("/", async (c: Context) => {
+  async function authorize(c: Context): Promise<RequestPrincipal | Response> {
     if (!(await enabled())) return c.json({ error: "unavailable" }, 503);
     let principal: RequestPrincipal;
     try {
@@ -77,6 +85,12 @@ export function createTerminalEngineRoutes(deps: TerminalEngineRouteDeps): Hono 
     const access = terminalRuntimeOwnerAccess(principal, deps.terminalOwnerIds);
     if (access === "unavailable") return c.json({ error: "misconfigured" }, 503);
     if (access !== "allowed") return c.json({ error: "forbidden" }, 403);
+    return principal;
+  }
+
+  app.get("/", async (c) => {
+    const principal = await authorize(c);
+    if (principal instanceof Response) return principal;
     if (!limiter.check(principal.userId)) return c.json({ error: "rate_limited" }, 429);
     try {
       const status = await withTimeout(deps.runtime.engineStatus(), RUNTIME_TIMEOUT_MS);
@@ -85,6 +99,60 @@ export function createTerminalEngineRoutes(deps: TerminalEngineRouteDeps): Hono 
       console.warn("[terminal-engine] runtime status failed:", error instanceof Error ? error.name : "UnknownError");
       return c.json({ error: "runtime_unavailable" }, 503);
     }
+  });
+
+  app.post("/migrate-now", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const principal = await authorize(c);
+    if (principal instanceof Response) return principal;
+    const body = (await c.req.text()).trim();
+    if (body && body !== "{}") return c.json({ error: "invalid_request" }, 400);
+    if (!migrationLimiter.check(principal.userId)) return c.json({ error: "rate_limited" }, 429);
+    try {
+      if (!deps.runtime.requestMigration || !await withTimeout(deps.runtime.requestMigration(), RUNTIME_TIMEOUT_MS)) {
+        return c.json({ error: "runtime_unavailable" }, 503);
+      }
+      return c.json({ accepted: true }, 202);
+    } catch (error) {
+      console.warn("[terminal-engine] migration request failed", error instanceof Error ? error.name : "UnknownError");
+      return c.json({ error: "runtime_unavailable" }, 503);
+    }
+  });
+
+  // Automatic and requested passes use the same report. The cursor lets a
+  // reconnecting owner resume from the last event without repeating banners.
+  app.get("/events", async (c) => {
+    const principal = await authorize(c);
+    if (principal instanceof Response) return principal;
+    if (streams >= 16 || !limiter.check(principal.userId)) return c.json({ error: "rate_limited" }, 429);
+    const cursor = c.req.header("Last-Event-ID");
+    if (cursor && (!/^\d{1,16}$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    streams++;
+    return streamSSE(c, async (stream) => {
+      const abort = new AbortController();
+      stream.onAbort(() => abort.abort());
+      const timer = setTimeout(() => stream.abort(), 35_000).unref();
+      let revision = Number(cursor ?? 0);
+      try {
+        for (let poll = 0; poll < 6 && !abort.signal.aborted; poll++) {
+          if (poll > 0 && !await enabled()) break;
+          const status = await withTimeout(deps.runtime.engineStatus(), RUNTIME_TIMEOUT_MS);
+          const report = status?.migration;
+          if (!abort.signal.aborted && report && report.revision > revision && (report.moved || report.waiting || report.failed)) {
+            const event = TerminalMigrationEventSchema.parse({ type: "terminal.engine.migration", report });
+            await stream.writeSSE({ event: event.type, data: JSON.stringify(event.report), id: String(report.revision) });
+            revision = report.revision;
+          }
+          await delay(5_000, undefined, { signal: abort.signal, ref: false });
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) console.warn("[terminal-engine] migration event stream failed", error instanceof Error ? error.name : "UnknownError");
+      } finally {
+        clearTimeout(timer);
+        streams--;
+      }
+    });
   });
 
   return app;

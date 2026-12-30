@@ -1,0 +1,24 @@
+#!/bin/bash
+# The runtime supplies a private, pre-sanitized snapshot and an argv vector.
+set -eu
+seed=$1
+shift
+cat -- "$seed"
+rm -- "$seed"
+if [ "${1-}" = "--after-cutover" ]; then
+  shift
+  # The old agent may still have the conversation open. Only a committed
+  # migration whose source is closed grants permission to resume it.
+  until [ -f "$seed.go" ]; do sleep 0.1; done
+  rm -- "$seed.go"
+fi
+# Core holders inherit the user manager environment, including on an update
+# that keeps the old core. Resume against the same home as the Zellij user unit.
+if [ -r /opt/matrix/bin/matrix-owner-env ]; then
+  source /opt/matrix/bin/matrix-owner-env
+  matrix_export_owner_env
+fi
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
+exec "${SHELL:-/bin/bash}" -i
