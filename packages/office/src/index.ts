@@ -65,6 +65,7 @@ export {
 } from "./xlsx/index.js";
 export { createFunctionRegistry, evaluate, parseFormula, serializeFormula } from "./xlsx/formula/index.js";
 export { createRedline, diffSequences, diffWords, loadRedline } from "./redline/index.js";
+export { THUMBNAIL_MAX_COLS, THUMBNAIL_MAX_LINES, THUMBNAIL_MAX_ROWS, documentThumbnail, sheetThumbnail, type DocumentThumbnail, type SheetThumbnail } from "./thumbnail.js";
 export {
   agentEditInstructions,
   applySheetEdits,

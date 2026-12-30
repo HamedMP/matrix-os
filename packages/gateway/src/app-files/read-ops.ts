@@ -98,25 +98,32 @@ function sameContentState(before: BigIntStats, after: BigIntStats): boolean {
 }
 
 /**
- * Reads through one no-follow descriptor so the checked file is the read file.
+ * Reads a resolved path through one no-follow descriptor so the checked file is the read file.
  * O_NONBLOCK keeps a named pipe from holding the open until a writer appears;
  * the descriptor check then refuses it.
  */
-export async function readAppFile(configuredHome: string, path: string): Promise<AppFileReadReply> {
-  const target = await resolveExistingAppFilePath(await appFileHomeLocation(configuredHome), path);
+export async function readBoundedAppFile(
+  target: string,
+  maxBytes: number,
+  checkDeadline?: () => void,
+): Promise<{ bytes: Buffer; metadata: BigIntStats }> {
+  checkDeadline?.();
   const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
+    checkDeadline?.();
     const before = await handle.stat({ bigint: true });
     if (!before.isFile()) throw new AppFileError("invalid_request", "not a file");
-    if (before.size > BigInt(APP_FILE_MAX_BYTES)) throw new AppFileError("too_large");
+    if (before.size > BigInt(maxBytes)) throw new AppFileError("too_large");
+    checkDeadline?.();
     const buffer = Buffer.alloc(Number(before.size) + 1);
     let total = 0;
     while (total < buffer.length) {
       const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+      checkDeadline?.();
       if (bytesRead === 0) break;
       total += bytesRead;
     }
-    if (total > APP_FILE_MAX_BYTES) throw new AppFileError("too_large");
+    if (total > maxBytes) throw new AppFileError("too_large");
     // An in-place rewrite during the read can mix old and new bytes without
     // changing the length; the version is only true of the bytes when the
     // descriptor reports the same size and times after the read as before it.
@@ -124,15 +131,20 @@ export async function readAppFile(configuredHome: string, path: string): Promise
     if (BigInt(total) !== before.size || !sameContentState(before, after)) {
       throw new AppFileError("unavailable", "file changed during read");
     }
-    const content = buffer.subarray(0, total);
-    return {
-      path,
-      contentBase64: content.toString("base64"),
-      size: total,
-      version: appFileVersion(before.size, before.mtimeNs),
-      mimeType: getMimeType(extname(path) || ".bin"),
-    };
+    return { bytes: buffer.subarray(0, total), metadata: before };
   } finally {
     await handle.close();
   }
+}
+
+export async function readAppFile(configuredHome: string, path: string): Promise<AppFileReadReply> {
+  const target = await resolveExistingAppFilePath(await appFileHomeLocation(configuredHome), path);
+  const { bytes, metadata } = await readBoundedAppFile(target, APP_FILE_MAX_BYTES);
+  return {
+    path,
+    contentBase64: bytes.toString("base64"),
+    size: bytes.length,
+    version: appFileVersion(metadata.size, metadata.mtimeNs),
+    mimeType: getMimeType(extname(path) || ".bin"),
+  };
 }

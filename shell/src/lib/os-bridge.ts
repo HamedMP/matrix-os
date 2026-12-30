@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts";
 import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
 import { buildFilesBridgeSource } from "./os-bridge-files";
+import { buildOfficeHomeBridgeSource, MAX_OFFICE_HOME_REQUEST_BYTES, OFFICE_HOME_BRIDGE_PATH } from "./os-bridge-office";
 
 export type BridgeMessage =
   | { type: "os:generate"; app: string; payload: { context: string } }
@@ -272,7 +273,7 @@ export function buildBridgeScript(
 
 	  function parentFetch(url, init, timeoutMs) {
 	    return new Promise(function(resolve, reject) {
-        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : url === ${JSON.stringify(APP_FILES_BRIDGE_PATH)} ? ${MAX_APP_FILE_REQUEST_BYTES} : 0;
+        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : url === ${JSON.stringify(APP_FILES_BRIDGE_PATH)} ? ${MAX_APP_FILE_REQUEST_BYTES} : url === ${JSON.stringify(OFFICE_HOME_BRIDGE_PATH)} ? ${MAX_OFFICE_HOME_REQUEST_BYTES} : 0;
         var frame = JSON.stringify({url:url, init:init || {}});
 	      if (pendingFetches.length >= 32 || (dataLimit
           ? !init || typeof init.body !== "string" || utf8Bytes(init.body) > dataLimit || utf8Bytes(frame) > dataLimit * 2 + ${MAX_APP_CAPABILITY_BYTES}
@@ -502,6 +503,8 @@ export function buildBridgeScript(
     app: { name: app },
 
     files: ${buildFilesBridgeSource()},
+
+    officeHome: ${buildOfficeHomeBridgeSource()},
 
     collaboration: {
       participant: ${participantJson === "null" ? "null" : `Object.freeze(${participantJson})`},

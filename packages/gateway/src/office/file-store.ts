@@ -6,6 +6,7 @@ import { appFileVersion } from "@matrix-os/contracts/app-files";
 import { AppFileError } from "../app-files/errors.js";
 import { hasSymlinkComponent, lstatOrNull, resolveExistingAppFilePath, resolveWritableAppFilePath } from "../app-files/paths.js";
 import { unguardedProjectWrite, type ProjectWriteGuard } from "../app-files/project-write-fence.js";
+import { modifiedAtFromMs } from "../app-files/read-ops.js";
 import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
 import { isLexicallyDeniedFileApiPath, isProtectedHomeSubpath, resolveWithinHome } from "../path-security.js";
 import type { OfficeDeadline } from "./deadline.js";
@@ -34,6 +35,7 @@ export interface CommittedOfficeFile {
   path: string;
   version: string;
   size: number;
+  modifiedAt: string;
 }
 
 /** Runs an async App Files resolver and answers its refusal in the document service's codes. */
@@ -215,7 +217,12 @@ export class OfficeFileStore {
       }
 
       if (!written) throw new OfficeDocumentError("unavailable", "published file not read");
-      return { path, version: appFileVersion(written.size, written.mtimeNs), size: Number(written.size) };
+      return {
+        path,
+        version: appFileVersion(written.size, written.mtimeNs),
+        size: Number(written.size),
+        modifiedAt: modifiedAtFromMs(written.mtimeMs),
+      };
     }));
   }
 
