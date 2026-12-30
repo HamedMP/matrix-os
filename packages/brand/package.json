@@ -33,7 +33,13 @@
       "types": "./src/themes/*.ts",
       "import": "./dist/themes/*.js",
       "default": "./dist/themes/*.js"
-    }
+    },
+    "./studio": {
+      "types": "./src/studio/index.ts",
+      "import": "./dist/studio/index.js",
+      "default": "./dist/studio/index.js"
+    },
+    "./studio/tokens.css": "./src/studio/tokens.css"
   },
   "scripts": { "build": "node ../../scripts/build-typescript.mjs" },
   "peerDependencies": { "react": "^19.0.0" },
