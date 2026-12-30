@@ -1,0 +1,77 @@
+name: Terminal Perf
+
+# Real herdr-core lane (spec 2772): the terminal-runtime suites that assert
+# against a real, pinned `hc` run here with MATRIX_REQUIRE_REAL_HC=1, so a
+# missing core fails the job instead of skipping its tests.
+on:
+  pull_request:
+    paths:
+      - "packages/terminal-runtime/**"
+      - "packages/herdr-core-client/**"
+      - "tests/terminal-runtime/**"
+      - "desktop/herdr-core.json"
+      - "scripts/host-bundle/herdr-core-artifact.mjs"
+      - "scripts/release/fetch-herdr-core.mjs"
+      - ".github/workflows/terminal-perf.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/terminal-runtime/**"
+      - "packages/herdr-core-client/**"
+      - "tests/terminal-runtime/**"
+      - "desktop/herdr-core.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-perf-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  herdr-real-core:
+    name: Terminal Perf (real herdr-core)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Stage the pinned herdr-core (sha256-verified)
+        run: |
+          set -euo pipefail
+          version="$(node scripts/host-bundle/herdr-core-artifact.mjs "$(uname -m)" "$RUNNER_TEMP/herdr-core")"
+          test "$("$RUNNER_TEMP/herdr-core/hc" --version)" = "hc $version"
+          echo "MATRIX_TEST_HC_PATH=$RUNNER_TEMP/herdr-core/hc" >>"$GITHUB_ENV"
+
+      - name: Real herdr-core suites
+        env:
+          MATRIX_REQUIRE_REAL_HC: "1"
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          suites=(tests/terminal-runtime/*herdr*.test.ts)
+          if [ "${#suites[@]}" -eq 0 ]; then
+            echo "No herdr suites found" >&2
+            exit 1
+          fi
+          report="$RUNNER_TEMP/herdr-vitest.json"
+          pnpm exec vitest run "${suites[@]}" --pool=forks --maxWorkers=2 \
+            --reporter=default --reporter=json --outputFile.json="$report"
+          # A required lane must run its assertions: no skipped, todo or empty suites.
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const skipped = r.numPendingTests + r.numTodoTests;
+            if (r.numTotalTests === 0 || skipped > 0) {
+              console.error(`herdr lane ran ${r.numTotalTests} tests with ${skipped} skipped`);
+              process.exit(1);
+            }
+          ' "$report"

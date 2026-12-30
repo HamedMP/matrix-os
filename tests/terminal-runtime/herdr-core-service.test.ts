@@ -6,6 +6,7 @@ import {
   herdrCoreSocketPath,
   HerdrCoreUnavailableError,
 } from "../../packages/terminal-runtime/src/herdr-core-service.js";
+import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
 import { createScratchCore, PINNED_HC_VERSION, realHcOrSkip, type ScratchCore } from "./helpers/real-hc.js";
 
 const { hc, skip } = realHcOrSkip();
@@ -87,6 +88,52 @@ describe.skipIf(skip)("ensureHerdrCore against a real core", () => {
     })).rejects.toMatchObject({ reason: "incompatible" });
     expect(startUnit).not.toHaveBeenCalled();
     expect(child.exitCode).toBeNull();
+  }, 30_000);
+
+  // Fault detected (Codex review of stack #4094, P1-2): after a bundle update the
+  // old core kept running, and the runtime reported herdr incompatible forever.
+  it("managed: a running core of another version is restarted once, and its terminals are still there", async () => {
+    const core = await scratch();
+    let child = await core.start();
+    const running = await core.hcJson(["run", "--bg", "--", "sh", "-c", "sleep 300"]) as { address: string };
+    let restarts = 0;
+    const mode = {
+      managed: true as const,
+      // Stands in for the update: the running core is the old version until its unit restarts.
+      get expectedVersion() { return restarts > 0 ? PINNED_HC_VERSION : "0.0.1"; },
+      startUnit: async () => undefined,
+      restartUnit: async () => {
+        restarts += 1;
+        const exited = new Promise((done) => child.once("exit", done));
+        child.kill("SIGKILL");
+        await exited;
+        child = await core.start();
+      },
+    };
+    const options = { socketPath: core.socketPath, mode };
+    // A status poll and a terminal call arrive together; one restart serves both.
+    const adapter = new HerdrCoreRuntimeAdapter({ ...options, homePath: core.root });
+    const [handle, tabs] = await Promise.all([
+      ensureHerdrCore(options),
+      adapter.findTabsByInternalName(`matrix-h-${"d".repeat(32)}`, []).finally(() => adapter.close()),
+    ]);
+    expect([handle.version, tabs]).toEqual([PINNED_HC_VERSION, {}]);
+    expect(restarts).toBe(1);
+    const listed = await core.hcJson(["ls"]) as { terminals: Array<{ address: string }> };
+    expect(listed.terminals.map((terminal) => terminal.address)).toEqual([running.address]);
+  }, 40_000);
+
+  it("managed: a core still on another version after its restart is incompatible, and is not restarted again", async () => {
+    const core = await scratch();
+    await core.start();
+    const restartUnit = vi.fn(async () => undefined);
+    const options = {
+      socketPath: core.socketPath, startWaitMs: 300,
+      mode: { managed: true as const, expectedVersion: "0.0.1", startUnit: async () => undefined, restartUnit },
+    };
+    await expect(ensureHerdrCore(options)).rejects.toMatchObject({ reason: "incompatible" });
+    await expect(ensureHerdrCore(options)).rejects.toMatchObject({ reason: "incompatible" });
+    expect(restartUnit).toHaveBeenCalledTimes(1);
   }, 30_000);
 });
 

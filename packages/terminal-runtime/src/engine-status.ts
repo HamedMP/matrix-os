@@ -23,6 +23,19 @@ export function resolveTerminalEngine(env: Partial<Record<string, string | undef
   return DEFAULT_TERMINAL_ENGINE;
 }
 
+/**
+ * Why herdr terminals are not healthy after an update, for
+ * `matrix-terminal-runtime --herdr-health-check`; null when they are. A core
+ * left on another version, or saved tabs whose terminals are gone, is a
+ * failure. A host that has no herdr-core, or whose core is simply not running,
+ * is healthy: nothing was lost.
+ */
+export function herdrHealthFailure(status: TerminalEngineStatus | null): "herdr_core_incompatible" | "herdr_terminals_lost" | null {
+  if (!status) return null;
+  if (!status.herdr.ready) return status.herdr.reason === "incompatible" ? "herdr_core_incompatible" : null;
+  return status.herdr.lostTerminals ? "herdr_terminals_lost" : null;
+}
+
 export interface EngineStatusReporter {
   status(): Promise<TerminalEngineStatus>;
 }
@@ -31,6 +44,8 @@ export function createEngineStatusReporter(options: {
   engine: TerminalEngine;
   /** Resolves when the core answers its handshake; rejects with HerdrCoreUnavailableError otherwise. */
   probe(): Promise<HerdrCoreHandle>;
+  /** `TerminalRuntime.lostTerminals`: saved tabs found with no terminal and no exit record. */
+  lostTerminals?: () => number;
   now?: () => number;
 }): EngineStatusReporter {
   const now = options.now ?? Date.now;
@@ -41,7 +56,8 @@ export function createEngineStatusReporter(options: {
     let herdr: HerdrCoreStatus;
     try {
       const handle = await options.probe();
-      herdr = { ready: true, version: handle.version, managed: handle.managed };
+      const lostTerminals = Math.min(1_000_000, options.lostTerminals?.() ?? 0);
+      herdr = { ready: true, version: handle.version, managed: handle.managed, ...(lostTerminals > 0 ? { lostTerminals } : {}) };
     } catch (error: unknown) {
       herdr = {
         ready: false,

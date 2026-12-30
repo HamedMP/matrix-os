@@ -47,7 +47,12 @@ export function createEngineRoutingAdapter(engines: { zellij?: Adapter; herdr?: 
       // Tab names live in the store; herdr has no tab chrome to rename.
       if (adapter.renameTab) await adapter.renameTab(session, tab, name);
     },
-    closeTab: async (session, tab) => optional(session, "closeTab")(session, tab),
+    closeTab: async (session, tab, name) => optional(session, "closeTab")(session, tab, name),
+    // Only herdr keeps finished terminals; Zellij's ended tabs have no exit record to read.
+    endedTabExit: async (session, name) => {
+      const adapter = pick(session);
+      return adapter.endedTabExit ? adapter.endedTabExit(session, name) : { exitCode: null };
+    },
     deleteSession: async (session) => optional(session, "deleteSession")(session),
     scrollState: async (session, pane, line) => optional(session, "scrollState")(session, pane, line),
     resizeSession: async (session, size) => {
@@ -55,6 +60,6 @@ export function createEngineRoutingAdapter(engines: { zellij?: Adapter; herdr?: 
       if (adapter.resizeSession) await adapter.resizeSession(session, size);
     },
     writeToPane: async (session, pane, data, name) => optional(session, "writeToPane")(session, pane, data, name),
-    paneAction: async (session, tab, pane, action) => optional(session, "paneAction")(session, tab, pane, action),
+    paneAction: async (session, tab, pane, action, name) => optional(session, "paneAction")(session, tab, pane, action, name),
   };
 }

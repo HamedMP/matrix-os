@@ -40,10 +40,30 @@ export class TerminalRuntimeError extends Error {
   }
 }
 
+const RATE_LIMITED_MESSAGE = /^Terminal creation rate limited; retry in (\d{1,4})s$/;
+
+/**
+ * New terminals are being started faster than the runtime's rate allows (spec
+ * 2772 E4). Its code stays `capacity` for callers that only know that one; a
+ * caller that can answer "retry later" checks for this class.
+ */
+export class TerminalRateLimitedError extends TerminalRuntimeError {
+  readonly retryAfterSeconds: number;
+
+  constructor(retryAfterMs: number) {
+    const seconds = Math.min(3_600, Math.max(1, Math.ceil(retryAfterMs / 1_000)));
+    super("capacity", `Terminal creation rate limited; retry in ${seconds}s`);
+    this.name = "TerminalRateLimitedError";
+    this.retryAfterSeconds = seconds;
+  }
+}
+
 export function terminalRuntimeErrorDetails(error: unknown): {
   code: TerminalRuntimeProtocolErrorCode;
   message: string;
 } {
+  // The protocol's codes are fixed; like capacity, the message tells it apart.
+  if (error instanceof TerminalRateLimitedError) return { code: "conflict", message: error.message };
   if (error instanceof TerminalRuntimeError) {
     const code = error.code === "confirmation_required" || error.code === "capacity"
       ? "conflict"
@@ -63,6 +83,8 @@ export function terminalRuntimeErrorFromDetails(input: {
   if (input.code === "conflict" && input.message === SAFE_MESSAGES.capacity) {
     return new TerminalRuntimeError("capacity");
   }
+  const retry = input.code === "conflict" ? RATE_LIMITED_MESSAGE.exec(input.message) : null;
+  if (retry) return new TerminalRateLimitedError(Number(retry[1]) * 1_000);
   return new TerminalRuntimeError(input.code);
 }
 
