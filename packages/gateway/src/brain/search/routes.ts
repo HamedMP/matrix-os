@@ -1,17 +1,19 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  BrainLinkMentionsRequestSchema, BrainMoveNoteRequestSchema, BrainNotePathSchema, BrainSearchQuerySchema,
+  BrainGraphQuerySchema, BrainLinkMentionsRequestSchema, BrainMoveNoteRequestSchema, BrainNotePathSchema, BrainSearchQuerySchema,
 } from "@matrix-os/contracts/brain";
 import { brainErrorResponse } from "../errors.js";
 import type { BrainLinksService } from "../links-service.js";
 import type { BrainSearchService } from "./service.js";
 import type { BrainAskService } from "../ask/service.js";
+import type { BrainGraphService } from "../graph-service.js";
 
 export interface BrainIndexRuntime {
   search: BrainSearchService;
   links: BrainLinksService;
   ask: BrainAskService;
+  graph: BrainGraphService;
 }
 
 const SMALL_LIMIT = 16 * 1024;
@@ -26,6 +28,12 @@ export function createBrainIndexRoutes(runtime: () => BrainIndexRuntime): Hono {
   app.get("/search", async (c) => {
     const query = BrainSearchQuerySchema.parse({ q: c.req.query("q"), limit: c.req.query("limit") });
     return c.json(await runtime().search.search(query.q, query.limit));
+  });
+  app.get("/graph", async (c) => {
+    const query = BrainGraphQuerySchema.parse({
+      focus: c.req.query("focus"), depth: c.req.query("depth"), types: c.req.query("types"), orphans: c.req.query("orphans"),
+    });
+    return c.json(await runtime().graph.graph(query));
   });
   app.get("/notes/backlinks", async (c) => {
     const path = BrainNotePathSchema.parse(c.req.query("path"));
