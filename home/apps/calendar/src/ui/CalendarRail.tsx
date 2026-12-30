@@ -24,7 +24,8 @@ function calendarNote(calendar: CalendarInfo, full: boolean): string | undefined
   return calendar.writable ? undefined : "Read-only";
 }
 
-export function CalendarRail({ state, onPickDay, onToggle }: CalendarRailProps) {
+/** Each account's calendars with a show or hide checkbox; the rail and the Today home share it. */
+export function CalendarVisibilityList({ state, onToggle }: Pick<CalendarRailProps, "state" | "onToggle">) {
   const byAccount = state.accounts.map((account) => ({
     account,
     name: accountName(account),
@@ -32,18 +33,7 @@ export function CalendarRail({ state, onPickDay, onToggle }: CalendarRailProps) 
   }));
   const full = state.calendars.filter((calendar) => calendar.visible).length >= MAX_VISIBLE_CALENDARS;
   return (
-    <div className="cal-rail">
-      <MiniMonth
-        anchor={state.range.anchor}
-        today={state.today}
-        weekStart={state.preferences.weekStart}
-        rangeStart={state.range.startKey}
-        rangeEnd={state.range.endKey}
-        onPick={onPickDay}
-      />
-      {state.accountsStatus === "loading" && state.accounts.length === 0 && (
-        <div className="cal-rail__loading"><Skeleton lines={4} /></div>
-      )}
+    <>
       {byAccount.map(({ account, name, calendars }) => (
         <section key={account.id} className="cal-rail__account" aria-label={`${name} calendars`}>
           <h2 className="cal-rail__account-name">
@@ -67,6 +57,25 @@ export function CalendarRail({ state, onPickDay, onToggle }: CalendarRailProps) 
           </ul>
         </section>
       ))}
+    </>
+  );
+}
+
+export function CalendarRail({ state, onPickDay, onToggle }: CalendarRailProps) {
+  return (
+    <div className="cal-rail">
+      <MiniMonth
+        anchor={state.range.anchor}
+        today={state.today}
+        weekStart={state.preferences.weekStart}
+        rangeStart={state.range.startKey}
+        rangeEnd={state.range.endKey}
+        onPick={onPickDay}
+      />
+      {state.accountsStatus === "loading" && state.accounts.length === 0 && (
+        <div className="cal-rail__loading"><Skeleton lines={4} /></div>
+      )}
+      <CalendarVisibilityList state={state} onToggle={onToggle} />
     </div>
   );
 }

@@ -18,4 +18,12 @@ export interface AgentSlotPanelProps {
   onHighlight?: (target: AgentHighlight) => void;
   onClose?: () => void;
   now?: () => number;
+  /** A request from the Today home's Ask a rabbit; each new object runs once. */
+  initialRequest?: { text: string } | null;
+  /** Called once the panel has taken `initialRequest`, so a reopened panel does not run it again. */
+  onRequestTaken?: () => void;
+  /** Agent proposals whose start has passed cannot be opened (spec 2788 CAL-2, office flag on). */
+  expireProposals?: boolean;
+  /** True for a proposal declined on Today whose Undo window is still open. */
+  isDeclined?: (proposalId: string) => boolean;
 }

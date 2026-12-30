@@ -69,4 +69,4 @@ export type { FindSlotsRequest, ScheduleActions } from "./store-schedule";
 export { NOT_FOUND_MESSAGE, READ_ONLY_MESSAGE } from "./store-writes";
 export type { WriteActions } from "./store-writes";
 export { createCalendarStore, MAX_SUBSCRIBERS } from "./store";
-export type { CalendarStore, CalendarStoreOptions, PreferenceChanges } from "./store";
+export type { CalendarEventRead, CalendarStore, CalendarStoreOptions, PreferenceChanges } from "./store";

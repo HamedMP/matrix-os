@@ -182,6 +182,41 @@ describe("calendar store: many connected accounts", () => {
   });
 });
 
+describe("calendar store: Today's range read with one account failing", () => {
+  const DAY = { start: "2026-11-23T00:00:00-05:00", end: "2026-11-24T00:00:00-05:00" } as const;
+
+  // Fault (Codex r8 P1 3): one failed account rejected the whole Today read, so healthy accounts
+  // were marked "couldn't check" too.
+  it("returns the healthy account's events and names only the account whose events failed", async () => {
+    const { store, home, work, fix } = twoAccounts();
+    fix();
+    home.events = [event({ id: "home/dentist", calendarId: "home", title: "Dentist", start: "2026-11-23T17:00:00Z", end: "2026-11-23T18:00:00Z" })];
+    await store.init();
+    work.listEvents = async () => { throw new ProviderError("failed"); };
+    const read = await store.readEventRange(DAY.start, DAY.end);
+    expect(read.events.map((item) => item.title)).toEqual(["Dentist"]);
+    expect(read.uncovered).toEqual([OTHER.id]);
+  });
+
+  it("names an account whose calendars did not list, and still answers with the others", async () => {
+    const { store, home } = twoAccounts();
+    home.events = [event({ id: "home/dentist", calendarId: "home", title: "Dentist", start: "2026-11-23T17:00:00Z", end: "2026-11-23T18:00:00Z" })];
+    await store.init();
+    const read = await store.readEventRange(DAY.start, DAY.end);
+    expect(read.events.map((item) => item.title)).toEqual(["Dentist"]);
+    expect(read.uncovered).toEqual([OTHER.id]);
+  });
+
+  it("names no account when every account answered", async () => {
+    const { store, fix } = twoAccounts();
+    fix();
+    await store.init();
+    const read = await store.readEventRange(DAY.start, DAY.end);
+    expect(read.uncovered).toEqual([]);
+    expect(read.events.map((item) => item.title)).toEqual(["Review"]);
+  });
+});
+
 describe("calendar store: refresh while the composer has guests", () => {
   // Outcome: a guest's newly booked time is busy after Refresh, so it is not suggested again.
   // Fault: refresh reloads events only and keeps the guest's old free/busy.

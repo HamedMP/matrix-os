@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
 import { createCalendarStore, type CalendarStore } from "../../../../home/apps/calendar/src/model/store";
@@ -70,6 +70,73 @@ describe("calendar store: refresh keeps what it has until the new reply lands", 
 });
 
 describe("calendar store: a reply never undoes a write confirmed while it was out", () => {
+  it("discards reads and writes from the first assignment after a calendar switches A to B to A", async () => {
+    const first = new FakeCalendarProvider([calendarInfo("shared")]);
+    const other = new FakeCalendarProvider([calendarInfo("shared")]);
+    const last = new FakeCalendarProvider([calendarInfo("shared")]);
+    const shared = event({ id: "shared/review", calendarId: "shared", title: "First assignment", start: "2026-11-25T15:00:00Z", end: "2026-11-25T16:00:00Z" });
+    first.events = [shared];
+    other.events = [{ ...shared, title: "Other account" }];
+    last.events = [{ ...shared, title: "Current assignment" }];
+    let serving = { account: ACCOUNT, provider: first };
+    const store = createCalendarStore({ connect: async () => [serving], now: () => NOW });
+    await store.init();
+    first.holdReads = true;
+    first.holdWrites = true;
+    const oldRead = store.refresh();
+    const oldWrite = store.updateEvent(shared.id, { title: "Edit from first assignment" }, { sendInvites: false });
+    try {
+      serving = { account: { ...ACCOUNT, id: "google:other@example.com" }, provider: other };
+      await store.loadAccounts();
+      expect(shown(store, shared.id)?.title).toBe("Other account");
+      last.holdReads = true;
+      serving = { account: ACCOUNT, provider: last };
+      const currentRead = store.loadAccounts();
+      await vi.waitFor(() => expect(last.callsTo("listEvents")).toHaveLength(1));
+
+      first.releaseReads();
+      await oldRead;
+      expect.soft(shown(store, shared.id)).toBeUndefined();
+      first.release();
+      expect(await oldWrite).toBe(true);
+      last.releaseReads();
+      await currentRead;
+      expect(shown(store, shared.id)?.title).toBe("Current assignment");
+    } finally {
+      first.releaseReads();
+      first.release();
+      last.releaseReads();
+    }
+  });
+
+  it.each([false, true])("keeps an old account's write out of the new account's shared events (acknowledges first: %s)", async (acknowledgesFirst) => {
+    const previous = new FakeCalendarProvider([calendarInfo("shared")]);
+    const current = new FakeCalendarProvider([calendarInfo("shared")]);
+    const shared = event({ id: "shared/review", calendarId: "shared", title: "Previous view", start: "2026-11-25T15:00:00Z", end: "2026-11-25T16:00:00Z" });
+    previous.events = [shared];
+    current.events = [{ ...shared, title: "Current view" }];
+    let serving = { account: ACCOUNT, provider: previous };
+    const store = createCalendarStore({ connect: async () => [serving], now: () => NOW });
+    await store.init();
+    previous.holdWrites = true;
+    const updating = store.updateEvent(shared.id, { title: "Previous edit" }, { sendInvites: false });
+    serving = { account: { ...ACCOUNT, id: "google:other@example.com" }, provider: current };
+    current.holdReads = acknowledgesFirst;
+    const switching = store.loadAccounts();
+    if (acknowledgesFirst) {
+      await vi.waitFor(() => expect(current.callsTo("listEvents")).toHaveLength(1));
+      previous.release();
+      expect(await updating).toBe(true);
+      current.releaseReads();
+    }
+    await switching;
+    expect.soft(shown(store, shared.id)?.title).toBe("Current view");
+    previous.release();
+    expect(await updating).toBe(true);
+    expect(previous.events[0].title).toBe("Previous edit");
+    expect(shown(store, shared.id)?.title).toBe("Current view");
+  });
+
   // Outcome: whenever the save is confirmed relative to a reload that was asked before it, the saved change stays.
   // Fault: the read closes its record of confirmed writes a few ticks before storing its reply; a write confirmed in that gap is undone.
   it("keeps a confirmed edit for every order of the edit's and the reload's answers", async () => {

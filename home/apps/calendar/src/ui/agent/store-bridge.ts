@@ -124,14 +124,16 @@ export function placeProposals(store: CalendarStore, proposals: readonly Proposa
   return store.receiveProposals(proposals, "agent");
 }
 
-export type ProposalOpenResult = "opened" | "used" | "failed";
+export type ProposalOpenResult = "opened" | "used" | "expired" | "failed";
 
 /**
  * Opens a draft from the proposal exactly as the answer offered it (times,
  * title, guests, calendar, zone), whatever the grid holds now. A proposal
  * whose draft was already saved as an event is not opened again.
  */
-export function openProposalDraft(store: CalendarStore, proposal: Proposal): ProposalOpenResult {
+export function openProposalDraft(store: CalendarStore, proposal: Proposal, expiredAtOrBefore: number | null = null): ProposalOpenResult {
   if (store.wasProposalUsed(proposal.id)) return "used";
+  // The same rule as the grid's "Expired" (spec 2788 CAL-2): a past agent proposal cannot be added.
+  if (expiredAtOrBefore !== null && proposal.source === "agent" && instantToMs(proposal.start) <= expiredAtOrBefore) return "expired";
   return store.openDraftFromProposal(proposal) ? "opened" : "failed";
 }
