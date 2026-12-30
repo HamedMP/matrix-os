@@ -1,0 +1,130 @@
+import { sql, type ColumnType, type Generated, type Kysely, type Transaction } from "kysely";
+import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
+
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+type Json<T> = ColumnType<T, string, string>;
+
+export interface DiscoveryProgrammesTable {
+  id: string;
+  owner_id: string;
+  title: string;
+  purpose: string;
+  teams: Json<string[]>;
+  weeks: number;
+  status: "active" | "archived";
+  host_kind: "org_computer" | "creator_computer";
+  host_label: string;
+  created_by: string;
+  revision: ColumnType<string | number, number, number>;
+  started_at: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryProgrammeRabbitsTable {
+  programme_id: string;
+  role: "interviewer" | "analyst" | "writer";
+  name: string;
+  rabbit_id: string | null;
+  draft_id: string | null;
+  hatch: "builtin" | "pending" | "hatched" | "failed";
+  status: "idle" | "working" | "needs_you";
+  activity_text: string | null;
+  activity_at: Timestamp | null;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryParticipantsTable {
+  id: string;
+  programme_id: string;
+  kind: "member" | "external";
+  actor_id: string | null;
+  email_hmac: string | null;
+  email_enc: string | null;
+  display_name: string;
+  role_label: string;
+  team_label: string;
+  labels_revision: ColumnType<string | number, number | undefined, number>;
+  created_at: Timestamp;
+}
+
+export interface DiscoveryEventsTable {
+  seq: Generated<string>;
+  programme_id: string;
+  type: string;
+  payload: Json<Record<string, unknown>>;
+  at: Timestamp;
+  tx: Generated<string>;
+  cursor_seq: ColumnType<string | null, never, never>;
+}
+
+export interface DiscoveryEventWatermarksTable {
+  programme_id: string;
+  pruned_through: ColumnType<string, number, number>;
+}
+
+export interface DiscoverySettingsTable {
+  id: number;
+  owner_id: string;
+  value: Json<Record<string, unknown>>;
+  revision: ColumnType<string | number, number, number>;
+  updated_at: Timestamp;
+}
+
+export interface DiscoverySchemaMigrationsTable {
+  version: number;
+  applied_at: Timestamp;
+}
+
+export interface DiscoveryDatabase {
+  discovery_schema_migrations: DiscoverySchemaMigrationsTable;
+  discovery_programmes: DiscoveryProgrammesTable;
+  discovery_programme_rabbits: DiscoveryProgrammeRabbitsTable;
+  discovery_participants: DiscoveryParticipantsTable;
+  discovery_events: DiscoveryEventsTable;
+  discovery_event_watermarks: DiscoveryEventWatermarksTable;
+  discovery_settings: DiscoverySettingsTable;
+}
+
+export type DiscoveryDb = Kysely<DiscoveryDatabase>;
+export type DiscoveryTrx = Transaction<DiscoveryDatabase>;
+
+export interface DiscoveryMigration {
+  version: number;
+  up(trx: DiscoveryTrx): Promise<void>;
+}
+
+/** Ordered, append-only. A new version is a new entry; shipped versions never change. */
+export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [{ version: 1, up: migrateDiscoveryCoreV1 }];
+
+/**
+ * Runs each pending version in its own transaction and records it. A
+ * transaction-scoped advisory lock serialises concurrent starters, so two
+ * gateways booting against one database apply each version once.
+ */
+export async function runDiscoveryMigrations(db: DiscoveryDb, migrations: readonly DiscoveryMigration[] = DISCOVERY_MIGRATIONS): Promise<number[]> {
+  // The ledger table is created under the same lock as the migrations, so two gateways
+  // starting on a fresh database cannot race on its creation.
+  await db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext('discovery_schema_migrations'))`.execute(trx);
+    await sql`
+      CREATE TABLE IF NOT EXISTS discovery_schema_migrations (
+        version INTEGER PRIMARY KEY CHECK (version > 0),
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )
+    `.execute(trx);
+  });
+  const applied: number[] = [];
+  for (const migration of migrations) {
+    const ran = await db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext('discovery_schema_migrations'))`.execute(trx);
+      const existing = await trx.selectFrom("discovery_schema_migrations").select("version").where("version", "=", migration.version).executeTakeFirst();
+      if (existing) return false;
+      await migration.up(trx);
+      await trx.insertInto("discovery_schema_migrations").values({ version: migration.version, applied_at: new Date() }).execute();
+      return true;
+    });
+    if (ran) applied.push(migration.version);
+  }
+  return applied;
+}
