@@ -133,6 +133,7 @@ export function renderLocalParityCloudInit(template, input) {
     posthogApiHost: "/relay",
     fundedAiEnabled: "false",
     fundedAiRelayUrl: "",
+    fundedAiPlatformUrlEnv: "",
     getStartedEnabled: "true",
     supportPublicKey,
   };
