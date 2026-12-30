@@ -20,6 +20,8 @@ import { clearAllScrollback } from "@/lib/terminal-scrollback";
 import { signOutWithNotifications } from "@/lib/notifications/sign-out";
 import { resetAnalytics } from "@/lib/analytics";
 import { openLink } from "@/lib/open-link";
+import { mobileQueryClient } from "@/lib/query-client";
+import { mobileQueryKeys } from "@/lib/requests";
 import { withTimeLimit } from "@/lib/time-limit";
 
 // Re-poll cadence while the machine is building / payment is settling, so the
@@ -27,6 +29,15 @@ import { withTimeLimit } from "@/lib/time-limit";
 const JOURNEY_POLL_INTERVAL_MS = 5_000;
 // Clerk's getToken has no limit of its own; the requests after it do.
 const SESSION_TOKEN_LIMIT_MS = 10_000;
+
+/**
+ * The computers were read when the app opened. Without a second read, one that
+ * was set up since then stays unknown to Chat, which cannot send without it.
+ */
+function askForNewComputer(userId: string) {
+  const queryKey = mobileQueryKeys.activeComputer(userId);
+  if (mobileQueryClient.getQueryData(queryKey) === null) void mobileQueryClient.invalidateQueries({ queryKey });
+}
 
 // Signed-in users are routed through the journey gate: only a connectable phase
 // (first_run/ready) enters the drawer shell; otherwise the user sees their
@@ -95,7 +106,10 @@ function SignedInJourneyGate() {
         // flight, so by now another account may be signed in.
         const stillSignedIn = () => !enteredFromMemory || getClerkInstance().user?.id === userId;
         if (next.status === "ok" && isConnectablePhase(next.journey.phase)) {
-          if (userId && stillSignedIn()) void rememberJourneyConnectable(userId);
+          if (userId && stillSignedIn()) {
+            void rememberJourneyConnectable(userId);
+            askForNewComputer(userId);
+          }
           if (active && !enteredFromMemory) router.replace("/(drawer)" as any);
           return;
         }

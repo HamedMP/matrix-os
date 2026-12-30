@@ -47,6 +47,8 @@ export function useActiveGateway() {
     ready: authEnabled && gatewayUrl !== null,
     isComputerPending: authEnabled && activeComputer.isPending,
     isComputerError: activeComputer.isError,
+    /** The account has no computer. A kept answer is not taken for it while it is being asked again. */
+    hasNoComputer: authEnabled && activeComputer.data === null && (activeComputer.isFetchedAfterMount || !activeComputer.isFetching),
     /** A fresh token for the computer on screen, or null when either is missing. */
     session,
   };

@@ -85,6 +85,8 @@ jest.mock("@/lib/queries/use-computer-apps", () => ({
   installedAppSlug: (app: { slug: string }) => app.slug,
 }));
 
+// What it says, and when, is covered in computer-notice.test.tsx.
+jest.mock("@/components/chat/ComputerNotice", () => ({ ComputerNotice: () => null }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 
 beforeEach(() => jest.useFakeTimers());

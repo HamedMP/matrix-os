@@ -37,6 +37,8 @@ jest.mock("@/lib/journey", () => ({
 jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null }));
 
 import Index from "../app/index";
+import { mobileQueryClient } from "../lib/query-client";
+import { mobileQueryKeys } from "../lib/requests";
 import { PROVISION_START_MESSAGES } from "../lib/journey";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
 
@@ -75,6 +77,18 @@ it("holds the gate until the journey answers when nothing is remembered", async 
   await settle(journey("ready"));
   expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
   expect(await wasJourneyConnectable("user_a")).toBe(true);
+});
+
+it("asks for the computer again when a new one is ready, so Chat does not open without it", async () => {
+  const computers = mobileQueryKeys.activeComputer("user_a");
+  mobileQueryClient.setQueryData(computers, null);
+  mockFetchMobileJourney.mockResolvedValue(journey("ready"));
+  render(<Index />);
+  await flush();
+
+  expect(mockReplace).toHaveBeenCalledWith("/(drawer)");
+  expect(mobileQueryClient.getQueryState(computers)?.isInvalidated).toBe(true);
+  mobileQueryClient.clear();
 });
 
 it("opens the shell on a remembered answer without waiting for the journey", async () => {

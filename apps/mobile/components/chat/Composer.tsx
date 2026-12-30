@@ -55,6 +55,8 @@ export interface ComposerProps {
   /** The photos and files waiting to go with the message, in a row above the input. */
   attachments?: readonly ComposerAttachment[];
   onRemoveAttachment?: (id: string) => void;
+  /** Why nothing can be sent at all, with what to do about it, above everything else in the box. */
+  notice?: ReactNode;
   /** Why the message cannot be sent with what is waiting, said under the attachments. */
   attachmentNotice?: string | null;
   /** A previous send's result, independent of attachment preflight warnings. */
@@ -86,6 +88,7 @@ export function Composer({
   duringRun,
   sending = null,
   editing,
+  notice,
   attachments,
   onRemoveAttachment,
   attachmentNotice,
@@ -107,6 +110,7 @@ export function Composer({
   return (
     <View testID="composer" style={[styles.wrap, keyboardOpen && styles.wrapOnKeyboard]}>
       <View testID="composer-card" style={styles.card}>
+        {notice}
         {editing ? (
           <Text style={styles.editingNote}>
             {editing.hasAttachments ? "Editing a queued message. Its attachments stay." : "Editing a queued message"}
