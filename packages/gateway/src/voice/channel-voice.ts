@@ -1,7 +1,7 @@
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { SttProvider } from "./stt/base.js";
+import type { SttProvider } from "../speech/stt-provider.js";
 
 export const MAX_CHANNEL_VOICE_BYTES = 10 * 1024 * 1024;
 
