@@ -65,8 +65,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  await computer.dispose();
   await disposeTestQueryClient(client);
-  computer.dispose();
 });
 
 function open(path: string, params: Record<string, string> = {}) {

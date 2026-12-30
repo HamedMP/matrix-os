@@ -80,8 +80,26 @@ export function fileComputer() {
     read: (path: string) => readFileSync(join(home, path), "utf8"),
     /** What is in the Trash, by the path it came from. */
     trash: async () => (await trashList(home)).entries.map((entry) => entry.originalPath),
-    dispose() { rmSync(root, { recursive: true, force: true }); },
+    /** Lets what is running finish first: Jest fails a run in which the gateway warns after the tests. */
+    async dispose() {
+      disposed = true;
+      await Promise.allSettled(running);
+      rmSync(root, { recursive: true, force: true });
+    },
   };
+  let disposed = false;
+  const running = new Set<Promise<unknown>>();
+
+  async function onDisk<T>(work: () => Promise<T>): Promise<T> {
+    if (disposed) throw new TypeError("Network request failed");
+    const current = work();
+    running.add(current);
+    try {
+      return await current;
+    } finally {
+      running.delete(current);
+    }
+  }
 
   async function change(route: string, body: Record<string, string>) {
     if (route === "/api/files/rename") return fileRename(home, body.from!, body.to!);
@@ -95,18 +113,18 @@ export function fileComputer() {
       case "/api/workspace/projects":
         return answer({ projects: computer.projects });
       case "/api/files/list": {
-        const entries = await listDirectory(home, path);
+        const entries = await onDisk(() => listDirectory(home, path));
         return entries ? answer({ path, entries }) : answer({ error: "Invalid path" }, 400);
       }
       case "/api/files/stat": {
-        const stat = await fileStat(home, path);
+        const stat = await onDisk(() => fileStat(home, path));
         return stat ? answer(stat) : answer({ error: "Not found" }, 404);
       }
       case "/api/files/rename":
       case "/api/files/delete":
       case "/api/files/trash/restore": {
         if (computer.refuseChanges) return answer({ error: "Use the shared project route" }, computer.refuseChanges);
-        const result = await change(url.pathname.replace(/^\/vm\/\w+/, ""), JSON.parse(String(sent)));
+        const result = await onDisk(() => change(url.pathname.replace(/^\/vm\/\w+/, ""), JSON.parse(String(sent))));
         await computer.slowChanges;
         if (computer.loseNextAnswer) {
           computer.loseNextAnswer = false;
@@ -118,7 +136,7 @@ export function fileComputer() {
         const q = url.searchParams.get("q") ?? "";
         const limit = Number(url.searchParams.get("limit"));
         if (!q || q.length > 500 || !(limit >= 1 && limit <= 500)) return answer({ error: "Invalid search" }, 400);
-        const found = await fileSearch(home, { q, limit });
+        const found = await onDisk(() => fileSearch(home, { q, limit }));
         await computer.slowSearches[q];
         return answer(computer.searchTimesOut ? { ...found, results: [], truncated: true } : found);
       }

@@ -44,8 +44,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  await computer.dispose();
   await disposeTestQueryClient(client);
-  computer.dispose();
 });
 
 /** The app: notes are drawn at its root, over the shell and over the sign-in screen alike. */

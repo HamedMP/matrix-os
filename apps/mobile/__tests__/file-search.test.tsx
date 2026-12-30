@@ -37,8 +37,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  await computer.dispose();
   await disposeTestQueryClient(client);
-  computer.dispose();
 });
 
 async function openFiles() {
