@@ -40,6 +40,8 @@ export interface CustomerHostConfig {
   collaborationPairEnv?: string;
   /** Server-authoritative runtime marker for shared and owner-only PR Preview machines. */
   previewRuntimeEnv?: string;
+  /** Reviewed Matrix AI platform origin line for customer machines; empty when the guest would refuse it. */
+  fundedAiPlatformUrlEnv?: string;
   supportPublicKey?: string;
 }
 
@@ -88,6 +90,7 @@ export function renderCloudInitTemplate(template: string, input: CustomerHostCon
     collaborationDisabledEnv: '',
     collaborationPairEnv: '',
     previewRuntimeEnv: '',
+    fundedAiPlatformUrlEnv: '',
   };
   return template.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (match, rawKey: string) => {
     const key = rawKey as keyof CustomerHostConfig;

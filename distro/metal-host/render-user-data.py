@@ -147,6 +147,7 @@ def render_smoke(args):
         "posthogApiHost": "",
         "fundedAiEnabled": "false",
         "fundedAiRelayUrl": "",
+        "fundedAiPlatformUrlEnv": "",
         "getStartedEnabled": "false",
         "updateManifestBaseUrlEnv": "",
         "collaborationDisabledEnv": "",

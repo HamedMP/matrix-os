@@ -1,12 +1,18 @@
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { Hono } from 'hono';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadFundedAiRuntimeConfig } from '../../packages/gateway/src/funded-ai-credential-manager.js';
+import { createPlatformFundedAiHostConfigRoutes } from '../../packages/gateway/src/funded-host-activation.js';
+import { createPlatformSpeechHostConfigRoutes } from '../../packages/gateway/src/speech/host-activation.js';
 import { hashRegistrationToken } from '../../packages/platform/src/customer-vps-auth.js';
 import { loadCustomerVpsConfig } from '../../packages/platform/src/customer-vps-config.js';
 import { renderCloudInitTemplate } from '../../packages/platform/src/customer-vps-cloud-init.js';
-import { buildHostConfig } from '../../packages/platform/src/customer-vps-host-config.js';
+import { buildHostConfig, DEFAULT_CLOUD_INIT_TEMPLATE } from '../../packages/platform/src/customer-vps-host-config.js';
 import { createCustomerVpsService } from '../../packages/platform/src/customer-vps.js';
+import { fundedPlatformOrigin } from '../../packages/platform/src/funded-host-activation.js';
+import { createManagedFeatureActivator } from '../../packages/platform/src/managed-feature-activation.js';
 import {
   getUserMachine, promoteHostBundleChannel, updateUserMachine, upsertHostBundleRelease, type PlatformDB,
 } from '../../packages/platform/src/db.js';
@@ -26,6 +32,13 @@ const replacementId = '30000000-0000-4000-8000-000000000002';
 const platformSecret = 'fixture-platform-secret';
 const model = '@cf/zai-org/glm-5.3-flash';
 const bundleSha = '2'.repeat(64);
+// Production gives computers the api host as their platform address. That host is
+// not a reviewed Matrix AI origin, so the pair must reach host.env separately.
+const production = {
+  PLATFORM_PUBLIC_URL: 'https://api.matrix-os.com', PLATFORM_SECRET: 'fixture-platform-secret-32-characters',
+  MATRIX_FUNDED_AI_RELAY_URL: 'https://matrix-ai-relay-production-fixture-ey.a.run.app',
+};
+const previewRelay = 'https://matrix-ai-relay-preview-jqxkjdhtkq-ey.a.run.app';
 const template = await readFile(new URL('../../distro/customer-vps/cloud-init.yaml', import.meta.url), 'utf8');
 
 function config(overrides: NodeJS.ProcessEnv = {}) {
@@ -68,6 +81,8 @@ function expectManagedFeatures(env: Record<string, string>, id: string, epoch = 
     MATRIX_PLATFORM_SPEECH_ENABLED: 'true', MATRIX_PLATFORM_SPEECH_ORIGIN: 'https://app.matrix-os.com',
     MATRIX_PLATFORM_SPEECH_RUNTIME_TOKEN: token('matrix-platform-speech-runtime', id, epoch),
   });
+  // The fixture relay is not reviewed, so no origin is vouched for.
+  expect(env).not.toHaveProperty('MATRIX_FUNDED_AI_PLATFORM_URL');
   expect(env.MATRIX_FUNDED_AI_RUNTIME_TOKEN).not.toBe(env.MATRIX_PLATFORM_SPEECH_RUNTIME_TOKEN);
   for (const domain of ['matrix-funded-ai-runtime', 'matrix-platform-speech-runtime']) {
     const actual = domain === 'matrix-funded-ai-runtime'
@@ -161,6 +176,79 @@ describe('new customer managed-feature provisioning', () => {
       expect.objectContaining({ machine_id: machineId, owner_id: ownerId, runtime_slot: 'primary',
         enabled: true, allowed_model_ids: JSON.stringify([model]) }),
     ]);
+  });
+
+  // The first boot file goes through the gateway's own config routes and the
+  // platform's own activation round: the boundary where a missing origin made
+  // every new computer restart its gateway while the owner was already in Chat.
+  it.each(['clean_image', 'snapshot'] as const)('starts a %s customer with Matrix AI set up, so activation never restarts its gateway', async imageSource => {
+    const fixture = service({ ...production, GOLDEN_SNAPSHOTS_ENABLED: String(imageSource === 'snapshot') });
+    if (imageSource === 'snapshot') await readySnapshot(fixture.settings);
+    await fixture.service.provision({ clerkUserId: ownerId, handle, runtimeSlot: 'primary' });
+    const env = hostEnv(vi.mocked(fixture.hetzner.createServer).mock.calls[0]![0].userData);
+    await register(fixture.service);
+
+    const scheduleRestart = vi.fn();
+    const applyConfig = vi.fn(async () => {});
+    const gateway = new Hono();
+    gateway.route('/api/internal/platform-funded-ai', createPlatformFundedAiHostConfigRoutes({
+      env, isIdle: () => true, applyConfig, scheduleRestart,
+      fetch: async () => { throw new Error('A configured gateway asks for no activation proof'); },
+    }));
+    gateway.route('/api/internal/platform-speech', createPlatformSpeechHostConfigRoutes({ env, applyConfig, scheduleRestart }));
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      calls.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+      return gateway.request(url.pathname, { method: init?.method, headers: init?.headers, body: init?.body });
+    };
+    const activate = createManagedFeatureActivator({
+      db, platformSecret: production.PLATFORM_SECRET, relayOrigin: production.MATRIX_FUNDED_AI_RELAY_URL,
+      platformOrigin: fundedPlatformOrigin(production), fundedAiEnabled: true, speechEnabled: false,
+      activateSpeech: async () => ({ activated: 0, failed: 0 }),
+      fetchImpl, now: () => new Date(now), wait: async () => {},
+    });
+
+    const result = await activate({ handle });
+    expect(calls).toEqual(['GET /api/internal/platform-funded-ai/config']);
+    expect(result).toEqual({ activated: 1, failed: 0, complete: true, nextCursor: null });
+    const speech = await gateway.request('/api/internal/platform-speech/config', {
+      headers: { authorization: `Bearer ${env.UPGRADE_TOKEN}` },
+    });
+    expect(await speech.json()).toMatchObject({ configured: true });
+    expect(applyConfig).not.toHaveBeenCalled();
+    expect(scheduleRestart).not.toHaveBeenCalled();
+    expect(loadFundedAiRuntimeConfig(env)).toMatchObject({
+      fundingSummaryUrl: `https://app.matrix-os.com/internal/containers/${handle}/ai/funding-summary?runtimeSlot=primary`,
+      relayBaseUrl: production.MATRIX_FUNDED_AI_RELAY_URL,
+    });
+  });
+
+  it.each([
+    ['a production customer', production, 'customer', 'https://app.matrix-os.com'],
+    ['a pinned preview platform', { PLATFORM_PREVIEW: 'true', MATRIX_FUNDED_AI_PREVIEW_PIN: '1',
+      PLATFORM_PUBLIC_URL: 'https://metal-preview.matrix-os.com', MATRIX_FUNDED_AI_RELAY_URL: previewRelay },
+    'customer', 'https://metal-preview.matrix-os.com'],
+    ['a pinned preview platform whose computers use another address', { PLATFORM_PREVIEW: 'true', MATRIX_FUNDED_AI_PREVIEW_PIN: '1',
+      MATRIX_APP_ORIGIN: 'https://preview.matrix-os.com', PLATFORM_PUBLIC_URL: 'https://metal-preview.matrix-os.com',
+      MATRIX_FUNDED_AI_RELAY_URL: previewRelay }, 'customer', undefined],
+    ['a preview platform that is not pinned', { PLATFORM_PREVIEW: 'true', PLATFORM_PUBLIC_URL: 'https://preview.matrix-os.com',
+      MATRIX_FUNDED_AI_RELAY_URL: production.MATRIX_FUNDED_AI_RELAY_URL }, 'customer', undefined],
+    ['a mixed origin pair', { ...production, MATRIX_FUNDED_AI_RELAY_URL: previewRelay }, 'customer', undefined],
+    ['a platform with Matrix AI off', { ...production, MATRIX_FUNDED_AI_RUNTIME_ENABLED: 'false' }, 'customer', undefined],
+    ['a shared preview', production, 'preview', undefined],
+    ['a private preview', production, 'private-preview', undefined],
+  ] as const)('writes the Matrix AI origin only where the guest would accept it: %s', (_label, env, provisioningClass, expected) => {
+    const host = buildHostConfig(config(env), { clerkUserId: ownerId, handle, runtimeSlot: 'primary', provisioningClass },
+      machineId, 'registration', '2026-10-18T13:00:00.000Z', 'postgres-fixture',
+      { imageVersion: 'v-onboarding', hostBundleUrl: 'https://app.matrix-os.com/system-bundles/v-onboarding/matrix-host-bundle.tar.gz' });
+    for (const source of [template, DEFAULT_CLOUD_INIT_TEMPLATE]) {
+      const rendered = renderCloudInitTemplate(source, host);
+      const lines = rendered.split('\n').map(line => line.trim()).filter(line => line.startsWith('MATRIX_FUNDED_AI_PLATFORM_URL'));
+      // An empty assignment would stop the gateway from starting, so the line must be absent.
+      expect(lines).toEqual(expected ? [`MATRIX_FUNDED_AI_PLATFORM_URL=${expected}`] : []);
+      expect(rendered).not.toMatch(/\{\{[a-zA-Z0-9_]+\}\}/);
+    }
   });
 
   it.each(['clean_image', 'snapshot'] as const)('rebinds both credentials to a replacement recovered from %s', async imageSource => {

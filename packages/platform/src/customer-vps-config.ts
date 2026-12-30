@@ -1,3 +1,4 @@
+import { fundedPlatformOrigin, isAdmittedFundedOriginPair } from './funded-host-activation.js';
 import {
   DEFAULT_GOLDEN_SNAPSHOT_CALLBACK_DEADLINE_MS,
   DEFAULT_GOLDEN_SNAPSHOT_FRESHNESS_MAX_AGE_MS,
@@ -40,6 +41,8 @@ export interface CustomerVpsConfig {
   posthogApiHost: string;
   fundedAiEnabled: boolean;
   fundedAiRelayUrl: string;
+  /** Platform origin that forms a reviewed pair with the relay; absent when the two are not a reviewed pair. */
+  fundedAiPlatformOrigin?: string;
   platformSpeechEnabled: boolean;
   /** Spec 635: new computers are offered the Get started wizard. */
   getStartedEnabled: boolean;
@@ -103,10 +106,9 @@ export function resolvePreviewServerType(
   return PREVIEW_SERVER_TYPE_LOCATIONS.has(location) ? config.previewServerType : config.serverType;
 }
 
-function fundedAiRuntimeFromEnv(env: NodeJS.ProcessEnv): {
-  fundedAiEnabled: boolean;
-  fundedAiRelayUrl: string;
-} {
+function fundedAiRuntimeFromEnv(env: NodeJS.ProcessEnv): Pick<
+  CustomerVpsConfig, 'fundedAiEnabled' | 'fundedAiRelayUrl' | 'fundedAiPlatformOrigin'
+> {
   if (!enabledFromEnv(env.MATRIX_FUNDED_AI_RUNTIME_ENABLED)) {
     return { fundedAiEnabled: false, fundedAiRelayUrl: '' };
   }
@@ -126,9 +128,13 @@ function fundedAiRuntimeFromEnv(env: NodeJS.ProcessEnv): {
     || url.username || url.password || url.search || url.hash) {
     throw new Error('Funded AI runtime is misconfigured');
   }
+  const fundedAiRelayUrl = url.toString().replace(/\/$/, '');
+  const platformOrigin = fundedPlatformOrigin(env);
   return {
     fundedAiEnabled: true,
-    fundedAiRelayUrl: url.toString().replace(/\/$/, ''),
+    fundedAiRelayUrl,
+    ...(platformOrigin !== null && isAdmittedFundedOriginPair(platformOrigin, fundedAiRelayUrl)
+      ? { fundedAiPlatformOrigin: platformOrigin } : {}),
   };
 }
 

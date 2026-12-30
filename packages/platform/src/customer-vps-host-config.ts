@@ -1,4 +1,5 @@
 import {PAIR_PREVIEW_HANDLE_PATTERN} from "@matrix-os/clerk-sync";
+import { fundedPlatformOriginMatchesGuest } from '@matrix-os/contracts';
 import {previewPairHostBinding} from "./preview-pair/host-binding.js";
 import type { CustomerVpsConfig } from './customer-vps-config.js';
 import type { ProvisionRequest } from './customer-vps-schema.js';
@@ -48,6 +49,7 @@ export const DEFAULT_CLOUD_INIT_TEMPLATE = [
   '      MATRIX_CODE_PROXY_TOKEN={{platformVerificationToken}}',
   '      MATRIX_FUNDED_AI_ENABLED={{fundedAiEnabled}}',
   '      MATRIX_FUNDED_AI_RELAY_URL={{fundedAiRelayUrl}}',
+  '      {{fundedAiPlatformUrlEnv}}',
   '      MATRIX_GET_STARTED_ENABLED={{getStartedEnabled}}',
   '      POSTHOG_TOKEN={{posthogToken}}',
   '      POSTHOG_PROJECT_TOKEN={{posthogProjectToken}}',
@@ -89,6 +91,13 @@ export function buildHostConfig(
   const privatePreview = input.provisioningClass === 'private-preview';
   const pair = input.provisioningClass === 'preview' && PAIR_PREVIEW_HANDLE_PATTERN.test(input.handle)
     ? previewPairHostBinding(input.handle,input.runtimeSlot??'primary',platformInternalUrl,pairBinding?.browserOrigin) : undefined;
+  // The gateway counts Matrix AI as configured only with the reviewed origin pair,
+  // and platformInternalUrl may be another host (api.). Without this line the
+  // activation round has to write it later and restart a gateway already in use.
+  // Preview classes are configured by their own activation after registration.
+  const fundedAiPlatformOrigin = input.provisioningClass === 'customer'
+    && fundedPlatformOriginMatchesGuest(config.fundedAiPlatformOrigin, platformInternalUrl)
+    ? config.fundedAiPlatformOrigin : undefined;
   const runtimeIdentity = {
     handle: input.handle,
     machineId,
@@ -123,6 +132,7 @@ export function buildHostConfig(
     posthogApiHost: config.posthogApiHost,
     fundedAiEnabled: config.fundedAiEnabled ? 'true' : 'false',
     fundedAiRelayUrl: config.fundedAiRelayUrl,
+    fundedAiPlatformUrlEnv: fundedAiPlatformOrigin ? `MATRIX_FUNDED_AI_PLATFORM_URL=${fundedAiPlatformOrigin}` : '',
     getStartedEnabled: config.getStartedEnabled ? 'true' : 'false',
     updateManifestBaseUrlEnv: pair?.updateManifestBaseUrlEnv ?? (privatePreview
       ? `MATRIX_UPDATE_MANIFEST_BASE_URL=${platformInternalUrl}/private-preview-updates/${input.handle}`
