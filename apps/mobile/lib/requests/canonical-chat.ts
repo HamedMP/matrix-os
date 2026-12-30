@@ -384,6 +384,14 @@ export async function admitChatTurn(
   });
 }
 
+/**
+ * A computer that is still installing its agents can need half a minute to list
+ * their models. The platform ends the request after 30 seconds, so the phone
+ * waits a little longer than that: giving up first would lose an answer that is
+ * on its way, and leave the computer working on it next to the following read.
+ */
+export const PROVIDER_CATALOG_TIMEOUT_MS = 35_000;
+
 export function fetchChatProviderCatalog(
   clerkToken: RequestToken,
   computerGatewayUrl: string,
@@ -401,6 +409,7 @@ export function fetchChatProviderCatalog(
     token: clerkToken,
     schema: CanonicalProviderCatalogSchema,
     errorMessage: PROVIDER_CATALOG_ERROR,
+    timeoutMs: PROVIDER_CATALOG_TIMEOUT_MS,
   });
 }
 

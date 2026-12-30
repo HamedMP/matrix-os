@@ -10,6 +10,7 @@ import { models, openSheet, renderPicker, trigger, triggerValue } from "./model-
 import { GLM, GPT, SONNET, catalogOf, codexInstance, matrixInstance, unavailableMatrixInstance } from "./model-test-catalog";
 import { flat } from "./ui-test-utils";
 
+jest.mock("expo-router", () => ({ useIsFocused: () => false }));
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 
@@ -104,6 +105,19 @@ describe("the model trigger in the composer", () => {
     expect(triggerValue()).toBe("Checking models…");
     expect(screen.getByLabelText("Checking model availability")).toBeTruthy();
     expect(trigger().props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+  });
+
+  it.each([
+    ["Matrix AI is getting ready…", { catalog: catalogOf(matrixInstance([], {
+      availability: "unavailable", connectionState: "unavailable", unavailabilityReason: "runtime_unavailable",
+    })) }],
+    ["Models are taking longer to load…", { catalog: null, catalogUnread: true }],
+  ])("says %s for a saved model, and gives no advice to choose another", (words, { catalog, ...props }) => {
+    renderPicker(catalog, SONNET, props);
+
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.queryByText(/Choose another model/)).toBeNull();
+    expect(trigger().props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it("retains the saved model when every route is unavailable and shows a safe recovery reason", () => {

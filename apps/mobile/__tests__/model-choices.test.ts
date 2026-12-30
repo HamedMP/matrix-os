@@ -101,10 +101,6 @@ describe("whether Matrix AI is still starting", () => {
     expect(matrixAiStarting(catalogOf(codexInstance([], { availability: "auth_required" })), null)).toBe(false);
     expect(matrixAiStarting(null, null)).toBe(false);
   });
-
-  it("leaves out the advice to choose another model, as there is none", () => {
-    expect(modelNotices(catalogOf(starting()), GLM, false).recovery).toBeNull();
-  });
 });
 
 describe("the engines of the model sheet", () => {

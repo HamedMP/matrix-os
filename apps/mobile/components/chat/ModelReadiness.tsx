@@ -9,20 +9,32 @@ import { useAppActive } from "@/lib/use-app-active";
 import { Spinner } from "./Spinner";
 
 /** The pause between one check and the next. */
-export const MATRIX_AI_CHECK_EVERY_MS = 5_000;
+export const MODEL_CHECK_EVERY_MS = 5_000;
 /** How long the checks go on by themselves. A new computer needs a minute or two. */
-export const MATRIX_AI_WAIT_LIMIT_MS = 3 * 60_000;
+export const MODEL_WAIT_LIMIT_MS = 3 * 60_000;
 
 const SPINNER_SIZE = 12;
 
 /**
- * Under the model button while Matrix AI is starting and nothing else can be
- * chosen: says so, and reads the models again until there is one or the limit
- * is reached, which then leaves a way to try again. It only checks while its
+ * What is waited for: "starting" is a computer that says Matrix AI is not up
+ * yet, "unread" is one whose models could not be read, whatever the reason.
+ */
+export type ModelWait = "starting" | "unread";
+
+const WORDS: Record<ModelWait, { waiting: string; gaveUp: string }> = {
+  starting: { waiting: "Matrix AI is getting ready…", gaveUp: "Matrix AI isn’t available right now." },
+  unread: { waiting: "Models are taking longer to load…", gaveUp: "Models couldn’t be loaded." },
+};
+
+/**
+ * Under the model button while there is nothing to choose yet: says what is
+ * waited for, and reads the models again until there is one or the limit is
+ * reached, which then leaves a way to try again. It only checks while its
  * screen is in front, and each return to the screen starts the wait over. The
  * picker takes it away once a model can be chosen, which ends the checks.
  */
-export function MatrixAiReadiness({ onCheck }: {
+export function ModelReadiness({ wait, onCheck }: {
+  wait: ModelWait;
   /** Reads the models again, or joins the read already on its way. */
   onCheck: () => Promise<unknown>;
 }) {
@@ -35,13 +47,13 @@ export function MatrixAiReadiness({ onCheck }: {
   const check = useEffectEvent(() => {
     onCheck().catch((error: unknown) => {
       // A computer that is restarting does not answer; the next check asks again.
-      console.warn("[mobile] Matrix AI check failed:", error instanceof Error ? error.name : "UnknownError");
+      console.warn("[mobile] Model check failed:", error instanceof Error ? error.name : "UnknownError");
     });
   });
 
   useEffect(() => {
     if (!visible) return;
-    const deadline = Date.now() + MATRIX_AI_WAIT_LIMIT_MS;
+    const deadline = Date.now() + MODEL_WAIT_LIMIT_MS;
     check();
     const timer = setInterval(() => {
       if (Date.now() < deadline) {
@@ -50,7 +62,7 @@ export function MatrixAiReadiness({ onCheck }: {
       }
       clearInterval(timer);
       setGaveUp(true);
-    }, MATRIX_AI_CHECK_EVERY_MS);
+    }, MODEL_CHECK_EVERY_MS);
     return () => {
       clearInterval(timer);
       setGaveUp(false);
@@ -60,7 +72,7 @@ export function MatrixAiReadiness({ onCheck }: {
   if (gaveUp) {
     return (
       <View style={styles.row}>
-        <Text accessibilityRole="alert" style={styles.text}>Matrix AI isn’t available right now.</Text>
+        <Text accessibilityRole="alert" style={styles.text}>{WORDS[wait].gaveUp}</Text>
         <Button variant="outline" label="Try again" onPress={() => setAttempt((count) => count + 1)} />
       </View>
     );
@@ -68,7 +80,7 @@ export function MatrixAiReadiness({ onCheck }: {
   return (
     <View style={styles.row}>
       <Spinner size={SPINNER_SIZE} color={theme.v2.colors.textSubtle} />
-      <Text accessibilityLiveRegion="polite" style={styles.text}>Matrix AI is getting ready…</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.text}>{WORDS[wait].waiting}</Text>
     </View>
   );
 }

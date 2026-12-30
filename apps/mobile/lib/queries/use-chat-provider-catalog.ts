@@ -5,6 +5,14 @@ import { useCallback } from "react";
 import { fetchActiveComputer, fetchChatProviderCatalog, mobileQueryKeys } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
 
+/**
+ * React Query calls a failed read "pending" again on every new try. Its counts
+ * keep the failure known until there is something to show.
+ */
+function failedWithNothingToShow(read: { data: unknown; failureCount: number; errorUpdateCount: number }): boolean {
+  return read.data === undefined && (read.failureCount > 0 || read.errorUpdateCount > 0);
+}
+
 export function useChatProviderCatalog() {
   const { getToken, isLoaded, isSignedIn, userId } = useAuth();
   const authEnabled = Boolean(isLoaded && isSignedIn && userId);
@@ -29,17 +37,21 @@ export function useChatProviderCatalog() {
     staleTime: 60_000,
   });
 
-  const { refetch } = catalog;
+  // What is missing: the computer to ask, or its models.
+  const blocking = computer ? catalog : activeComputer;
+  const isUnread = authEnabled && failedWithNothingToShow(blocking);
+
+  const { refetch } = blocking;
   /** Reads the models again now, joining a read already on its way. Settles once it is answered, or not. */
   const recheck = useCallback(() => refetch({ cancelRefetch: false }), [refetch]);
 
   return {
     catalog: catalog.data ?? null,
     recheck,
-    isPending: authEnabled && (
-      activeComputer.isPending
-      || (Boolean(computer) && catalog.isPending)
-    ),
+    /** Nothing is known yet. Once a read has failed, the ones made after it hold nothing back. */
+    isPending: authEnabled && !isUnread && blocking.isPending,
+    /** A read failed and there are no models to show. */
+    isUnread,
     isFetching: authEnabled && (activeComputer.isFetching || catalog.isFetching),
     isError: activeComputer.isError || catalog.isError,
   };

@@ -255,7 +255,7 @@ export function modelNotices(catalog: Catalog, selection: Selection, catalogLoad
 
   return {
     reserved: modelNotes(instances.filter(creditReserved), "Credit reserved"),
-    recovery: selection && !saved.available && !catalogLoading && !matrixAiStarting(catalog, selection) ? remedy : null,
+    recovery: selection && !saved.available && !catalogLoading ? remedy : null,
   };
 }
 

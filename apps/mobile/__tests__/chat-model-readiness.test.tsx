@@ -4,7 +4,7 @@ import { AppState, type AppStateStatus } from "react-native";
 
 import ChatScreenRoute from "../app/(drawer)/(tabs)/(chats)/index";
 import { ActiveChatProvider } from "../components/chat/active-chat";
-import { MATRIX_AI_CHECK_EVERY_MS, MATRIX_AI_WAIT_LIMIT_MS } from "../components/chat/MatrixAiReadiness";
+import { MODEL_CHECK_EVERY_MS, MODEL_WAIT_LIMIT_MS } from "../components/chat/ModelReadiness";
 
 import { catalogOf, matrixInstance, SONNET } from "./model-test-catalog";
 import { disposeTestQueryClient } from "./query-test-cleanup";
@@ -110,11 +110,11 @@ describe("a chat opened before Matrix AI is ready", () => {
     expect(modelButton().props.accessibilityState.disabled).toBe(true);
     expect(screen.getByText(GETTING_READY)).toBeTruthy();
 
-    await wait(MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_CHECK_EVERY_MS);
     expect(screen.getByText(GETTING_READY)).toBeTruthy();
 
     mockFetchCatalog.mockResolvedValue(ready);
-    await wait(MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_CHECK_EVERY_MS);
 
     expect(screen.queryByText(GETTING_READY)).toBeNull();
     expect(modelButton().props.accessibilityState.disabled).toBe(false);
@@ -122,14 +122,14 @@ describe("a chat opened before Matrix AI is ready", () => {
 
     // Nothing is left to wait for, so nothing more is asked.
     const asked = mockFetchCatalog.mock.calls.length;
-    await wait(MATRIX_AI_WAIT_LIMIT_MS);
+    await wait(MODEL_WAIT_LIMIT_MS);
     expect(mockFetchCatalog).toHaveBeenCalledTimes(asked);
   });
 
   it("keeps the button's words still while it checks", async () => {
     await openChat();
     mockFetchCatalog.mockReturnValue(new Promise(() => {}));
-    await wait(MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_CHECK_EVERY_MS);
 
     expect(client.isFetching()).toBe(1);
     expect(modelButton().props.accessibilityValue.text).toBe("Choose a model");
@@ -138,22 +138,22 @@ describe("a chat opened before Matrix AI is ready", () => {
   it("goes on checking when the computer does not answer one of the checks", async () => {
     await openChat();
     mockFetchCatalog.mockRejectedValueOnce(new Error("Models unavailable."));
-    await wait(MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_CHECK_EVERY_MS);
     expect(screen.getByText(GETTING_READY)).toBeTruthy();
 
     mockFetchCatalog.mockResolvedValue(ready);
-    await wait(MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_CHECK_EVERY_MS);
     expect(modelButton().props.accessibilityState.disabled).toBe(false);
   });
 
   it("stops after the limit, says it is not available, and starts over on Try again", async () => {
     await openChat();
-    await wait(MATRIX_AI_WAIT_LIMIT_MS + MATRIX_AI_CHECK_EVERY_MS);
+    await wait(MODEL_WAIT_LIMIT_MS + MODEL_CHECK_EVERY_MS);
 
     expect(screen.queryByText(GETTING_READY)).toBeNull();
     expect(screen.getByText(NOT_AVAILABLE)).toBeTruthy();
     const asked = mockFetchCatalog.mock.calls.length;
-    await wait(MATRIX_AI_WAIT_LIMIT_MS);
+    await wait(MODEL_WAIT_LIMIT_MS);
     expect(mockFetchCatalog).toHaveBeenCalledTimes(asked);
 
     mockFetchCatalog.mockResolvedValue(ready);
@@ -169,7 +169,7 @@ describe("a chat opened before Matrix AI is ready", () => {
     screen.rerender(element());
     await wait(SETTLE_MS);
     const asked = mockFetchCatalog.mock.calls.length;
-    await wait(MATRIX_AI_WAIT_LIMIT_MS);
+    await wait(MODEL_WAIT_LIMIT_MS);
     expect(mockFetchCatalog).toHaveBeenCalledTimes(asked);
 
     mockFocused = true;
@@ -182,7 +182,7 @@ describe("a chat opened before Matrix AI is ready", () => {
     await openChat();
     await setAppState("background");
     const asked = mockFetchCatalog.mock.calls.length;
-    await wait(MATRIX_AI_WAIT_LIMIT_MS);
+    await wait(MODEL_WAIT_LIMIT_MS);
     expect(mockFetchCatalog).toHaveBeenCalledTimes(asked);
 
     await setAppState("active");
@@ -195,7 +195,7 @@ describe("a chat opened before Matrix AI is ready", () => {
       availability: "unavailable", connectionState: "credit_required", unavailabilityReason: "runtime_unavailable",
     })));
     await openChat();
-    await wait(MATRIX_AI_CHECK_EVERY_MS * 3);
+    await wait(MODEL_CHECK_EVERY_MS * 3);
 
     expect(modelButton().props.accessibilityState.disabled).toBe(true);
     expect(screen.queryByText(GETTING_READY)).toBeNull();
