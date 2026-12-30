@@ -11,6 +11,8 @@ import { assertDeletionOwnershipSafe, eraseOwnerPlatformData, hasTable } from '.
 import { revokeOwnerMatrixCredentials } from './matrix.js';
 import { ownerHandlesQuery } from './owner-handles.js';
 import { readNativeAppleCredential } from './native-apple.js';
+import { readClerkAppleGrants } from './clerk-apple-grants.js';
+import { atDeletionStage, IdentityRequestError } from './failure.js';
 import { projectAccountDeletionBillingCancellation } from './billing-projection.js';
 import { eraseOwnerStorage, type AccountDeletionObjectStore } from './storage.js';
 import { AccountDeletionOwnershipError, type AccountDeletionAdapters, type AccountDeletionContext } from './types.js';
@@ -41,14 +43,17 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
   if (!options.clerkSecretKey) throw new Error('Account deletion identity configuration unavailable');
   const request = options.fetch ?? fetch;
   const db = options.db;
+  const clerkRequest = (path: string, method = 'GET') => request(`https://api.clerk.com/v1${path}`, { method, redirect: 'error',
+    signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${options.clerkSecretKey}` } });
   async function clerk(path: string, method = 'GET', allowNotFound = false): Promise<unknown | null> {
-    const response = await request(`https://api.clerk.com/v1${path}`, { method, redirect: 'error',
-      signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${options.clerkSecretKey}` } });
+    const response = await clerkRequest(path, method);
     if (response.status === 404 && allowNotFound) { await response.body?.cancel(); return null; }
-    if (!response.ok) throw new Error('Identity cleanup unavailable');
+    if (!response.ok) throw new IdentityRequestError(response.status);
     if (method === 'DELETE') { await response.body?.cancel(); return null; }
     return response.json();
   }
+  const appleGrants = async (owner: string) =>
+    readClerkAppleGrants(await clerkRequest(`/users/${encodeURIComponent(owner)}/oauth_access_tokens/oauth_apple`));
   async function assertClerkOwnershipSafe(owner:string,allowDeleted=false):Promise<void> {
     // Clerk remains membership authority; stale platform projections cannot authorize sole-owner deletion.
     for (let offset = 0; offset < 1000; offset += 100) {
@@ -72,23 +77,32 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
   async function prepare(owner: string, identityDeleted = false, transaction?: Transaction<PlatformDatabase>): Promise<AccountDeletionContext> {
     z.string().regex(/^user_[A-Za-z0-9_-]{1,150}$/).parse(owner);
     await db.ready;
-    await assertDeletionOwnershipSafe(transaction ? {...db,executor:transaction} : db, owner);
-    const userValue = await clerk(`/users/${encodeURIComponent(owner)}`, 'GET', identityDeleted);
-    if (!userValue) return { clerkUserId: owner, appleTokens: [], appleRevocationUnknown: true, manualAppleRevocationRequired: true };
-    const user = userSchema.parse(userValue);
-    await assertClerkOwnershipSafe(owner);
+    await atDeletionStage('ownership_check', () => assertDeletionOwnershipSafe(transaction ? {...db,executor:transaction} : db, owner));
+    const user = await atDeletionStage('identity_lookup', async () => {
+      const value = await clerk(`/users/${encodeURIComponent(owner)}`, 'GET', identityDeleted);
+      return value ? userSchema.parse(value) : null;
+    });
+    if (!user) return { clerkUserId: owner, appleTokens: [], appleRevocationUnknown: true, manualAppleRevocationRequired: true };
+    await atDeletionStage('organization_check', () => assertClerkOwnershipSafe(owner));
     if (!user.external_accounts.some((account) => ['oauth_apple','apple'].includes(account.provider))) {
       return { clerkUserId: owner, appleTokens: [] };
     }
-    if (!options.apple) throw new Error('Apple revocation configuration unavailable');
-    await assertAppleDeletionConfig(options.apple);
-    const nativeCredential=options.credentialSecret
-      ? readNativeAppleCredential(user.private_metadata,owner,options.credentialSecret):null;
-    if(user.private_metadata.matrix_native_apple_credential && !options.credentialSecret) throw new Error('Apple credential encryption unavailable');
-    if(nativeCredential && nativeCredential.clientId!==options.apple.nativeClientId) throw new Error('Apple credential provenance mismatch');
-    const tokens = await clerk(`/users/${encodeURIComponent(owner)}/oauth_access_tokens/oauth_apple`);
-    if(nativeCredential && Array.isArray(tokens) && !tokens.length) return {clerkUserId:owner,appleTokens:[nativeCredential]};
-    const prepared = await prepareClerkAppleRevocation(tokens, user.private_metadata.matrix_apple_token_client_ids ?? {}, options.apple, request);
+    const apple = await atDeletionStage('apple_config', async () => {
+      if (!options.apple) throw new Error('Apple revocation configuration unavailable');
+      await assertAppleDeletionConfig(options.apple);
+      return options.apple;
+    });
+    const nativeCredential = await atDeletionStage('apple_credential', () => {
+      if (user.private_metadata.matrix_native_apple_credential && !options.credentialSecret) throw new Error('Apple credential encryption unavailable');
+      const credential = options.credentialSecret
+        ? readNativeAppleCredential(user.private_metadata,owner,options.credentialSecret) : null;
+      if (credential && credential.clientId !== apple.nativeClientId) throw new Error('Apple credential provenance mismatch');
+      return credential;
+    });
+    const grants = await atDeletionStage('apple_grant_lookup', () => appleGrants(owner));
+    if (nativeCredential && grants.none) return { clerkUserId: owner, appleTokens: [nativeCredential] };
+    const prepared = await atDeletionStage('apple_grant_check', () => prepareClerkAppleRevocation(grants.tokens,
+      user.private_metadata.matrix_apple_token_client_ids ?? {}, apple, request));
     return { clerkUserId: owner, appleTokens: [...(nativeCredential ? [nativeCredential] : []), ...prepared.tokens],
       ...(prepared.manualRevocationRequired ? { manualAppleRevocationRequired: true } : {}) };
   }
@@ -313,8 +327,8 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           return { ...context, appleTokens: refreshTokens, manualAppleRevocationRequired: true, appleRevocationPrepared: true };
         }
         const user=userSchema.parse(userValue);
-        const current=await clerk(`/users/${encodeURIComponent(context.clerkUserId)}/oauth_access_tokens/oauth_apple`);
-        const prepared = await prepareClerkAppleRevocation(current, user.private_metadata.matrix_apple_token_client_ids ?? {}, options.apple, request);
+        const current = await appleGrants(context.clerkUserId);
+        const prepared = await prepareClerkAppleRevocation(current.tokens, user.private_metadata.matrix_apple_token_client_ids ?? {}, options.apple, request);
         currentAccessTokens = prepared.tokens;
         manualRequired ||= prepared.manualRevocationRequired || accessTokens.some((old) =>
           !currentAccessTokens.some((current) => current.clientId === old.clientId));
