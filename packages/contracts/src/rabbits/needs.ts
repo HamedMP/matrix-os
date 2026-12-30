@@ -1,0 +1,130 @@
+import { z } from "zod/v4";
+import { BotBlockedReasonSchema } from "#bots/tasks";
+
+/** One meter: 0–100, or null when there is nothing to measure. A blocking meter shows at most 10. */
+export const RabbitNeedMeterSchema = z.object({
+  value: z.number().int().min(0).max(100).nullable(),
+  blocking: z.boolean(),
+  asOf: z.iso.datetime({ offset: true }),
+  /** Why a meter has no value: Budget without a limit, or nothing recorded yet. */
+  note: z.enum(["no_daily_limit", "not_measured", "nothing_connected"]).optional(),
+}).strict();
+export type RabbitNeedMeter = z.infer<typeof RabbitNeedMeterSchema>;
+
+export const RABBIT_NEED_KINDS = ["information", "permissions", "budget", "access"] as const;
+export type RabbitNeedKind = (typeof RABBIT_NEED_KINDS)[number];
+export const RabbitNeedsSchema = z.object({
+  information: RabbitNeedMeterSchema,
+  permissions: RabbitNeedMeterSchema,
+  budget: RabbitNeedMeterSchema,
+  access: RabbitNeedMeterSchema,
+}).strict();
+export type RabbitNeeds = z.infer<typeof RabbitNeedsSchema>;
+
+type BlockedReason = z.infer<typeof BotBlockedReasonSchema>;
+/**
+ * Every blocked reason maps to exactly one outcome (spec "Needs derivation").
+ * `deadline_reached` fills no meter; it raises a Needs you item with `retry_task`.
+ */
+export const BLOCKED_REASON_NEED: Record<BlockedReason, RabbitNeedKind | "retry_task"> = {
+  grant_revoked: "permissions",
+  policy_denied: "permissions",
+  budget_exhausted: "budget",
+  funds_unavailable: "budget",
+  root_unavailable: "access",
+  tool_unavailable: "access",
+  model_unavailable: "access",
+  capacity_unavailable: "access",
+  deadline_reached: "retry_task",
+};
+
+export interface RabbitNeedsInput {
+  now: Date;
+  /** Pending interactions only; expired and cancelled ones never count. */
+  pendingQuestions: { blocking: number; nonBlocking: number };
+  pendingApprovals: number;
+  pendingAccountRequests: number;
+  grantsExpiringWithin24h: number;
+  blockedReasons: readonly BlockedReason[];
+  /** Matrix-funded spend today; null when it was not recorded. */
+  spentTodayMicroUsd: number | null;
+  dailyBudgetMicroUsd: number | null;
+  inventory: { usable: number; total: number };
+  /** The home computer has been offline 5 s or more with queued work. */
+  homeOfflineWithQueuedWork: boolean;
+}
+
+const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+const meter = (value: number | null, blocking: boolean, asOf: string, note?: RabbitNeedMeter["note"]): RabbitNeedMeter =>
+  ({ value: value === null ? null : blocking ? Math.min(clamp(value), 10) : clamp(value), blocking, asOf, ...(value === null && note ? { note } : {}) });
+
+/** FR-14: pure needs derivation, computed on the server. */
+export function deriveRabbitNeeds(input: RabbitNeedsInput): RabbitNeeds {
+  const asOf = input.now.toISOString();
+  const outcome = (kind: RabbitNeedKind) => input.blockedReasons.some((reason) => BLOCKED_REASON_NEED[reason] === kind);
+  const information = 100 - 35 * input.pendingQuestions.blocking - 15 * input.pendingQuestions.nonBlocking;
+  const permissions = 100 - 20 * input.grantsExpiringWithin24h;
+  const budget = input.dailyBudgetMicroUsd === null || input.dailyBudgetMicroUsd === 0 || input.spentTodayMicroUsd === null
+    ? null : 100 * (1 - input.spentTodayMicroUsd / input.dailyBudgetMicroUsd);
+  const access = input.inventory.total === 0 ? null : (100 * input.inventory.usable) / input.inventory.total;
+  return {
+    information: meter(information, input.pendingQuestions.blocking > 0, asOf),
+    permissions: meter(permissions, input.pendingApprovals > 0 || outcome("permissions"), asOf),
+    budget: meter(budget, outcome("budget"), asOf, input.dailyBudgetMicroUsd === null || input.dailyBudgetMicroUsd === 0 ? "no_daily_limit" : "not_measured"),
+    access: meter(access, outcome("access") || input.pendingAccountRequests > 0 || input.homeOfflineWithQueuedWork, asOf, "nothing_connected"),
+  };
+}
+
+/** The card's single Needs bar: the minimum of the non-null meters (blocking first). */
+export function rabbitNeedsBar(needs: RabbitNeeds): { kind: RabbitNeedKind; value: number; blocking: boolean } | null {
+  // A blocking meter stays eligible even when its level is unmeasured (shown empty), so blocked work is never hidden.
+  const meters = RABBIT_NEED_KINDS.flatMap((kind) => needs[kind].value === null && !needs[kind].blocking ? []
+    : [{ kind, value: needs[kind].value ?? 0, blocking: needs[kind].blocking }]);
+  if (meters.length === 0) return null;
+  return meters.reduce((low, next) => (next.blocking && !low.blocking) || (next.blocking === low.blocking && next.value < low.value) ? next : low);
+}
+
+export function anyNeedBlocking(needs: RabbitNeeds): boolean {
+  return RABBIT_NEED_KINDS.some((kind) => needs[kind].blocking);
+}
+
+/** FR-15 fix kinds: exactly one primary fix per Needs you item. */
+export const RABBIT_FIX_KINDS = ["answer", "approve", "grant", "raise_budget", "connect", "start_computer", "retry_task"] as const;
+export const RabbitNeedFixKindSchema = z.enum(RABBIT_FIX_KINDS);
+
+/** R.10 item: a title, a cause and one fix. IDs and allowlisted copy only. */
+export const RabbitNeedsYouItemSchema = z.object({
+  itemId: z.string().min(1).max(80),
+  need: z.enum(RABBIT_NEED_KINDS).nullable(),
+  title: z.string().min(1).max(120),
+  cause: z.string().min(1).max(240),
+  fix: z.object({
+    kind: RabbitNeedFixKindSchema,
+    chatId: z.string().min(1).max(160),
+    /** Present for approve: the interaction and the revision to resolve against. */
+    interactionId: z.string().regex(/^in_[A-Za-z0-9_-]{8,64}$/).optional(),
+    baseRevision: z.number().int().min(1).optional(),
+  }).strict(),
+  since: z.iso.datetime({ offset: true }),
+}).strict();
+export type RabbitNeedsYouItem = z.infer<typeof RabbitNeedsYouItemSchema>;
+export const RabbitNeedsYouResponseSchema = z.object({ items: z.array(RabbitNeedsYouItemSchema).max(20) }).strict();
+
+const BLOCKED_COPY: Record<BlockedReason, { title: string; cause: string; fix: z.infer<typeof RabbitNeedFixKindSchema> }> = {
+  grant_revoked: { title: "Access was taken away", cause: "A connection it was using no longer lets it act.", fix: "grant" },
+  policy_denied: { title: "A rule stopped it", cause: "Your approval rules don't allow this step.", fix: "grant" },
+  budget_exhausted: { title: "Out of budget for today", cause: "It reached its daily budget.", fix: "raise_budget" },
+  funds_unavailable: { title: "No AI credit left", cause: "Matrix AI credit ran out. Use your own key or add credit.", fix: "raise_budget" },
+  root_unavailable: { title: "Its workspace is missing", cause: "The folder it works in isn't reachable.", fix: "retry_task" },
+  tool_unavailable: { title: "A tool isn't available", cause: "A tool it needs is turned off or missing.", fix: "connect" },
+  model_unavailable: { title: "Its model isn't available", cause: "The AI model it uses can't be reached.", fix: "retry_task" },
+  capacity_unavailable: { title: "Its computer is busy", cause: "No capacity to run right now.", fix: "start_computer" },
+  deadline_reached: { title: "A task ran out of time", cause: "It stopped at its deadline.", fix: "retry_task" },
+};
+
+export function blockedTaskItem(input: { taskId: string; chatId: string; reason: BlockedReason; since: string }): RabbitNeedsYouItem {
+  const copy = BLOCKED_COPY[input.reason];
+  const need = BLOCKED_REASON_NEED[input.reason];
+  return { itemId: input.taskId, need: need === "retry_task" ? null : need, title: copy.title, cause: copy.cause,
+    fix: { kind: copy.fix, chatId: input.chatId }, since: input.since };
+}
