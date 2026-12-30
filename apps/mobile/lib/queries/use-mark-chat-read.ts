@@ -3,13 +3,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useIsFocused } from "expo-router";
 import { useDrawerStatus } from "expo-router/drawer";
 import { useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
 
 import { activeChatRun } from "@/components/chat/chat-screen-state";
 import { useReportVisibleNotificationChat } from "@/lib/notifications/visible-chat";
 import { useActiveGateway } from "@/lib/queries/use-active-gateway";
 import { mobileQueryKeys, updateChatReadState } from "@/lib/requests";
 import { mergeChatReadState } from "@/lib/shared-chat-state";
+import { useAppActive } from "@/lib/use-app-active";
 
 /**
  * What an open chat owes the server so that it stops showing as unread
@@ -47,15 +47,6 @@ export function chatReadAcknowledgement(
   const throughSeq = canonicalChatDisplayedIncomingSeq(detail.messages, detail.runs, { includeRoutineReceipts: false });
   if (!state.markedUnread && throughSeq <= state.readThroughSeq) return null;
   return { type: "mark_read", throughSeq, baseVersion: state.version };
-}
-
-function useAppActive(): boolean {
-  const [active, setActive] = useState(AppState.currentState === "active");
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => setActive(state === "active"));
-    return () => subscription.remove();
-  }, []);
-  return active;
 }
 
 /**

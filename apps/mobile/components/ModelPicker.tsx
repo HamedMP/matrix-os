@@ -5,12 +5,14 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
   chosenSelection,
+  matrixAiStarting,
   modelEngines,
   modelKey,
   modelNotices,
   modelTrigger,
   selectionCanBeChosen,
 } from "@/components/chat/model-choices";
+import { MatrixAiReadiness } from "@/components/chat/MatrixAiReadiness";
 import { modelOptionGroups, selectionKeepingOptions, selectionWithOption } from "@/components/chat/model-options";
 import { permissionModeChoices } from "@/components/chat/permission-modes";
 import { ModelSheet, type ModelSheetProps } from "@/components/chat/ModelSheet";
@@ -28,11 +30,14 @@ export function ModelPicker({
   selection,
   onSelectionChange,
   catalogLoading = false,
+  onRecheck,
   permissionMode = null,
   onPermissionModeChange,
 }: {
   catalog: CanonicalProviderCatalog | null;
   catalogLoading?: boolean;
+  /** Reads the catalog again. Used by itself while Matrix AI is starting and nothing can be chosen. */
+  onRecheck: () => Promise<unknown>;
   selection: CanonicalChatModelSelection | null;
   onSelectionChange: (selection: CanonicalChatModelSelection) => void;
   /** The permission mode the next message is sent with. */
@@ -47,7 +52,10 @@ export function ModelPicker({
   // one, so every opening starts on the selection's engine. Between openings
   // it stays, drawn as it was, while the sheet slides away.
   const [sheet, setSheet] = useState({ open: false, openings: 0 });
-  const trigger = modelTrigger(catalog, selection, catalogLoading);
+  const starting = matrixAiStarting(catalog, selection);
+  // The checks made while Matrix AI is starting would make the button flicker.
+  const showsLoading = catalogLoading && !starting;
+  const trigger = modelTrigger(catalog, selection, showsLoading);
   const notices = modelNotices(catalog, selection, catalogLoading);
   const optionGroups = modelOptionGroups(catalog, selection);
   const permissionModes = onPermissionModeChange ? permissionModeChoices(catalog, selection, permissionMode) : [];
@@ -97,7 +105,7 @@ export function ModelPicker({
       <ModelTrigger
         provider={trigger.provider}
         label={trigger.label}
-        loading={catalogLoading}
+        loading={showsLoading}
         disabled={!trigger.canChoose}
         maxLabelWidth={maxLabelWidth}
         onPress={() => setSheet((current) => ({ open: true, openings: current.openings + 1 }))}
@@ -108,6 +116,7 @@ export function ModelPicker({
         </Text>
       ))}
       {notices.reserved.length > 0 ? <Text style={styles.note}>Your credit is reserved while usage is confirmed.</Text> : null}
+      {starting ? <MatrixAiReadiness onCheck={onRecheck} /> : null}
       {notices.recovery ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
       {/* Expo's full snap point fills the Android viewport. A tall, auto-sized sheet
           can draw its expanded content without receiving touches. */}

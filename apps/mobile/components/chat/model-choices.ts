@@ -3,6 +3,7 @@ import {
   canonicalProviderFundingState,
   canonicalProviderModelCanBeSelected,
   canonicalProviderModelRouteLabel,
+  isManagedPiBotRoute,
   MATRIX_PI_CHAT_INSTANCE_ID,
   retiredManagedWorkersAiModel,
   type CanonicalChatModelSelection,
@@ -196,6 +197,27 @@ export function openingEngineId(engines: ModelEngine[]): string | null {
   return engine?.id ?? null;
 }
 
+function anyCanBeChosen(catalog: Catalog): boolean {
+  return offered(catalog).some((instance) => instance.models.some((model) => canonicalProviderModelCanBeSelected(instance, model.id)));
+}
+
+// What the computer reports while it cannot confirm Matrix AI yet, or its own
+// services for it have not started. Every other reason needs the person.
+const STARTING_REASONS: readonly ProviderInstance["unavailabilityReason"][] = ["runtime_unavailable", "runtime_not_runnable"];
+
+/**
+ * Matrix AI is not up yet and there is nothing else to choose, as on a
+ * computer that was just built. Out of credit, switched off and signed out are
+ * not this: waiting does not end those.
+ */
+export function matrixAiStarting(catalog: Catalog, selection: Selection): boolean {
+  const matrix = offered(catalog).find((instance) => isManagedPiBotRoute({ ...instance, instanceId: instance.id }));
+  if (!matrix || matrix.availability !== "unavailable" || !STARTING_REASONS.includes(matrix.unavailabilityReason)) return false;
+  if (["credit_required", "credit_reserved", "budget_exceeded"].includes(matrix.connectionState ?? "")) return false;
+  // Another engine's saved model has its own reason, which is said instead.
+  return (!selection || selection.instanceId === matrix.id) && !anyCanBeChosen(catalog);
+}
+
 export function modelTrigger(catalog: Catalog, selection: Selection, catalogLoading: boolean) {
   const saved = savedSelection(catalog, selection);
   return {
@@ -203,7 +225,7 @@ export function modelTrigger(catalog: Catalog, selection: Selection, catalogLoad
     label: selection
       ? joined(routeName(saved.instance, saved.modelLabel), saved.modelLabel, saved.state)
       : catalogLoading ? "Checking models…" : "Choose a model",
-    canChoose: offered(catalog).some((instance) => instance.models.some((model) => canonicalProviderModelCanBeSelected(instance, model.id))),
+    canChoose: anyCanBeChosen(catalog),
   };
 }
 
@@ -233,7 +255,7 @@ export function modelNotices(catalog: Catalog, selection: Selection, catalogLoad
 
   return {
     reserved: modelNotes(instances.filter(creditReserved), "Credit reserved"),
-    recovery: selection && !saved.available && !catalogLoading ? remedy : null,
+    recovery: selection && !saved.available && !catalogLoading && !matrixAiStarting(catalog, selection) ? remedy : null,
   };
 }
 

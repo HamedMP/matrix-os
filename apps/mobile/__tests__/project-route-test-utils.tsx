@@ -58,6 +58,7 @@ export function expoRouterModule() {
     useRouter: () => router,
     useLocalSearchParams: () => route.params,
     useNavigation: () => navigation,
+    useIsFocused: () => route.focused,
   };
 }
 

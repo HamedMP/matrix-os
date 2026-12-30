@@ -1,5 +1,6 @@
 import { useAuth } from "@clerk/clerk-expo";
 import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { fetchActiveComputer, fetchChatProviderCatalog, mobileQueryKeys } from "@/lib/requests";
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
@@ -28,8 +29,13 @@ export function useChatProviderCatalog() {
     staleTime: 60_000,
   });
 
+  const { refetch } = catalog;
+  /** Reads the models again now, joining a read already on its way. Settles once it is answered, or not. */
+  const recheck = useCallback(() => refetch({ cancelRefetch: false }), [refetch]);
+
   return {
     catalog: catalog.data ?? null,
+    recheck,
     isPending: authEnabled && (
       activeComputer.isPending
       || (Boolean(computer) && catalog.isPending)

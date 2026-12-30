@@ -41,7 +41,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   const {
     routineOriginEligible, ownChat,
     connected: isConnected, activeChatId, detail, refresh, chatReadFailed, reloadChat, chatUnread, chats, gatewayUrl,
-    catalog, directBot, providerCatalogChecking, selection, chooseSelection, permissionMode, choosePermissionMode,
+    catalog, recheckCatalog, directBot, providerCatalogChecking, selection, chooseSelection, permissionMode, choosePermissionMode,
     attachmentKinds, composer, queue,
   } = useActiveChat();
   const {
@@ -170,6 +170,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
           <ModelPicker
             catalog={catalog}
             catalogLoading={providerCatalogChecking}
+            onRecheck={recheckCatalog}
             selection={selection}
             onSelectionChange={chooseSelection}
             permissionMode={permissionMode}

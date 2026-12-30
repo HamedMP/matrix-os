@@ -15,7 +15,7 @@ export function renderPicker(
   props: Partial<Omit<ComponentProps<typeof ModelPicker>, "catalog" | "selection" | "onSelectionChange">> = {},
 ) {
   const change = jest.fn();
-  render(<ModelPicker catalog={catalog} selection={selection} onSelectionChange={change} {...props} />);
+  render(<ModelPicker catalog={catalog} selection={selection} onSelectionChange={change} onRecheck={async () => {}} {...props} />);
   return change;
 }
 

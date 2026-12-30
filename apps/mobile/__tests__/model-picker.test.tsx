@@ -55,7 +55,7 @@ describe("the model trigger in the composer", () => {
     const selection = { ...SONNET, options: [{ id: "effort", value: "high" }] };
     const change = renderPicker(catalogOf(matrixInstance()), selection);
 
-    screen.rerender(<ModelPicker catalog={catalogOf(unavailableMatrixInstance())} selection={selection} onSelectionChange={change} />);
+    screen.rerender(<ModelPicker catalog={catalogOf(unavailableMatrixInstance())} selection={selection} onSelectionChange={change} onRecheck={async () => {}} />);
     expect(triggerValue()).toBe("Matrix AI · Sonnet 5 · unavailable");
     expect(change).not.toHaveBeenCalled();
     openSheet();
