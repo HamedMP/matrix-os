@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Kysely, Transaction } from 'kysely';
 import type { PlatformDatabase } from '../db.js';
 import { AccountDeletionRepository, type DeletionJob } from './repository.js';
+import { atDeletionStage } from './failure.js';
 import { ACCOUNT_DELETION_STEPS, type AccountDeletionAdapters, type AccountDeletionService, type AccountDeletionStatus } from './types.js';
 
 function publicStatus(job: DeletionJob | undefined, repository: AccountDeletionRepository): AccountDeletionStatus {
@@ -76,19 +77,21 @@ export function createAccountDeletionService(options: {
   return {
     async schedule(clerkUserId, identityDeleted = false) {
       // Preflight and encrypted acceptance run under the same owner lock as native credential capture.
-      await repository.acceptPrepared(clerkUserId, identityDeleted, (transaction) =>
+      await atDeletionStage('acceptance', () => repository.acceptPrepared(clerkUserId, identityDeleted, (transaction) =>
         options.adapters.prepare(clerkUserId, identityDeleted, transaction),
       options.recipientLifecycle ? transaction => options.recipientLifecycle!(transaction, {
         userId: clerkUserId, state: identityDeleted ? 'deleted' : 'inactive',
         eventId: `matrix_deletion_${randomUUID()}`, eventAt: now(),
-      }) : undefined);
+      }) : undefined));
       // Signed identity-deleted webhooks acknowledge only durable acceptance.
       // The worker performs potentially long remote cleanup outside the response.
-      if (!identityDeleted && (await repository.get(clerkUserId))?.next_step === 0) {
-        const job = await repository.claim(clerkUserId, leaseMs);
-        if (job) await process(job, true);
-      }
-      return publicStatus(await repository.get(clerkUserId), repository);
+      return atDeletionStage('billing_stop', async () => {
+        if (!identityDeleted && (await repository.get(clerkUserId))?.next_step === 0) {
+          const job = await repository.claim(clerkUserId, leaseMs);
+          if (job) await process(job, true);
+        }
+        return publicStatus(await repository.get(clerkUserId), repository);
+      });
     },
     async get(clerkUserId) { return publicStatus(await repository.get(clerkUserId), repository); },
     async cancel(clerkUserId) { return publicStatus(await repository.cancel(clerkUserId,

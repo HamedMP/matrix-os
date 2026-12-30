@@ -8,6 +8,7 @@ import { AccountDeletionConflictError } from './repository.js';
 import { AccountOwnerIdSchema as Owner } from './owner-id.js';
 import { AccountDeletionOwnershipError, type AccountDeletionService } from './types.js';
 import { errorNameOf, logEvent } from '../structured-log.js';
+import { describeDeletionFailure } from './failure.js';
 
 const Confirm = z.object({ confirm: z.literal(true) }).strict();
 const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:Owner,deleted:z.literal(true)})});
@@ -89,7 +90,9 @@ export function createAccountDeletionRoutes(options: {
       } catch(error:unknown) {
         if (error instanceof AccountDeletionOwnershipError) return c.json({error:'Transfer organization and shared project ownership before deleting your account.',code:'ownership_transfer_required'},409);
         if (error instanceof AccountDeletionConflictError) return c.json({error:'Cancellation is not available at this stage.'},409);
-        console.error('[account-deletion] request failed',error instanceof Error ? error.name:'UnknownError');
+        const failure=describeDeletionFailure(error);
+        console.error('[account-deletion] request failed',`stage=${failure.stage}`,`error=${failure.errorName}`,
+          ...(failure.upstreamStatus===undefined ? [] : [`upstream=${failure.upstreamStatus}`]));
         return c.json(unavailable(),503);
       }
     });
@@ -155,7 +158,7 @@ export function createAccountDeletionRoutes(options: {
       if (kind.data.type==='user.deleted') await service.schedule(event.data.data.id,true);
       return c.json({received:true});
     }
-    catch(error:unknown) { logEvent('ERROR','clerk.user_lifecycle_webhook_failed',{clerkUserId:event.data.data.id,clerkEventType:kind.data.type,errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
+    catch(error:unknown) { logEvent('ERROR','clerk.user_lifecycle_webhook_failed',{clerkUserId:event.data.data.id,clerkEventType:kind.data.type,...describeDeletionFailure(error)}); return c.json(unavailable(),503); }
   });
   return app;
 }

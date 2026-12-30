@@ -100,6 +100,14 @@ describe('Apple fallback through deletion adapters and durable job', () => {
     await expect(remote.value.apple(context)).resolves.toBeUndefined();
   });
 
+  it('continues a scheduled web deletion when Clerk can no longer refresh the Apple grant', async () => {
+    const remote = adapters({ tokenStatus: 422, tokens: { errors: [{ message: 'provider text', code: 'oauth_missing_refresh_token' }] } });
+    const prepared = await remote.value.prepareAppleRevocation!({ clerkUserId: 'user_applegrantexpired',
+      appleTokens: [{ clientId: apple.serviceId, token: 'cached-web', tokenType: 'access_token' }] });
+    expect(prepared).toMatchObject({ appleTokens: [], manualAppleRevocationRequired: true, appleRevocationPrepared: true });
+    await expect(remote.value.apple(prepared)).resolves.toBeUndefined();
+  });
+
   it('continues a scheduled web deletion when Clerk identity disappears before grant refresh', async () => {
     const remote = adapters({ userStatus: 404 });
     const prepared = await remote.value.prepareAppleRevocation!({ clerkUserId: 'user_appledisappeared',

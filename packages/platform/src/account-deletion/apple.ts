@@ -22,7 +22,8 @@ const tokenSchema = z.object({
   external_account_id: z.string().max(256).optional(),
   client_id: z.string().min(1).max(256).optional(),
   id_token: z.string().max(16384).optional(),
-  expires_at: z.number().int().positive().optional(),
+  // Clerk documents expires_at as nullable; an unknown expiry uses manual revocation.
+  expires_at: z.number().int().positive().nullish(),
 });
 /** Tokens are opaque. Never infer native/web client ID from the user's email or platform. */
 export function prepareAppleTokens(raw: unknown, provenance: unknown,
@@ -112,7 +113,7 @@ export async function prepareClerkAppleRevocation(raw: unknown, provenance: unkn
       result.manualRevocationRequired = true;
       continue;
     }
-    const expiresMs = token.expires_at === undefined ? undefined
+    const expiresMs = token.expires_at == null ? undefined
       : token.expires_at > 1_000_000_000_000 ? token.expires_at : token.expires_at * 1000;
     if (expiresMs === undefined || expiresMs <= nowMs + 10_000) {
       result.manualRevocationRequired = true;
