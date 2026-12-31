@@ -5,12 +5,12 @@ import {
   type AppOsCallReply, type AppOsGrantList, type AppOsGrantRequest, type AppOsScope,
 } from "@matrix-os/contracts/app-os";
 import type { AppFileAdmission } from "../app-files/admission.js";
-import { APP_OS_IMPLIED_SCOPES } from "./authorize.js";
+import { APP_OS_IMPLIED_SCOPES, isAppInstallation } from "./authorize.js";
 import { GrantRefusedError, GrantsFullError, GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
 import type { AppOsOwnerResolver } from "./owner.js";
-import { appOsBodyLimit, readAppOsBody, requireAppOsOwner, requireAppOsSlot } from "./routes.js";
+import { appOsBodyLimit, appOsPrincipal, readAppOsBody, requireAppOsOwner, requireAppOsSlot } from "./routes.js";
 import { createInstallationLocator } from "./installations.js";
-import { describeInstalledApp, installedAppName, isAppInstallation } from "./trust.js";
+import { describeInstalledApp, installedAppName } from "./trust.js";
 
 const MAX_GRANT_BODY_BYTES = 4 * 1024;
 
@@ -63,14 +63,14 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
     await grants.grant(async () => {
       const installed = await describeInstalledApp(homePath, app);
       if (!installed) throw new GrantRefusedError(appOsFailure("denied"));
-      if (!isAppInstallation(installed.app, installation)) throw new GrantRefusedError(appOsFailure("conflict"));
+      if (!await isAppInstallation(grants, installed.app, installation)) throw new GrantRefusedError(appOsFailure("conflict"));
       if (!installed.eligible) throw new GrantRefusedError(appOsFailure("denied"));
       const implied: AppOsScope[] = Object.values(APP_OS_IMPLIED_SCOPES);
       if (!implied.includes(scope) && !appOsScopeSatisfied(installed.app.declared, scope)) {
         throw new GrantRefusedError(appOsFailure("undeclared", scope));
       }
       return installed.app;
-    }, scope);
+    }, scope, appOsPrincipal(context).userId);
     return { ok: true, result: null };
   }));
 
@@ -85,7 +85,7 @@ export function createAppOsGrantRoutes(options: AppOsGrantRouteOptions): Hono {
     // The stored name comes first. Only a name nothing is stored under can be another name of an installed app.
     const stored = (await grants.list()).some(({ identity }) => identity === app.data);
     const installed = stored ? null : await describeInstalledApp(homePath, app.data);
-    await grants.revoke(installed?.app.identity ?? app.data, scope.data);
+    await grants.revoke(installed?.app.identity ?? app.data, scope.data, appOsPrincipal(context).userId);
     return { ok: true, result: null };
   }));
   return routes;

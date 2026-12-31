@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index";
@@ -42,6 +42,17 @@ export async function bindingOf(home: string, dir: string): Promise<string> {
   return `${info.ino}:${info.birthtimeNs > BigInt(0) ? info.birthtimeNs : info.ctimeNs}`;
 }
 export const NO_INSTALLATION = "0".repeat(64);
+/** How often the directory's app was removed, as the gateway counts it. */
+async function generationOf(home: string, binding: string): Promise<number> {
+  let content: string;
+  try { content = await readFile(join(home, "system/app-os-installations.json"), "utf8"); }
+  catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+  const { floor, ended } = JSON.parse(content) as { floor: number; ended: { binding: string; generation: number }[] };
+  return ended.find(entry => entry.binding === binding)?.generation ?? floor;
+}
 /** The installation the gateway names for an app. An app that is not there has none. */
 export async function installationOf(home: string, identity: string): Promise<string> {
   let binding: string;
@@ -50,5 +61,6 @@ export async function installationOf(home: string, identity: string): Promise<st
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return NO_INSTALLATION;
     throw error;
   }
-  return createHash("sha256").update(`${identity}\0${binding}`).digest("hex");
+  const generation = await generationOf(home, binding);
+  return createHash("sha256").update([identity, binding, ...(generation === 0 ? [] : [generation])].join("\0")).digest("hex");
 }

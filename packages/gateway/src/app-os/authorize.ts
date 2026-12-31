@@ -3,12 +3,24 @@ import {
   requiredAppOsScope, type AppOsDescription, type AppOsFailure, type AppOsOperationName, type AppOsOperationState, type AppOsRiskyScope,
   type AppOsScope,
 } from "@matrix-os/contracts/app-os";
+import { timingSafeStringEquals } from "../security/timing-safe.js";
 import { GrantsUnavailableError, type AppOsGrantStore } from "./grant-store.js";
-import { appInstallation, isAppInstallation, resolveEligibleApp, type AppOsApp } from "./trust.js";
+import { resolveEligibleApp, type AppOsApp } from "./trust.js";
 
-export interface AppOsAuthorizeDeps {
+export interface AppOsReadDeps {
   homePath: string;
-  grants: Pick<AppOsGrantStore, "scopes" | "recheck">;
+  grants: Pick<AppOsGrantStore, "scopes" | "installation">;
+}
+export interface AppOsAuthorizeDeps extends AppOsReadDeps { grants: AppOsReadDeps["grants"] & Pick<AppOsGrantStore, "recheck"> }
+/**
+ * Whether a host's `installation` names exactly this resolved app. A missing
+ * one never does. The app is resolved first: an ID is renewed before the next
+ * app can be in its directory, so an old one is never compared with that app.
+ */
+export async function isAppInstallation(
+  grants: Pick<AppOsGrantStore, "installation">, app: AppOsApp, installation: string | undefined,
+): Promise<boolean> {
+  return timingSafeStringEquals(installation, await grants.installation(app));
 }
 /** `input` is the validated request input. */
 export type AppOsAuthorization = { ok: true; app: AppOsApp; scope: AppOsScope; input: unknown };
@@ -24,7 +36,7 @@ function declares(app: AppOsApp, scope: AppOsScope): boolean {
 }
 
 /** Whether the owner approved a declared scope. Ordinary scopes need no approval. */
-async function approved(deps: AppOsAuthorizeDeps, app: AppOsApp, scope: AppOsRiskyScope): Promise<boolean> {
+async function approved(deps: AppOsReadDeps, app: AppOsApp, scope: AppOsRiskyScope): Promise<boolean> {
   return appOsScopeSatisfied(await deps.grants.scopes(app), scope);
 }
 
@@ -52,10 +64,10 @@ export async function authorizeAppOs(
       void deps.grants.recheck();
       return appOsFailure("denied");
     }
-    if (!isAppInstallation(resolved, installation)) return appOsFailure("conflict");
+    if (!await isAppInstallation(deps.grants, resolved, installation)) return appOsFailure("conflict");
     if (APP_OS_IMPLIED_SCOPES[operation] !== scope && !declares(resolved, scope)) return appOsFailure("undeclared", scope);
     if (isAppOsRiskyScope(scope) && !await approved(deps, resolved, scope)) {
-      return appOsFailure("approval_required", scope, appInstallation(resolved));
+      return appOsFailure("approval_required", scope, installation);
     }
     return { ok: true, app: resolved, scope, input: parsed.data };
   } catch (error: unknown) {
@@ -72,9 +84,9 @@ export async function authorizeAppOs(
  * asks this in addition to its own `files` check. Throws
  * `GrantsUnavailableError` when the approvals cannot be read.
  */
-export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string, installation: string | undefined): Promise<boolean> {
+export async function appsWriteAllowed(deps: AppOsReadDeps, app: string, installation: string | undefined): Promise<boolean> {
   const resolved = await resolveEligibleApp(deps.homePath, app);
-  return resolved !== null && isAppInstallation(resolved, installation)
+  return resolved !== null && await isAppInstallation(deps.grants, resolved, installation)
     && declares(resolved, "apps.write") && approved(deps, resolved, "apps.write");
 }
 
@@ -82,34 +94,43 @@ export async function appsWriteAllowed(deps: AppOsAuthorizeDeps, app: string, in
  * Every operation's state for one app, and the installation and name of an eligible one.
  * This is the host's view: it includes the operations only hosts call, which
  * the app-facing client leaves out. `served` says whether this gateway can run
- * an operation at all.
+ * an operation now. It is asked only about operations the app declares.
  */
 export async function describeAppOs(
-  deps: AppOsAuthorizeDeps, app: string, served: (operation: AppOsOperationName) => boolean,
+  deps: AppOsReadDeps, app: string, served: (operation: AppOsOperationName) => Promise<boolean>,
 ): Promise<AppOsDescription> {
-  const resolved = await resolveEligibleApp(deps.homePath, app);
-  let held: AppOsScope[] | null = null;
-  if (resolved) {
-    try { held = await deps.grants.scopes(resolved); }
-    catch (error: unknown) { if (!(error instanceof GrantsUnavailableError)) throw error; }
-  }
-  const state = (name: AppOsOperationName): AppOsOperationState => {
+  const found = await resolveEligibleApp(deps.homePath, app);
+  const readable = async <T>(read: Promise<T>): Promise<T | null> => {
+    try { return await read; }
+    catch (error: unknown) {
+      if (error instanceof GrantsUnavailableError) return null;
+      throw error;
+    }
+  };
+  const id = found && await readable(deps.grants.installation(found));
+  // Read after its ID: an ID that was renewed meanwhile never comes with the name of the app before it.
+  const resolved = found && await resolveEligibleApp(deps.homePath, app);
+  // Without an ID the app can call nothing.
+  const installation = resolved?.binding === found?.binding ? id : null;
+  const held = resolved && await readable(deps.grants.scopes(resolved));
+  const state = async (name: AppOsOperationName): Promise<AppOsOperationState> => {
     if (!resolved) return "denied";
     const { scope } = APP_OS_OPERATIONS[name];
     // Its input names the scope, so it is usable once there is a risky one to ask for.
     if (scope === null) {
       if (!resolved.declared.some(declared => APP_OS_SCOPES[declared].tier === "risky")) return "undeclared";
-      return held && served(name) ? "available" : "unavailable";
+      return installation && held && await served(name) ? "available" : "unavailable";
     }
     if (APP_OS_IMPLIED_SCOPES[name] !== scope && !declares(resolved, scope)) return "undeclared";
-    if (!served(name)) return "unavailable";
+    if (!installation || !await served(name)) return "unavailable";
     if (APP_OS_SCOPES[scope].tier === "ordinary") return "available";
     if (!held) return "unavailable";
     return appOsScopeSatisfied(held, scope) ? "available" : "needs_approval";
   };
   return {
     version: APP_OS_VERSION,
-    operations: Object.keys(APP_OS_OPERATIONS).filter(isAppOsOperationName).map(name => ({ name, state: state(name) })),
-    ...(resolved ? { installation: appInstallation(resolved), name: resolved.name } : {}),
+    operations: await Promise.all(Object.keys(APP_OS_OPERATIONS).filter(isAppOsOperationName)
+      .map(async name => ({ name, state: await state(name) }))),
+    ...(resolved && installation ? { installation, name: resolved.name } : {}),
   };
 }

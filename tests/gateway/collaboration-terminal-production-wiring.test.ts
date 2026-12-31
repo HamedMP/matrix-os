@@ -1,9 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { recordingRuntime, startupOptions, type EnabledSurfaces } from "./collaboration-startup-harness.js";
 
 // Only the collaboration runtime itself is stubbed: the startup module, the canonical
@@ -16,10 +15,6 @@ vi.mock("../../packages/gateway/src/collaboration/wiring.js", async (importActua
 });
 
 const { constructOwnerCollaboration } = await import("../../packages/gateway/src/startup/collaboration.js");
-
-const runtimeSource = readFileSync(fileURLToPath(new URL(
-  "../../packages/terminal-runtime/src/socket-client.ts", import.meta.url,
-)), "utf8");
 
 describe("production shared-terminal composition", () => {
   let homePath: string;
@@ -77,9 +72,8 @@ describe("production shared-terminal composition", () => {
   });
 
   it("requires a workspace/tab bridge rather than the retired name-based shell API", () => {
-    expect(runtimeSource).toContain("async listWorkspaces()");
-    expect(runtimeSource).toContain("async writeInput(");
-    expect(runtimeSource).toContain("async terminateTab(");
-    expect(runtimeSource).not.toContain("async bindCollaboration(");
+    const client = TerminalRuntimeSocketClient.prototype as unknown as Record<string, unknown>;
+    for (const method of ["listWorkspaces", "writeInput", "terminateTab"]) expect(typeof client[method], method).toBe("function");
+    expect("bindCollaboration" in client).toBe(false);
   });
 });
