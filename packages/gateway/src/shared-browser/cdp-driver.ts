@@ -455,12 +455,34 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       if (options.publicContext && handoffRequired) return pendingHandoff();
       return { success: true, targetId };
     }
+    if (input.action === 'tab_close') {
+      // Only a tab this Browser opened for automation can be closed.
+      if (!owned.has(input.targetId)) throw new SharedBrowserError('invalid_action');
+      if (!await targetInfo(input.targetId, signal)) return { success: true, targetId };
+      if (input.targetId === targetId) {
+        // Release the page the same way a tab switch does before it goes away.
+        if (children.size || childJobs.size) await detachChildren();
+        if (sessionId) {
+          await request('Fetch.disable', {}, signal); await request('Network.setBypassServiceWorker', { bypass: false }, signal);
+          await request('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, signal);
+          await detachSession(sessionId, signal); sessionId = undefined;
+        }
+      }
+      const closed = await request('Target.closeTarget', { targetId: input.targetId }, signal, true);
+      if (closed.success === false) throw new SharedBrowserError('browser_unavailable');
+      forgetTarget(input.targetId);
+      return { success: true, targetId };
+    }
     if (input.action === 'tabs') {
       const tabs = [];
       for (const id of owned.keys()) {
         const info = await targetInfo(id, signal); if (!info) continue;
-        const checked = await ownedUrl(info.targetInfo?.url);
-        tabs.push({ targetId: id, title: '', url: checked.sourceUrl });
+        // A tab left on a browser error page has no address that may be shown.
+        // It is still listed, so it can be closed or switched away from.
+        let url = '';
+        try { url = (await ownedUrl(info.targetInfo?.url)).sourceUrl; }
+        catch (error) { if (!(error instanceof SharedBrowserError) || error.code !== 'invalid_action') throw error; }
+        tabs.push({ targetId: id, title: '', url });
       }
       return { success: true, tabs };
     }

@@ -41,6 +41,10 @@ export function describeLiveControlCommand(command: LiveControlCommand, element?
     case "scroll": return `Scroll ${command.direction}`;
     case "open": return `Open ${command.target}`;
     case "focus": return `Switch to ${command.target}`;
+    case "tab_new": return command.target ? `Open ${command.target} in a new tab` : "Open a new tab";
+    case "tab_switch": return `Switch to tab ${command.tab}`;
+    case "tab_close": return command.tab === "all" ? "Close all tabs" : command.tab === "current" ? "Close this tab" : `Close tab ${command.tab}`;
+    case "show": return command.surface === "desktop" ? "Look at Matrix" : "Look at the Browser";
     case "wait": return "Wait a moment";
     case "look": return "Look at the screen";
     case "say": return command.text;
@@ -64,6 +68,7 @@ export const LIVE_CONTROL_ERROR_COPY: Record<LiveControlErrorCode, string> = {
   rate_limited: "Too many actions at once. Give it a moment.",
   invalid_frame: "Something went wrong. Start Live Control again.",
   internal: "Something went wrong. Try again.",
+  owner_page: "The Browser gave this page to you. Finish it there and press Resume agent, or ask for another address.",
 };
 export const LIVE_CONTROL_END_COPY: Record<LiveControlEndReason | "connection_lost", string> = {
   stopped: "Live Control ended.",
@@ -80,6 +85,8 @@ function add(state: LiveControlState, kind: LiveControlEntryKind, text: string, 
   const trimmed = text.trim();
   if (!trimmed) return state;
   const last = state.entries[state.entries.length - 1];
+  // The same notice twice in a row tells the owner nothing new.
+  if (kind === "notice" && last?.kind === "notice" && last.text === trimmed) return state;
   // Speech arrives in pieces; keep one line per speaker turn.
   if (merge && last?.kind === kind) {
     const joined = `${last.text}${/^[.,!?;:]/.test(trimmed) ? "" : " "}${trimmed}`.slice(0, 600);

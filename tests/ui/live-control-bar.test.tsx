@@ -58,6 +58,21 @@ describe("Live Control bar", () => {
     expect(await screen.findByRole("button", { name: "Start Live Control" })).toBeTruthy();
   });
 
+  it("offers its own desktop and app names when the host has them, and answers reads of that desktop", async () => {
+    const socket = new FakeSocket();
+    const desktop = { label: "Matrix", observe: vi.fn(async () => ({ ok: true as const, reading: { id: "d1", title: "Matrix desktop", elements: [{ index: 0, role: "button", name: "Chat" }] } })), execute: vi.fn(async () => ({ ok: true as const })) };
+    render(<LiveControl zIndex={670} loadCapabilities={async () => READY}
+      ports={{ openSocket: async () => socket as unknown as WebSocket, desktop, appNames: () => ["Chat", " Files ", "Chat", ""] }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live Control" }));
+    await waitFor(() => expect(socket.sent).toEqual([{ type: "start", screen: "matrix_browser", desktop: true, apps: ["Chat", "Files"] }]));
+    socket.emit({ type: "ready", sessionId: "s1" });
+    socket.emit({ type: "screen.observe", requestId: "sr_1" });
+    await waitFor(() => expect(socket.sent.at(-1)).toEqual({ type: "screen.reading", requestId: "sr_1", reading: { id: "d1", title: "Matrix desktop", elements: [{ index: 0, role: "button", name: "Chat" }] } }));
+    socket.emit({ type: "screen.execute", requestId: "sr_2", readingId: "d1", command: { kind: "click", element: 0 }, element: { index: 0, role: "button", name: "Chat" } });
+    await waitFor(() => expect(socket.sent.at(-1)).toEqual({ type: "screen.result", requestId: "sr_2", ok: true }));
+    expect(desktop.execute).toHaveBeenCalledWith({ readingId: "d1", command: { kind: "click", element: 0 }, element: { index: 0, role: "button", name: "Chat" } });
+  });
+
   it("sends what the owner types and shows what Matrix does with it", async () => {
     const { socket, onSessionStart } = await started();
     expect(onSessionStart).toHaveBeenCalledOnce();

@@ -7,7 +7,7 @@ const FAILURE_CODES = { screen_changed: "screen_changed", unsupported: "unsuppor
 
 /**
  * A screen the owner's own client runs: their Mac, read and driven by Electron
- * Desktop. The brain asks over the session socket and waits a bounded time for
+ * Desktop, or the Matrix desktop a client shows. The brain asks over the session socket and waits a bounded time for
  * the answer. The client is the owner's, but its answers are still data: the
  * same grammar, element re-finding and safety rules apply as on any screen.
  */
@@ -41,7 +41,7 @@ export function createClientScreen(options: { send(frame: LiveControlServerFrame
       const answer = await ask((requestId) => ({ type: "screen.observe", requestId }), signal);
       if (answer.type === "screen.failed") throw new LiveScreenError(FAILURE_CODES[answer.code]);
       if (answer.type !== "screen.reading") throw new LiveScreenError("unavailable");
-      return { id: answer.reading.id, ...(answer.reading.title ? { title: answer.reading.title } : {}), elements: answer.reading.elements };
+      return { id: answer.reading.id, ...(answer.reading.title ? { title: answer.reading.title } : {}), ...(answer.reading.text ? { text: answer.reading.text } : {}), ...(answer.reading.near ? { near: answer.reading.near } : {}), elements: answer.reading.elements };
     },
     async execute(command, target, signal) {
       const answer = await ask((requestId) => ({ type: "screen.execute", requestId, readingId: target.readingId, command, ...(target.element ? { element: target.element } : {}) }), signal);
