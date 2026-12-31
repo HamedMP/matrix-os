@@ -24,6 +24,15 @@ describe("coding-agent workspace provider configuration", () => {
     })).toEqual(["claude", "codex", "pi", "opencode"]);
   });
 
+  it("registers Antigravity separately from the terminal-session coding agents", () => {
+    const environment = { MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "claude,codex,pi,opencode,antigravity", MATRIX_NODE_PREFIX: "/srv/matrix/node" };
+    expect(configuredWorkspaceProviderAgents(environment)).toEqual(["claude", "codex", "pi", "opencode"]);
+    expect(resolveWorkspaceProviderRuntime(environment)).toMatchObject({ agents: ["claude", "codex", "pi", "opencode"], antigravity: true });
+    expect(resolveWorkspaceProviderRuntime({ MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "antigravity" }))
+      .toEqual({ agents: [], antigravity: true, codexExecutable: undefined });
+    expect(resolveWorkspaceProviderRuntime({ MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "pi" })).toMatchObject({ antigravity: false });
+  });
+
   it("returns no workspace providers when both flags are disabled", () => {
     expect(configuredWorkspaceProviderAgents({})).toEqual([]);
     expect(configuredWorkspaceProviderAgents({
@@ -37,6 +46,8 @@ describe("coding-agent workspace provider configuration", () => {
     "codex,unknown",
     "claude,,codex",
     "claude,codex,claude",
+    "antigravity,antigravity",
+    "claude,codex,pi,opencode,antigravity,claude",
   ])("rejects unsafe workspace provider configuration without echoing it: %s", (value) => {
     expect(() => configuredWorkspaceProviderAgents({
       MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: value,
@@ -59,7 +70,7 @@ describe("coding-agent workspace provider configuration", () => {
     expect(resolveWorkspaceProviderRuntime({
       MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS: "claude",
       MATRIX_NODE_PREFIX: "invalid-relative-prefix",
-    })).toEqual({ agents: ["claude"], codexExecutable: undefined });
+    })).toEqual({ agents: ["claude"], antigravity: false, codexExecutable: undefined });
   });
 
   it("resolves the verified Codex executable once for Codex-enabled workspaces", () => {
@@ -68,6 +79,7 @@ describe("coding-agent workspace provider configuration", () => {
       MATRIX_NODE_PREFIX: "/srv/matrix/node",
     })).toEqual({
       agents: ["claude", "codex"],
+      antigravity: false,
       codexExecutable: "/srv/matrix/node/bin/codex",
     });
   });

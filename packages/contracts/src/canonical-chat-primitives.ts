@@ -67,6 +67,7 @@ export const CanonicalProviderDriverKindSchema = z.enum([
   "claude_code",
   "opencode",
   "pi",
+  "antigravity",
   "matrix_bot",
   "matrix_pi",
 ]);

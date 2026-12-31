@@ -2,9 +2,11 @@ import { z } from "zod/v4";
 import type { SupportedAgent } from "../agent-launcher.js";
 import { codexExecutableFromEnv } from "./codex-executable.js";
 
-const WorkspaceProviderAgentSchema = z.enum(["claude", "codex", "pi", "opencode"]);
-const WorkspaceProviderAgentsSchema = z.array(WorkspaceProviderAgentSchema)
-  .max(4)
+/** Terminal-session and JSON-stream coding agents, plus Antigravity's confined ACP adapter. */
+export const WorkspaceProviderIdSchema = z.enum(["claude", "codex", "pi", "opencode", "antigravity"]);
+export type WorkspaceProviderId = z.infer<typeof WorkspaceProviderIdSchema>;
+const WorkspaceProviderAgentsSchema = z.array(WorkspaceProviderIdSchema)
+  .max(5)
   .superRefine((agents, ctx) => {
     if (agents.some((agent, index) => agents.indexOf(agent) !== index)) {
       ctx.addIssue({ code: "custom", message: "Duplicate provider" });
@@ -24,10 +26,12 @@ interface WorkspaceProviderEnvironment {
 
 export function resolveWorkspaceProviderRuntime(
   environment: WorkspaceProviderEnvironment,
-): { agents: SupportedAgent[]; codexExecutable: string | undefined } {
-  const agents = configuredWorkspaceProviderAgents(environment);
+): { agents: SupportedAgent[]; antigravity: boolean; codexExecutable: string | undefined } {
+  const providers = configuredWorkspaceProviders(environment);
+  const agents = providers.filter((provider): provider is SupportedAgent => provider !== "antigravity");
   return {
     agents,
+    antigravity: providers.includes("antigravity"),
     codexExecutable: agents.includes("codex")
       ? codexExecutableFromEnv(environment)
       : undefined,
@@ -37,6 +41,13 @@ export function resolveWorkspaceProviderRuntime(
 export function configuredWorkspaceProviderAgents(
   environment: WorkspaceProviderEnvironment,
 ): SupportedAgent[] {
+  return configuredWorkspaceProviders(environment)
+    .filter((provider): provider is SupportedAgent => provider !== "antigravity");
+}
+
+function configuredWorkspaceProviders(
+  environment: WorkspaceProviderEnvironment,
+): WorkspaceProviderId[] {
   const explicit = environment.MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS;
   if (explicit !== undefined) {
     const parsed = ExplicitWorkspaceProvidersSchema.safeParse(explicit);
