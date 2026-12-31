@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, type SharedBrowserAction, type SharedBrowserActionResult } from '@matrix-os/contracts';
+import { SHARED_BROWSER_FRAME_MAX_BASE64, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserBrokerActionSchema, type SharedBrowserActionResult, type SharedBrowserBrokerAction, type SharedBrowserInputAction } from '@matrix-os/contracts';
 import { SharedBrowserError, type SharedBrowserDriver, type SharedBrowserDriverResult } from './broker.js';
 import { BrowserCdpMissingObjectError, BrowserCdpMissingTargetError, connectBrowserCdp, type BrowserCdpClient, type CdpConnectOptions, type CdpEvent } from './cdp-client.js';
 import { CURSOR_ACTION_FUNCTION, CLEAR_CURSOR_FUNCTION } from './cdp-cursor.js';
-import { ACTION_FUNCTION, SNAPSHOT_FUNCTION } from './cdp-dom.js';
+import { ACTION_FUNCTION, INPUT_GUARD_FUNCTION, SNAPSHOT_FUNCTION } from './cdp-dom.js';
+import { dispatchSharedBrowserInput } from './cdp-input.js';
 import { collectChromeDownload, cleanupDownloadTemps } from './cdp-downloads.js';
 import { validateBrowserUrl, type BrowserResolver } from './url-policy.js';
 
+/** Frame size for a Live Control capture: enough to see layout and ticks, small enough for one CDP reply. */
+const FRAME_LONG_EDGE = 640;
+const FRAME_QUALITY = 30;
 interface Observation { id: string; document: string; frameId: string; contextId: number; url: string; refs: Set<string>; generation: number }
 type HandoffTrigger = 'malformed_attachment' | 'session_limit' | 'duplicate_detach_failed' | 'unsupported_target'
   | 'already_running' | 'popup_limit' | 'setup_failed' | 'transport_disconnected' | 'unexpected_download' | 'unexpected_context';
@@ -395,15 +399,40 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
     if (snapshotGeneration !== generation) throw new SharedBrowserError('observe_again');
     if (value.handoff === true) return { ...handoff('The owner must sign in or approve authentication using Take over before automation continues.'), url: current.sourceUrl };
     if (typeof value.content !== 'string' || value.content.length > 16000 || typeof value.title !== 'string' || value.title.length > 160 || !Array.isArray(value.elements) || value.elements.length > 100) throw new SharedBrowserError('browser_unavailable');
-    const elements: Array<{ ref: string; role: string; name: string }> = value.elements.map((row: unknown) => {
+    const elements: Array<{ ref: string; role: string; name: string; state?: string }> = value.elements.map((row: unknown) => {
       if (!row || typeof row !== 'object' || !('ref' in row) || !('role' in row) || !('name' in row) || typeof row.ref !== 'string' || !/^r\d{1,3}$/.test(row.ref) || typeof row.role !== 'string' || row.role.length > 40 || typeof row.name !== 'string' || row.name.length > 180) throw new SharedBrowserError('browser_unavailable');
-      return { ref: row.ref, role: row.role, name: row.name };
+      const state = 'state' in row ? row.state : undefined;
+      if (state !== undefined && (typeof state !== 'string' || !/^(?:checked|unchecked|disabled)(?: disabled)?$/.test(state))) throw new SharedBrowserError('browser_unavailable');
+      return state ? { ref: row.ref, role: row.role, name: row.name, state } : { ref: row.ref, role: row.role, name: row.name };
     });
     observation = { id, document: doc.result.objectId, frameId: current.id, contextId: world.executionContextId, url: current.url, refs: new Set(elements.map(row => row.ref)), generation };
     return { success: true, observationId: id, targetId, url: current.sourceUrl, title: value.title, content: value.content, elements };
   }
-  async function execute(raw: SharedBrowserAction, signal: AbortSignal): Promise<SharedBrowserDriverResult> {
-    signal.throwIfAborted(); const parsed = SharedBrowserActionSchema.safeParse(raw);
+  async function pageInput(input: SharedBrowserInputAction, signal: AbortSignal): Promise<SharedBrowserDriverResult> {
+    const observed = observation;
+    if (!observed || observed.id !== input.observationId || observed.generation !== generation) throw new SharedBrowserError('observe_again');
+    const current = await frame(signal);
+    if (current.id !== observed.frameId || current.url !== observed.url || observed.generation !== generation) { invalidateObservation(); throw new SharedBrowserError('observe_again'); }
+    const guard = await call(observed.document, INPUT_GUARD_FUNCTION, [observed.id], signal);
+    if (!guard.ok || observed.generation !== generation) { invalidateObservation(); throw new SharedBrowserError('observe_again'); }
+    const side = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 16_384 ? value : 0;
+    if (input.action === 'capture') {
+      const width = side(guard.width), height = side(guard.height);
+      if (!width || !height) throw new SharedBrowserError('browser_unavailable');
+      const offset = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 10_000_000 ? value : 0;
+      const ratio = typeof guard.ratio === 'number' && guard.ratio >= 0.5 && guard.ratio <= 4 ? guard.ratio : 1;
+      // Small and coarse on purpose: the whole reply must fit the connection's 64 KiB string limit.
+      const shot = await request('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY, optimizeForSpeed: true, captureBeyondViewport: false,
+        clip: { x: offset(guard.left), y: offset(guard.top), width, height, scale: Math.min(1, FRAME_LONG_EDGE / Math.max(width, height)) / ratio } }, signal);
+      if (typeof shot.data !== 'string' || shot.data.length < 4 || shot.data.length > SHARED_BROWSER_FRAME_MAX_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(shot.data)) throw new SharedBrowserError('browser_unavailable');
+      return { success: true, targetId, frame: shot.data };
+    }
+    await dispatchSharedBrowserInput(input, { width: side(guard.width), height: side(guard.height) }, (method, params, inputSignal) => request(method, params, inputSignal), signal);
+    if (handoffRequired) return pendingHandoff();
+    return { success: true, targetId };
+  }
+  async function execute(raw: SharedBrowserBrokerAction, signal: AbortSignal): Promise<SharedBrowserDriverResult> {
+    signal.throwIfAborted(); const parsed = SharedBrowserBrokerActionSchema.safeParse(raw);
     if (!parsed.success) throw new SharedBrowserError('invalid_action'); const input = parsed.data;
     if (options.publicContext && input.action === 'download') throw new SharedBrowserError('invalid_action');
     const publicNavigation = options.publicContext && (input.action === 'navigate' || input.action === 'tab_new') && input.url
@@ -445,7 +474,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       if (options.publicContext && handoffRequired) return pendingHandoff();
       return { success: true, targetId };
     }
-    const grounded = ['click', 'type', 'select', 'wait', 'download'].includes(input.action);
+    const grounded = ['click', 'type', 'select', 'wait', 'download', 'press', 'scroll', 'insert_text', 'capture'].includes(input.action);
     if (grounded && (!observation || !('observationId' in input) || observation.id !== input.observationId || observation.generation !== generation)) throw new SharedBrowserError('observe_again');
     if (targetId && !sessionId) {
       const current = targetId;
@@ -466,6 +495,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       return { success: true, targetId, url: checked.sourceUrl };
     }
     if (input.action === 'snapshot') return snapshot(signal);
+    if (input.action === 'press' || input.action === 'scroll' || input.action === 'insert_text' || input.action === 'capture') return pageInput(input, signal);
     const observed = observation;
     if (!observed || observed.id !== input.observationId || !observed.refs.has(input.ref) || observed.generation !== generation) throw new SharedBrowserError('observe_again');
     const current = await frame(signal);

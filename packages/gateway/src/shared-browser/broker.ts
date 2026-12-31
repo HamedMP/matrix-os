@@ -1,12 +1,12 @@
 import { authorizeSharedBrowserAction, type SharedBrowserSupervisedPolicy } from "./approval-policy.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserControlSchema, type SharedBrowserAction,
-  type SharedBrowserActionResult, type SharedBrowserControl, type SharedBrowserState } from "@matrix-os/contracts";
+import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_HARNESSES, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserBrokerActionSchema, SharedBrowserControlSchema,
+  type SharedBrowserActionResult, type SharedBrowserBrokerAction, type SharedBrowserControl, type SharedBrowserHarness, type SharedBrowserState } from "@matrix-os/contracts";
 
-export interface SharedBrowserBinding { ownerId: string; chatId: string; runId: string; harness: "pi" | "openclaw" | "hermes" | "codex" | "claude_code" }
+export interface SharedBrowserBinding { ownerId: string; chatId: string; runId: string; harness: SharedBrowserHarness }
 export type SharedBrowserDriverResult = SharedBrowserActionResult & { relatedTargetHandoff?: true };
 export interface SharedBrowserDriver {
-  execute(input: SharedBrowserAction, signal: AbortSignal): Promise<SharedBrowserDriverResult>;
+  execute(input: SharedBrowserBrokerAction, signal: AbortSignal): Promise<SharedBrowserDriverResult>;
   invalidateObservation(): void;
   detach(): Promise<void>;
 }
@@ -113,7 +113,7 @@ export function createSharedBrowserBroker(options: {
   function openRun(binding:SharedBrowserBinding,signal:AbortSignal,policy?:BrowserRunPolicy) {
     sweep();
     if(closed || signal.aborted || binding.ownerId!==options.ownerId || ![binding.chatId,binding.runId].every(x=>SAFE_ID.test(x))
-      || !["pi","openclaw","hermes","codex","claude_code"].includes(binding.harness) || runs.has(binding.runId) || runs.size>=64)throw new SharedBrowserError("run_unavailable");
+      || !(SHARED_BROWSER_HARNESSES as readonly string[]).includes(binding.harness) || runs.has(binding.runId) || runs.size>=64)throw new SharedBrowserError("run_unavailable");
     if(policy && (policy.mode!=="supervised" || (policy.authorizeAction !== null && typeof policy.authorizeAction!=="function")))throw new SharedBrowserError("run_unavailable");
     const expiresAt = Math.min(now() + ttl, (policy ? options.supervisedRunExpiresAt?.(binding) : undefined) ?? Infinity);
     if (policy && options.supervisedRunExpiresAt && expiresAt <= now()) throw new SharedBrowserError("run_unavailable");
@@ -148,8 +148,10 @@ export function createSharedBrowserBroker(options: {
       if(signals.some(source=>source.aborted))abort();
     });
   }
-  async function execute(binding:SharedBrowserBinding,raw:SharedBrowserAction,signal:AbortSignal):Promise<SharedBrowserActionResult> {
-    const parsed=SharedBrowserActionSchema.safeParse(raw);if(!parsed.success)throw new SharedBrowserError("invalid_action");
+  async function execute(binding:SharedBrowserBinding,raw:SharedBrowserBrokerAction,signal:AbortSignal):Promise<SharedBrowserActionResult> {
+    // Keyboard, wheel and text input belong to Live Control runs only. Every
+    // other run is held to the action set its harness tool advertises.
+    const parsed=(binding.harness==="live_control"?SharedBrowserBrokerActionSchema:SharedBrowserActionSchema).safeParse(raw);if(!parsed.success)throw new SharedBrowserError("invalid_action");
     const row=registered(binding,signal);
     if(parsed.data.action==="status")return{success:true,automation:status()};
     const policy = row.policy;
@@ -181,13 +183,16 @@ export function createSharedBrowserBroker(options: {
       const request=(async()=>{
         if(!active){active=row;changed("resuming");const claimRevision=revision;await gate(false);if(registered(binding,signal)!==row)throw new SharedBrowserError("run_unavailable");
           if(revision!==claimRevision || phase!=="resuming")throw new SharedBrowserError("browser_changed");changed("agent");}
-        if(needsObservation && ["click","type","select","wait","download"].includes(parsed.data.action))throw new SharedBrowserError("observe_again");
+        if(needsObservation && ["click","type","select","wait","download","press","scroll","insert_text","capture"].includes(parsed.data.action))throw new SharedBrowserError("observe_again");
         if(parsed.data.action==="download" && row.artifacts.length>=64)throw new SharedBrowserError("browser_busy");
         let value:SharedBrowserDriverResult;
         try {
           if(policy){
             const approvalRevision=revision;
-            await authorizeSharedBrowserAction(policy,{binding:row.binding,action:parsed.data,
+            // Supervised approvals are defined per observed action; raw input has no rule to approve against.
+            const supervised=parsed.data;
+            if(supervised.action==="press" || supervised.action==="scroll" || supervised.action==="insert_text" || supervised.action==="capture")throw new SharedBrowserError("invalid_action");
+            await authorizeSharedBrowserAction(policy,{binding:row.binding,action:supervised,
               signal:AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(5*60_000)])});
             if(registered(binding,signal)!==row || revision!==approvalRevision || phase!=="agent")throw new SharedBrowserError("browser_changed");
           }
@@ -217,7 +222,8 @@ export function createSharedBrowserBroker(options: {
         // individual action was cancelled. The run registration still has to
         // be live; only the already-finished action signal is ignored here.
         if(registered(binding,value.success||!value.handoffRequested?signal:undefined)!==row)throw new SharedBrowserError("run_unavailable");
-        if(phase==="agent")needsObservation=parsed.data.action!=="snapshot" || !value.success || !value.observationId;return value;
+        // A capture only reads the page, so the observation it was taken on stays usable.
+        if(phase==="agent" && parsed.data.action!=="capture")needsObservation=parsed.data.action!=="snapshot" || !value.success || !value.observationId;return value;
       })();
       running=request;
       let value:SharedBrowserDriverResult;

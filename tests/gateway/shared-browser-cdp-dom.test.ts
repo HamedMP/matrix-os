@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SNAPSHOT_FUNCTION, ACTION_FUNCTION } from '../../packages/gateway/src/shared-browser/cdp-dom.js';
+import { SNAPSHOT_FUNCTION, ACTION_FUNCTION, INPUT_GUARD_FUNCTION } from '../../packages/gateway/src/shared-browser/cdp-dom.js';
 
 const snapshot = new Function(`return (${SNAPSHOT_FUNCTION});`)() as (this: Document, id: string) => any;
+const inputGuard = new Function(`return (${INPUT_GUARD_FUNCTION});`)() as (this: Document, id: string) => any;
 const action = new Function(`return (${ACTION_FUNCTION});`)() as (this: Document, id: string, ref: string, action: string, value: string | null) => any;
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
@@ -118,4 +119,29 @@ it('distinguishes a temporarily hidden wait target from a stale or replaced node
   button.hidden = false;
   expect(action.call(document, 'obs', 'r1', 'wait', null)).toEqual({ ok: true });
   button.remove(); expect(action.call(document, 'obs', 'r1', 'wait', null)).toEqual({ ok: false, reason: 'stale' });
+});
+it('allows keyboard and wheel input only on the observed page, and never once a credential field or owner checkpoint is visible', () => {
+  document.body.innerHTML = '<input aria-label="Search"><button>Go</button>';
+  snapshot.call(document, 'obs');
+  expect(inputGuard.call(document, 'obs')).toEqual({ ok: true, width: window.innerWidth, height: window.innerHeight, left: window.scrollX, top: window.scrollY, ratio: window.devicePixelRatio });
+  expect(inputGuard.call(document, 'an-older-observation')).toEqual({ ok: false, reason: 'stale' });
+  document.body.insertAdjacentHTML('beforeend', '<input type="password">');
+  expect(inputGuard.call(document, 'obs')).toEqual({ ok: false, reason: 'owner' });
+  document.querySelector('input[type="password"]')!.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div data-matrix-private><input aria-label="Card number"></div>');
+  (document.querySelector('[data-matrix-private] input') as HTMLInputElement).focus();
+  expect(inputGuard.call(document, 'obs')).toEqual({ ok: false, reason: 'owner' });
+});
+it('reports whether a control is ticked or disabled, and never what a field contains', () => {
+  document.body.innerHTML = '<label><input type="checkbox" checked> Write spec</label><label><input type="checkbox"> Review PR</label>'
+    + '<div role="checkbox" aria-checked="true" aria-label="Dark mode"></div><button disabled>Save</button><input aria-label="Name" value="private text">';
+  const observed = snapshot.call(document, 'obs');
+  expect(observed.elements).toEqual([
+    { ref: 'r1', role: 'textbox', name: 'Write spec', state: 'checked' },
+    { ref: 'r2', role: 'textbox', name: 'Review PR', state: 'unchecked' },
+    { ref: 'r3', role: 'checkbox', name: 'Dark mode', state: 'checked' },
+    { ref: 'r4', role: 'button', name: 'Save', state: 'disabled' },
+    { ref: 'r5', role: 'textbox', name: 'Name' },
+  ]);
+  expect(JSON.stringify(observed)).not.toContain('private text');
 });

@@ -9,6 +9,7 @@ const homes: string[] = [];
 afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true }))); });
 export function chrome() {
   let url = 'about:blank', handoff = false, snapshotId = '', skip = '', created = 0, downloadPath = '', downloads = false, navigationError = false, missingCursor = false, globalPrimaryAttachEvent = false;
+  let screenshot: unknown = 'AAAAAAAA';
   const missing = new Set<string>();
   const sessionParents = new Map<string, string>(); // Bounded by the fixture's target/session events.
   let enforceChildSessions = false;
@@ -54,11 +55,14 @@ export function chrome() {
       if (packet.method === 'Page.navigate') { url = packet.params.url; result = navigationError ? { errorText: 'net::ERR_CONNECTION_REFUSED' } : { frameId: 'agent-frame' }; }
       if (packet.method === 'Page.getFrameTree') result = { frameTree: { frame: { id: 'agent-frame', url } } };
       if (packet.method === 'Page.createIsolatedWorld') result = { executionContextId: 9 };
+      if (packet.method === 'Page.captureScreenshot') result = { data: screenshot };
       if (packet.method === 'Runtime.evaluate') result = packet.params.expression.includes('MATRIX_CLEAR_CURSOR') ? {result:{value:{ok:true}}} : { result: { objectId: 'document-handle' } };
       if (packet.method === 'Runtime.callFunctionOn') {
         const args = packet.params.arguments.map((entry: any) => entry.value);
         if (packet.params.functionDeclaration.includes('MATRIX_SNAPSHOT')) {
           snapshotId = args[0]; result = { result: { value: handoff ? { handoff: true } : { content: 'Two invoices', title: 'Invoices', elements: [{ ref: 'r1', role: 'link', name: 'Original invoice' }] } } };
+        } else if (packet.params.functionDeclaration.includes('MATRIX_INPUT_GUARD')) {
+          result = { result: { value: handoff ? { ok: false, reason: 'owner' } : { ok: true, width: 1280, height: 800 } } };
         } else result = { result: { value: { ok: true, href: fixture + '/original.pdf', observation: snapshotId } } };
       }
       const shouldDownload = downloads && downloadPath && packet.method === 'Runtime.callFunctionOn' && packet.params.arguments[2]?.value === 'click';
@@ -105,6 +109,7 @@ export function chrome() {
     setBrowserContexts(...ids: string[]) { browserContextIds = ids; },
     setTargetContext(id?: string) { targetContextId = id; },
     emitRelatedOnAutoAttach(params: Record<string, unknown>) { nextAutoAttachment = params; },
+    setScreenshot(value: unknown) { screenshot = value; },
     setUrl(value: string) { url = value; }, setHandoff(value: boolean) { handoff = value; }, skip(value: string) { skip = value; }, enableDownloads() { downloads = true; return original; },
     closeTarget(id: string) { missing.add(id); }, failLookup(error?: { code: number; message: string }) { lookupError = error; }, failNavigation() { navigationError = true; }, failCursor(error?: { code: number; message: string }) { missingCursor = true; if (error) cursorError = error; }, failCursorRecovery() { recoveryError = true; }, disconnect() { socket.close(); } };
 }
