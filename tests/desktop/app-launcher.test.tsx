@@ -60,6 +60,23 @@ describe("AppLauncher", () => {
     ]));
   });
 
+  it("shows a shared app awaiting an owner check without opening an app tab", async () => {
+    const target = {
+      scopeId: "10000000-0000-4000-8000-000000000001", runtimeId: "runtime_owner",
+      organizationId: "org_team", authorityGeneration: 1, appId: "strategy-brief", name: "Strategy Brief",
+      catalogId: "30000000-0000-4000-8000-000000000001", readinessId: "40000000-0000-4000-8000-000000000001",
+      registrationIncarnation: "a".repeat(64), buildId: "b".repeat(64), shareRevision: "2",
+      owner: { actorId: "user_owner", displayName: "Owner" }, availability: "needs_recheck",
+    };
+    useConnection.setState({ userId: "user_member", organizationId: "org_team", organizationStatus: "member" });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [target] })));
+    render(<AppLauncher presentation="launchpad" />);
+    const tile = await screen.findByRole("button", { name: /Strategy Brief.*Owner check needed/ });
+    expect(tile.textContent).toContain("Owner check needed");
+    fireEvent.click(tile);
+    expect(useTabs.getState().tabs).toEqual([]);
+  });
+
   it("shows the owner's name and authenticated platform icon for an organization app", async () => {
     const scopeId = "10000000-0000-4000-8000-000000000001";
     const iconUrl = `/api/collaboration/shared-apps/${scopeId}/icon?v=${"c".repeat(64)}`;

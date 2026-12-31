@@ -173,7 +173,7 @@ describe("renderer opener", () => {
     usePendingSharedAppLink.getState().set({ scopeId: SCOPE });
     render(<SharedAppDeepLinkOpener />);
     await waitFor(() => expect(useTabs.getState().tabs).toEqual(expect.arrayContaining([expect.objectContaining({ sharedAppTarget: target })])));
-    expect(get.mock.calls).toEqual([[`/api/collaboration/shared-apps/${SCOPE}?fields=display`]]);
+    expect(get.mock.calls).toEqual([[`/api/collaboration/shared-apps/${SCOPE}?fields=display-status`]]);
     expect(usePendingSharedAppLink.getState().link).toBeNull();
     expect(toastError).not.toHaveBeenCalled();
   });

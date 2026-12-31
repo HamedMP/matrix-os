@@ -267,8 +267,8 @@ export class CollaborationDirectoryOutbox {
               .limit(1).as("organization_grant_id"),
           (eb) => eb.selectFrom("collaboration_app_bindings as app_binding").select("app_binding.scope_id")
               .whereRef("app_binding.scope_id", "=", "outbox.scope_id")
-              .where("app_binding.state", "=", "active")
-              .limit(1).as("active_app_scope_id"),
+              .where("app_binding.state", "in", ["active", "needs_recheck"])
+              .limit(1).as("live_app_scope_id"),
         ])
         .where("outbox.authority_runtime_id", "=", this.options.runtimeId)
         .where("outbox.delivered_at", "is", null)
@@ -341,7 +341,8 @@ export class CollaborationDirectoryOutbox {
               ? row.app_binding_state
               : "needs_recheck" as const
           : null;
-        const currentMembershipApp = row.resource_kind === "app" && Boolean(row.active_app_scope_id) && !parentScopeId;
+        const currentMembershipApp = row.resource_kind === "app" && Boolean(row.live_app_scope_id)
+          && row.lifecycle === "shared" && Boolean(row.organization_id) && !parentScopeId;
         // A project Chat's route event carries no recipients; member grants live on the project.
         if (!parentScopeId && (row.discovery_state === "invited" || row.discovery_state === "accepted")) {
           recipientEntries = await withPendingMemberGrants(trx, row.scope_id, recipientEntries, row.discovery_state, now);
