@@ -7,8 +7,8 @@ the host publishes a fresh `MATRIX_CI_POOL_HEARTBEAT` with an idle slot;
 otherwise jobs run on GitHub-hosted runners. A freed slot takes the next queued
 pool job at once, so an idle slot means the pool has no backlog. A runner still
 waiting after 30 minutes (`IDLE_RECYCLE_SECONDS`) is deregistered and
-restarted, so idle time never eats into a job's 2-hour limit. Four unit shards, Pattern Scan
-and both E2E lanes share the admission decision. Seven jobs can queue within
+restarted, so idle time never eats into a job's 2-hour limit. Eight unit shards, Pattern Scan
+and both E2E lanes share the admission decision. Eleven jobs can queue within
 the four slots; GitHub starts each as a slot becomes free.
 
 The image preinstalls ripgrep, Chromium/Electron system libraries, fonts and

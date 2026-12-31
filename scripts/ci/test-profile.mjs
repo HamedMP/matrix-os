@@ -98,14 +98,19 @@ export async function writeProfile(output, manifest) {
 async function main(args) {
   let root = process.cwd();
   let output = path.resolve("scripts/ci/test-durations.json");
+  let minMs = 0;
   const inputs = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === "--root" || arg === "--output") {
+    if (arg === "--root" || arg === "--output" || arg === "--min-ms") {
       const value = args[++index];
       if (!value || value.startsWith("--")) throw new Error("missing option value");
       if (arg === "--root") root = path.resolve(value);
-      else output = path.resolve(value);
+      else if (arg === "--output") output = path.resolve(value);
+      else {
+        if (!/^\d{1,7}$/.test(value)) throw new Error("invalid minimum duration");
+        minMs = Number(value);
+      }
     } else if (arg.startsWith("-")) throw new Error("unknown option");
     else inputs.push(arg);
   }
@@ -132,7 +137,9 @@ async function main(args) {
     } finally { await handle.close(); }
   }
   const profile = profileReports(reports, root);
-  await writeProfile(output, profile.manifest);
+  // The sequencer treats unlisted files as fast, so CI's manifest needs only the slow ones.
+  const durationsMs = Object.fromEntries(Object.entries(profile.manifest.durationsMs).filter(([, value]) => value >= minMs));
+  await writeProfile(output, { ...profile.manifest, durationsMs });
   process.stdout.write(`${JSON.stringify(profile.summary)}\n`);
 }
 

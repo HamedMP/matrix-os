@@ -125,7 +125,9 @@ describe("opt-in unsharded profile scheduling", () => {
     vi.stubEnv("MATRIX_TEST_PROFILE_SORT", "1");
     vi.stubEnv("CI", "true");
     const { directory, collected } = await profiledSequencer();
-    const expected = balanceTestFiles(collected, 3, durations, directory);
+    // Shards count per-file import cost, and cost unlisted files as import only.
+    const withOverhead = Object.fromEntries(Object.entries(durations).map(([name, duration]) => [name, duration + 1100]));
+    const expected = balanceTestFiles(collected, 3, withOverhead, directory, 1100);
     const selected = await Promise.all(expected.map(async (bucket, index) => {
       const seq = new DurationSequencer({ config: { root: directory, shard: { index: index + 1, count: 3 } } } as Vitest);
       const shard = await seq.shard([...collected].reverse());
@@ -135,6 +137,22 @@ describe("opt-in unsharded profile scheduling", () => {
     }));
     expect(selected.flat()).toHaveLength(collected.length);
     expect(new Set(selected.flat())).toEqual(new Set(collected));
+  });
+});
+
+describe("per-file import cost", () => {
+  it("spreads thousands of fast files evenly instead of packing them beside one slow file", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "matrix-test-sequencer-"));
+    profileRoots.push(directory);
+    await mkdir(path.join(directory, "scripts/ci"), { recursive: true });
+    await writeFile(path.join(directory, "scripts/ci/test-durations.json"), JSON.stringify({ version: 1, durationsMs: { "tests/slow.test.ts": 110_000 } }));
+    const at = (name: string) => ({ ...spec(name), moduleId: path.join(directory, name) }) as TestSpecification;
+    const collected = [at("tests/slow.test.ts"), ...Array.from({ length: 299 }, (_, i) => at(`tests/fast-${i}.test.ts`))];
+    const shards = await Promise.all([1, 2].map(index =>
+      new DurationSequencer({ config: { root: directory, shard: { index, count: 2 } } } as Vitest).shard(collected)));
+    expect(new Set(shards.flat())).toEqual(new Set(collected));
+    const minutes = shards.map(shard => shard.reduce((sum, file) => sum + 1100 + (file === collected[0] ? 110_000 : 0), 0));
+    expect(Math.abs(minutes[0] - minutes[1])).toBeLessThanOrEqual(1100);
   });
 });
 
