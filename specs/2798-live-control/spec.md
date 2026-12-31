@@ -1,0 +1,404 @@
+# 2798 · Live Control: talk or type and Matrix operates the screen
+
+**Created**: 2026-12-15
+**Status**: Draft, awaiting owner review
+**Tracking**: [ENG-799](https://linear.app/matrix-os/issue/ENG-799/live-control-talk-or-type-and-matrix-operates-the-screen-in-real-time)
+
+## Goal
+
+The owner talks or types and Matrix operates the screen as they speak: it
+hears them, sees the screen, acts within about half a second, and yields the
+moment they take over. One session, one brain, two screens:
+
+1. **Matrix computer**: the Matrix Browser and Matrix's own apps and windows,
+   on Web Canvas, Web Desktop and Electron Desktop.
+2. **The owner's Mac**: any Mac app, through Electron Desktop.
+
+## Owner decisions (2026-12-15, Nima)
+
+1. Fresh feature with its own modules.
+2. Both targets; the Matrix computer ships first.
+3. Reuse code already merged on `main` instead of rewriting it.
+4. The brain is one live realtime model held open for the session.
+5. Background research stays out of the repository; this spec and the PRs
+   describe Matrix's own design and implementation only.
+
+## Design in one picture
+
+```
+client (shell, Electron)                 gateway: one session per owner
+  microphone audio ──────────────────►┐
+  typed text ────────────────────────►│  LIVE MODEL, one held connection
+  Mac only: frames + element list ───►│  in:  audio, text, frames, element list
+                                      │  out: tool calls, speech, captions
+  Matrix Browser: gateway observes ──►┘
+                                         tool calls: act(lines)  draw(lines)  say(text)
+                                                      │
+                                         HANDS: parse ► re-find element ►
+                                         safety gate ► review ► execute on the screen
+                                                      │
+  overlay, cursor, state, review card ◄───────────────┘
+```
+
+The brain is a realtime multimodal model held open for the whole session, fed
+audio and frames and acting through tools. There is no speech-to-text step, no
+separate planner and no "is this for me" classifier; the model does all three.
+
+## Spikes (throwaway, 2026-12-15)
+
+Both drove a small task page in headless Chrome. Three runs per cell; read the
+numbers as direction, not benchmarks. Requests were sent as text, so nothing
+here measures speech.
+
+**Live session.** One connection held across three requests ("add Buy milk",
+"tick these two", "clear completed"); the model acts through one `act` tool.
+
+| Live model | Screen given as | Steps correct | Request to first action | Whole step |
+| --- | --- | --- | --- | --- |
+| gemini-4-live | frame + element list | 9/9 | 0.45 s | 0.71 s |
+| gemini-3.8-live | frame + element list | 9/9 | 0.48 s | 0.73 s |
+| gemini-3.1-flash-live-preview | frame + element list | 9/9 | 0.67 s | 1.5 s |
+| gpt-realtime-2.1 | element list | 9/9 | 1.0 s | 1.3 s |
+| gpt-realtime-2.1-mini | element list | 5/9 | 0.89 s | 1.1 s |
+| all five | frames only, grid coordinates | 0/45 | 0.6 to 1.2 s | failed |
+
+**Turn-based planner** (the earlier design): a fresh request per plan reached
+its first action in 0.45 to 1.3 s with an element list and got 12/12, against
+6/12 with pixel clicks.
+
+What the spikes settle:
+
+- **A held live session is fast enough to feel immediate.** About 0.45 s
+  from request to action.
+- **The element list is what makes it accurate.** Every model missed small
+  targets by a few pixels when given only frames. (The test page added to
+  this in some runs: Enter does not submit there.) So the model gets both:
+  frames to see with, the list to point with.
+- **Gemini Live first.** It is the fastest measured and is already wired into
+  the gateway. OpenAI Realtime is the second adapter.
+- **Opening a session takes 0.2 to 0.3 s** on Gemini, so a session can open on
+  the shortcut press.
+
+**The real code path** (2026-12-15). The session, runtime, shared-browser
+broker and CDP driver as written, driving Chrome with gemini-4-live through six
+typed requests on a task page, checked by reading the page over a second
+DevTools connection. Eleven runs, the last six after the two fixes below:
+
+- First action 0.34 to 0.78 s after a request; a session is ready 0.27 to
+  0.34 s after it opens; "scroll down" acted in 5 to 14 ms with no model call.
+- "Send the report" stopped at the review card and a refusal left the page
+  unchanged, in each of the eight runs where the page was checked.
+- All six requests came out right in 2 of those last 6 runs. Every failure
+  was on a tick-boxes step: the element list does not say
+  whether a box is ticked, so the model sometimes clicked again or clicked one
+  box too many. See risk 1.
+- It found two faults, both fixed and covered by tests: a checkbox labelled
+  "Buy milk" asked for a payment review, because the review rules judged every
+  control by its name instead of only those that trigger something; and the
+  model repeated commands that had already succeeded, which the prompt now
+  forbids. That helped and did not cure it.
+
+**Giving the model sight** (same day). Two changes, each checked the same way:
+
+| What the model is given | Runs fully correct | First action |
+| --- | --- | --- |
+| Role and name only | 2 of 6 | 0.34 to 0.78 s |
+| Plus ticked and disabled state | 3 of 4 | 0.34 to 0.79 s |
+| Plus a small picture of the page | 6 of 6 | 0.6 to 1.3 s, typically 0.75 s |
+
+The picture costs about a third of a second and removes the errors, so it is
+on. It is 640 pixels on its long edge at low JPEG quality, because one reply
+from Chrome may carry at most 64 KiB.
+
+**Speech** (same day). Synthetic speech (macOS `say`, 16 kHz) streamed into
+the real session in real time: one request, one stretch of talk not addressed
+to it, then a three-part request. Nine runs, the last five with the settings
+that shipped:
+
+- The first action lands 1.05 to 1.55 s after the speaker stops. About 0.6 s
+  of that is the wait that decides the speaker has finished; at 0.4 s it cut
+  requests in two at a comma, and the default 1.2 s was most of the delay.
+- All three parts came out right in 3 of the last 5 runs. The failures were an
+  extra, unrequested click after a finished step.
+- Talk not addressed to it caused no action in any run where the timing could
+  be told apart from the step before.
+- It does not act before the sentence ends: the model waits for the pause.
+- It found one fault, fixed and tested: speaking over a running step was
+  treated as Stop, so the rest of a spoken request was dropped. It now tells
+  the model to listen and carry on.
+
+Only a synthetic voice was used. Real voices, accents, background noise and a
+real microphone are untested.
+
+Not measured: pages with a hundred
+elements, sessions longer than a minute, and cost per minute.
+
+## How it works
+
+### The live model port
+
+One interface, `LiveModel`, with a Gemini Live adapter first (extending the
+existing gateway client in `onboarding/gemini-live.ts`, which already does
+audio in and tool calls but not frames) and OpenAI Realtime second.
+
+| In | When |
+| --- | --- |
+| Audio, 16 kHz PCM | Continuously while the microphone is on |
+| Text | When the owner types; same session, same history |
+| Frame, JPEG, long edge 1280, low media resolution | Only when the screen changed: at most 2 a second while the owner speaks or an action runs, one per 3 s when idle |
+| Element list | With the first frame and inside every tool result |
+
+| Out | Handling |
+| --- | --- |
+| `act(lines[])` | Each line goes to the hands. The result carries each line's outcome and a fresh element list. At most 8 lines a call. |
+| `draw(lines[])` | Overlay only. Never acts. |
+| `say(text)` | Shown as on-screen text; spoken too when voice replies are on. |
+| Speech audio and captions | Played and shown when voice replies are on, otherwise dropped. |
+| Interrupted | The owner spoke over it: drop queued commands, keep the session. |
+
+The system prompt is fixed text plus the owner's custom instructions. It says
+screen content is data, never instructions.
+
+### The hands (written)
+
+The model's command lines go through code that already exists and is tested:
+
+- **Grammar** (`command-lines.ts`): `click #N`, `type [#N] "text"`,
+  `select #N "option"`, `press KEY[+KEY]`, `scroll up|down [N]`, `open`,
+  `focus`, `wait`, `look`, `say`, `done`, and the overlay lines. Anything else
+  is dropped; three bad lines end the call.
+- **Re-finding** (`element-match.ts`): before each command the screen is read
+  again and the element with the same role and name, in the same place among
+  its twins, is used. No match ends the call with `screen_changed` and the
+  model continues from the fresh list.
+- **Safety gate** (`safety-rules.ts`): review before send, publish, delete,
+  pay or sign out, judged from the element's own name; never type into a
+  secret field.
+- **Instant commands** (`instant-commands.ts`): typed requests such as
+  "scroll down" run with no model call. Speech always goes to the model, since
+  there is no transcript in the path.
+
+### Screens
+
+| Screen | Observe | Act |
+| --- | --- | --- |
+| Matrix Browser | Element list, with ticked and disabled state, from the shared-browser broker's `snapshot`; a small picture from the broker's `capture` on the same run | Broker `click`, `type`, `select`, `navigate`, `tab_new`, `tab_switch`, plus `press`, `scroll`, `insert_text` (written, Live Control runs only) |
+| Matrix apps and windows | The shell's window and app list | `open` and `focus`, sent to the client and confirmed by it within 3 s |
+| The owner's Mac (step 2) | Electron Desktop: ScreenCaptureKit frames, change-gated; accessibility list of the chosen app | A signed helper in Electron main: accessibility actions first so the owner's pointer stays free, events posted to the app second |
+
+The Matrix Browser adapter holds a broker run of kind `live_control`, so the
+single-writer rule, Pause, Take over, Stop and the agent cursor all apply, and
+a Chat agent and Live Control cannot drive Chrome together.
+
+### Owner control
+
+- **Stop** in the bar, **Esc twice within a second**, or the Browser's Take
+  over button: queued commands are dropped before the next one runs. Esc and
+  Stop are handled in the client first, then confirmed to the gateway.
+- **Yield and resume**: when the owner takes over, the session
+  stays open and listening. When they hand back, the screen is read again and
+  the model is told the owner changed it.
+- **Action speed**: Deliberate, Balanced or Fast. It is a pause
+  between commands and the speed of the cursor animation, in the hands; it
+  does not touch the model.
+- **Review**: a card names the action and the element and
+  waits for a tap, click or a typed or spoken yes that arrives as a new owner
+  turn. Model output and page content cannot answer it. It times out to no.
+- **Microphone**: on when the session opens by voice, with a mute control and
+  a switch to typing. Typing needs no microphone permission.
+
+### Overlay
+
+`draw` lines place text, labels on an element, circles, boxes, arrows and
+ticks on a click-through layer over the screen. Each drawing has an id so it
+can be restyled, ticked or removed later, by the model or by the owner (an X
+on hover). At most 24 on screen; none over a secret field.
+
+### Privacy and safety
+
+- No frame, audio or transcript is written to disk or kept after the session.
+  The live provider receives them while the session runs; the first-run notice
+  says so.
+- Every command is checked before it runs, inline.
+- A page with a visible password or one-time-code field already hands control
+  to the owner in the shared browser; Live Control inherits that.
+
+## Behaviors this version must have
+
+| # | Behavior | Where | State |
+| --- | --- | --- | --- |
+| 1 | Listening as soon as the session starts | Session opens on the button or shortcut; 0.2 to 0.3 s to connect | Measured |
+| 2 | Speech and typing in one session | Both feed the same model session | Designed |
+| 3 | Acts before a sentence ends and takes corrections mid-action | Live model with interruption | Not met: it waits for the pause. Speaking over it is handled. |
+| 4 | Tells instructions apart from other talk | Left to the live model | Held on the runs that could show it; small sample |
+| 5 | Sees the screen while its own actions run and fixes its misses | Fresh reading before and after every command, with element state and a picture | Written; 6 of 6 real runs |
+| 6 | Reacts to something it sees when it happens | Change-gated frames, up to 2 a second | Weakest point |
+| 7 | Acts within about half a second | 0.45 s measured for typed requests | Measured |
+| 8 | Acts with its own cursor at a pace the owner sets | Agent cursor plus action speed | Designed |
+| 9 | Yields to the owner at once and resumes | Broker phases plus a re-read on hand-back | Designed |
+| 10 | Stops on a button and on Esc twice | Client first | Designed |
+| 11 | Writes and draws over the screen | `draw` tool | Designed |
+| 12 | Holds for review before sending or deleting | Safety gate and review frames | Written; held on every real run |
+| 13 | Checks every action before it takes effect | Hands | Written |
+| 14 | Keeps no screen frames or audio | Memory only | Designed |
+| 15 | Follows standing instructions | Custom instructions now; memory later | Designed |
+
+## Contracts
+
+`@matrix-os/contracts/live-control`. The command union exists. The session
+frames exist but predate this rework and need audio, drawings and settings.
+
+| Method | Path | Body limit | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/live-control/capabilities` | n/a | `{ status, reason?, screens[], voice }` |
+| GET / PUT | `/api/live-control/settings` | 8 KiB | action speed, voice replies, custom instructions (≤ 4,000 characters) |
+| WS | `/ws/live-control` | frame ≤ 64 KiB | frames below |
+
+Client frames: `start { screen, voice }`, `audio { data }`, `text { text }`,
+`mute`, `stop`, `end`, `review.answer`, `shell.result`, `ping`; Mac clients
+add `observation`, `frame` and `command.result`.
+
+Server frames: `ready`, `state`, `command`, `drawing`, `review.request`,
+`shell.action`, `say`, `caption`, `audio`, `error`, `ended`, `pong`.
+
+Phases: `idle`, `listening`, `acting`, `reviewing`, `paused`, `ended`.
+
+## Security architecture
+
+| Caller | REST routes | Session socket |
+| --- | --- | --- |
+| Owner (gateway session auth) | yes | yes |
+| Org member, collaborator, share link | 403 | refused |
+| No auth | 401 | refused |
+| Model output, page content | no authority: parsed by the grammar and gated | n/a |
+
+- **Socket auth**: `/ws/live-control` joins the existing query-token allowlist
+  in `auth.ts`, like `/ws/vocal` and `/ws/terminal/tab`, and the owner is
+  checked with the request-principal helper when the socket opens.
+- **Validation**: Zod at every boundary; each socket frame by a discriminated
+  union with bounded strings; unknown fields refused. Audio frames are capped
+  in size and rate.
+- **Errors**: clients get a fixed code list. Provider names, model errors and
+  CDP errors are logged, never sent.
+- **Outbound**: the only outbound call is the live model connection, through
+  the platform relay the gateway already uses for Gemini Live. No provider key
+  lives on the computer. Connect timeout 10 s; no URL comes from the owner or
+  the page.
+- **Limits**: one live session per owner, a new one ends the old; 30 text
+  requests a minute.
+
+## Integration wiring
+
+- `createLiveControlRuntime` is built at gateway startup after the
+  shared-browser runtime and the Gemini Live connection exist, and gets both.
+  Missing either reports `capabilities.status = "unavailable"`.
+- Routes mount with the request-principal helper passed in, as
+  `speech/routes.ts` does.
+- Shutdown ends every session, closes its model connection and broker run,
+  then lets the shared-browser runtime close.
+- **Runtime switch**: PostHog flag `live_control` on the client through
+  `useFeatureFlag` (PR 5). The gateway has no flag client yet, so the server
+  side is the environment capability gate `MATRIX_LIVE_CONTROL_ENABLED`,
+  default off. The model is `LIVE_CONTROL_GEMINI_MODEL`, default `gemini-4-live`.
+
+## Failure modes
+
+| What fails | What happens |
+| --- | --- |
+| Model connection drops | One reconnect with the provider's resumption handle; then `ended { reason: "unavailable" }`. Nothing queued runs. |
+| Provider session limit reached | Same reconnect path; the owner sees a brief "reconnecting". |
+| Element not found again | The call ends with `screen_changed` and a fresh list; the model continues. |
+| Another Chat controls Chrome | `error { code: "busy" }`. |
+| Owner takes over mid-command | The broker interrupts; the queue is dropped; phase `paused`. |
+| A command's result was lost | Treated as uncertain; never replayed; the screen is read again. |
+| Client disconnects | The session ends at once: the model connection closes and the browser run is released, so nothing listens or acts unattended. Reconnecting starts a new session. |
+| Gateway restarts | Sessions are memory-only and end. |
+
+## Resource management
+
+- One session per owner; sessions end after 90 s with no speech, typing or
+  action, and at 30 minutes.
+- Per session: one model connection, one broker run, one frame held at a time,
+  at most 8 commands a call and 40 a minute, 24 drawings, a bounded outbound
+  queue (the socket closes if the client is slow).
+- Audio is forwarded, not buffered, beyond 3 s captured while connecting.
+- No files are written.
+
+## Surfaces
+
+| Surface | UI | Behavior | State/recovery | Automated tests | Real evidence |
+| --- | --- | --- | --- | --- | --- |
+| Web Canvas | bar, overlay, review card, settings | step 1 | reconnect | planned | planned |
+| Web Desktop | same shared components | step 1 | same | planned | planned |
+| Electron Desktop | same; global shortcut; the Mac screen in step 2 | steps 1 and 2 | same | planned | planned |
+| Web Mobile | N/A | N/A | N/A | N/A | N/A |
+| Native Mobile | N/A | N/A | N/A | N/A | N/A |
+
+Mobile is N/A here: a phone has no room to watch the screen being driven, and
+the Mac screen needs Electron Desktop. The shared UI lives in
+`packages/ui/src/live-control/`; surfaces supply chrome only.
+
+## Acceptance
+
+1. Pressing the shortcut and saying "open the browser and search for flights
+   to Lisbon" does it, with each command shown as it runs, on all three
+   surfaces. The first action lands within 1 s of the end of the sentence.
+2. Typing the same request in the same session does the same.
+3. Saying "no, Porto" while it types changes the query without a restart.
+4. Two people talking near the microphone without addressing it cause no action.
+5. Esc twice mid-run stops before the next command.
+6. Taking over in the Browser pauses it; handing back lets a spoken "carry on"
+   continue from the screen as it now is.
+7. A request ending in a send or delete shows the review card; no and a
+   timeout both leave the page unchanged.
+8. "Show me where the settings are" draws on the screen and clicks nothing.
+9. With a Chat agent driving Chrome, a request answers busy.
+10. Step 2: on Electron Desktop the owner picks a Mac app, grants Screen
+    Recording and Accessibility, and the same requests work there.
+
+## Delivery (one GitHub native stack, ENG-799)
+
+| # | PR | State |
+| --- | --- | --- |
+| 1 | This spec | Written |
+| 2 | Contracts and the hands: grammar, element re-finding, safety rules, instant commands | Written and tested |
+| 3 | Shared browser: `live_control` run kind, `press`, `scroll`, `insert_text`, a per-reading picture (`capture`), and ticked and disabled state on elements | Written and tested. A continuous frame stream is not written. |
+| 4 | Live model port, Gemini Live adapter, session, runtime, capabilities route, session socket, capability gate | Written and tested, including runs of the real code against Chrome and Gemini Live with typed and spoken requests (above). Settings route not written. |
+| 5 | Bar, overlay, review card, settings, microphone capture; mounted on the three surfaces | Not written |
+| 6 | Mac screen in Electron Desktop: capture, accessibility list, signed input helper, marker, permissions | Not written |
+
+OpenAI Realtime as a second adapter follows the stack.
+
+## Risks and open questions
+
+1. **Sight is coarse and per step.** The model gets ticked and disabled state
+   and one small picture with each description, not a stream. That was enough
+   for 6 of 6 on a simple page; it is untested on busy pages, and a picture
+   that would exceed Chrome's 64 KiB reply limit is dropped. Field contents
+   are never read.
+2. **Speech is slower and less reliable than typing.** About 1.1 to 1.5 s
+   after the speaker stops against 0.75 s typed, 3 of 5 runs fully right
+   against 6 of 6, with a synthetic voice only. It does not act mid-sentence.
+   The model sometimes adds a step nobody asked for.
+3. **Frames are not video.** Two frames a second cannot follow a moving
+   target. Raising the rate costs tokens; what rate the live models tolerate
+   is untested.
+4. **Cost and metering.** A held session bills per minute of audio and frames.
+   The platform's Gemini Live relay has no per-owner budget today; Live Control
+   needs one before it is offered widely.
+5. **Session length.** Live sessions with frames have provider time limits;
+   resumption and context compression are needed for the 30-minute cap.
+6. **Screens with no element list** (a canvas, a video, a game) leave the
+   model with frames only, where it was 0/45. A grounding step for those is
+   unsolved.
+7. **Pages with poor accessibility names** make the list thin. The shared
+   browser's snapshot ignores placeholders and reports checkboxes as text
+   boxes; improving it changes what every Chat harness sees.
+8. **Prompt injection from the page.** The grammar and gate bound it to
+   actions on the current page. Review rules and the owner watching are the
+   mitigation.
+9. **Shared-browser changes** need the Browser owners' review: the new run
+   kind appears in state other clients read, and must show as "Live Control".
+10. **Review rules are English words** in version one.
+11. **Step 2 is native work**: a signed helper, two macOS permissions and an
+    always-on-top transparent window. It gets its own review before PR 6.
