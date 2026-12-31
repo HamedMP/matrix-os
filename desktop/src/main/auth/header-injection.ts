@@ -340,7 +340,7 @@ export function installGatewayCors(
       responseHeaders["Access-Control-Allow-Methods"] = ["GET, POST, PATCH, PUT, DELETE, OPTIONS"];
       responseHeaders["Access-Control-Allow-Headers"] = [
         [
-          "Authorization, Content-Type, x-runtime-slot, X-Matrix-Filename, X-Conversations-Token, X-Matrix-Chat-Metadata, X-Matrix-Chat-Import-Source, X-Matrix-Chat-Protocol, Last-Event-ID",
+          "Authorization, Content-Type, If-Match, x-runtime-slot, X-Matrix-Filename, X-Conversations-Token, X-Matrix-Chat-Metadata, X-Matrix-Chat-Import-Source, X-Matrix-Chat-Protocol, Last-Event-ID",
           DESKTOP_REQUEST_SESSION_HEADER,
           ...COLLABORATION_REQUEST_HEADERS,
         ].join(", "),

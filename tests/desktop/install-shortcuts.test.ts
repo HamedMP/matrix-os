@@ -383,6 +383,30 @@ describe("installShortcuts", () => {
       expect(run).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["linux", "win32"] as const)("reports both phases of a saved Ctrl+G talk shortcut on %s unless the Terminal claims it", async (platform) => {
+      const { app, main, installed, run, release } = await setup({ platform });
+      const contents = main!.webContents;
+      app.create(main!);
+      app.createContents(contents);
+      await installed.service.set({ version: 1, overrides: { "voice.talk": ["Ctrl+G"] } });
+      const down = { ...CTRL_TAB, key: "g", code: "KeyG" };
+      const up = { ...down, type: "keyUp" };
+
+      installed.service.setTerminalClaims(contents, ["Ctrl+G"]);
+      expect(press(contents, down)).not.toHaveBeenCalled();
+      expect(press(contents, up)).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+
+      installed.service.setTerminalClaims(contents, ["Ctrl+H"]);
+      expect(press(contents, down)).toHaveBeenCalledOnce();
+      expect(press(contents, { ...down, isAutoRepeat: true })).toHaveBeenCalledOnce();
+      expect(run).toHaveBeenCalledExactlyOnceWith("voice.talk");
+      expect(release).not.toHaveBeenCalled();
+      expect(press(contents, up)).toHaveBeenCalledOnce();
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    });
+
     it("does not report the release of a key that is not a hold", async () => {
       const { app, release } = await setup();
       const contents = fakeContents();

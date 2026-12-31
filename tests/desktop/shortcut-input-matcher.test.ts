@@ -333,15 +333,22 @@ describe("hold-to-talk key-up (Studio v2 voice)", () => {
     expect(runUp).toHaveBeenCalledWith("voice.talk");
   });
 
-  it("reports a rebound dictation key's release on other platforms", () => {
+  it.each([
+    ["Ctrl+E", false],
+    ["Ctrl+Alt+E", true],
+  ] as const)("reports both phases of the %s dictation binding on Windows and Linux", (binding, alt) => {
     const run = vi.fn();
     const runUp = vi.fn();
-    const effective = { ...OTHER_DEFAULTS, "voice.dictate": ["Ctrl+Alt+E"] };
+    const effective = { ...OTHER_DEFAULTS, "voice.dictate": [binding] };
     const matcher = createShortcutInputMatcher({ effective: () => effective, platform: "other", isRecording: () => false, isAvailable: () => true, isClaimed: () => false, run, runUp });
-    matcher({ preventDefault: vi.fn() }, input({ key: "e", code: "KeyE", control: true, alt: true }), DEFAULT_SOURCE);
-    expect(run).toHaveBeenCalledWith("voice.dictate");
-    matcher({ preventDefault: vi.fn() }, input({ key: "e", code: "KeyE", control: true, alt: true, type: "keyUp" }), DEFAULT_SOURCE);
-    expect(runUp).toHaveBeenCalledWith("voice.dictate");
+    const preventDefault = vi.fn();
+    const dictate = { key: "e", code: "KeyE", control: true, alt };
+    matcher({ preventDefault }, input(dictate), DEFAULT_SOURCE);
+    expect(run).toHaveBeenCalledExactlyOnceWith("voice.dictate");
+    expect(runUp).not.toHaveBeenCalled();
+    matcher({ preventDefault }, input({ ...dictate, type: "keyUp" }), DEFAULT_SOURCE);
+    expect(runUp).toHaveBeenCalledExactlyOnceWith("voice.dictate");
+    expect(preventDefault).toHaveBeenCalledTimes(2);
   });
 
   it("leaves Cmd+E to the page while dictation is unbound", () => {
