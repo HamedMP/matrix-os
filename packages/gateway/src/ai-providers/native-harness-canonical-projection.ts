@@ -3,6 +3,8 @@ import { projectOpenClawNativeCatalog } from "./openclaw-native-catalog.js";
 import { AiNativeHarnessCatalogSchema, ProviderAccessSourceSchema, type AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import type { GenericHarnessModelCatalog, GenericHarnessModelCatalogReader } from "./generic-harness-model-catalog.js";
 import type { AgentRuntimeSource } from "../agent-config/service.js";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
+import { antigravityAccessSource, projectAntigravityNativeCatalog } from "./antigravity-native-catalog.js";
 
 type Catalog = NonNullable<AiProviderSnapshotV3["nativeHarnessCatalog"]>;
 const unknownObservation = { state: "unknown" as const, checkedAt: null, staleAfter: null };
@@ -30,9 +32,9 @@ export type CanonicalNativeHarnessCatalogReader = ((refresh: boolean, scope?: Na
   & { renewStale: (catalog: Catalog, scope: NativeObservationReadScope) => Promise<Catalog> };
 
 export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarnessModelCatalogReader,
-  options: { hermesRuntimeSource?: AgentRuntimeSource; openclawRuntimeSource?: AgentRuntimeSource; now?: () => Date } = {},
+  options: { hermesRuntimeSource?: AgentRuntimeSource; openclawRuntimeSource?: AgentRuntimeSource; antigravityProbe?: AntigravityCliProbe; now?: () => Date } = {},
 ): CanonicalNativeHarnessCatalogReader {
-  let pending: { coding: Promise<Catalog>; hermes: Promise<Catalog>; openclaw: Promise<Catalog> } | null = null;
+  let pending: { coding: Promise<Catalog>; hermes: Promise<Catalog>; openclaw: Promise<Catalog>; antigravity: Promise<Catalog> } | null = null;
   const now = options.now ?? (() => new Date());
   const renewStale = async (catalog: Catalog, scope: NativeObservationReadScope): Promise<Catalog> => {
     scope.signal?.throwIfAborted();
@@ -105,9 +107,14 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
       }).then(snapshot => projectOpenClawNativeCatalog(snapshot, (options.now ?? (() => new Date()))()))
         .catch((error: unknown): Catalog => { console.warn("[ai-providers] OpenClaw native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" }); return { profiles: [], failures: ["openclaw"] }; })
         : Promise.resolve<Catalog>({ profiles: [], failures: [] });
-      const attempt = { coding, hermes, openclaw };
+      // Its own lane: a slow or failed agy cannot erase the Pi/OpenCode catalog.
+      const antigravity = options.antigravityProbe ? Promise.resolve().then(() => options.antigravityProbe!({ refresh }))
+        .then(projectAntigravityNativeCatalog)
+        .catch((error: unknown): Catalog => { console.warn("[ai-providers] Antigravity native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" }); return { profiles: [], failures: ["antigravity"] }; })
+        : Promise.resolve<Catalog>({ profiles: [], failures: [] });
+      const attempt = { coding, hermes, openclaw, antigravity };
       pending = attempt;
-      void Promise.allSettled([coding, hermes, openclaw]).then(() => { if (pending === attempt) pending = null; });
+      void Promise.allSettled([coding, hermes, openclaw, antigravity]).then(() => { if (pending === attempt) pending = null; });
     }
     const bounded = async (attempt: Promise<Catalog>, failures: Catalog["failures"]): Promise<Catalog> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -122,12 +129,15 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
         })]);
       } finally { if (timer) clearTimeout(timer); if (onAbort) scope.signal?.removeEventListener("abort", onAbort); }
     };
-    const [coding, hermes, openclaw] = await Promise.all([bounded(pending.coding, ["pi", "opencode"]), bounded(pending.hermes, ["hermes"]), bounded(pending.openclaw, ["openclaw"])]);
+    const [coding, hermes, openclaw, antigravity] = await Promise.all([bounded(pending.coding, ["pi", "opencode"]), bounded(pending.hermes, ["hermes"]), bounded(pending.openclaw, ["openclaw"]), bounded(pending.antigravity, ["antigravity"])]);
     const hasRoom = coding.profiles.length + hermes.profiles.length <= 48;
     const profiles = [...coding.profiles, ...(hasRoom ? hermes.profiles : [])];
     const openclawHasRoom = profiles.length + openclaw.profiles.length <= 48;
-    const catalog = AiNativeHarnessCatalogSchema.parse({ profiles: [...profiles, ...(openclawHasRoom ? openclaw.profiles : [])],
-      failures: [...coding.failures, ...(hasRoom ? hermes.failures : ["hermes"]), ...(openclawHasRoom ? openclaw.failures : ["openclaw"])] });
+    if (openclawHasRoom) profiles.push(...openclaw.profiles);
+    const antigravityHasRoom = profiles.length + antigravity.profiles.length <= 48;
+    const catalog = AiNativeHarnessCatalogSchema.parse({ profiles: [...profiles, ...(antigravityHasRoom ? antigravity.profiles : [])],
+      failures: [...coding.failures, ...(hasRoom ? hermes.failures : ["hermes"]), ...(openclawHasRoom ? openclaw.failures : ["openclaw"]),
+        ...(antigravityHasRoom ? antigravity.failures : ["antigravity"])] });
     return scope.deferRenewal ? catalog : renewStale(catalog, scope);
   };
   return Object.assign(read, { renewStale });
@@ -143,7 +153,8 @@ export function projectCanonicalNativeHarnessCatalog(catalog: Catalog): GenericH
     for (const model of profile.models) if (!provider.models.some((candidate) => candidate.id === model.id)) provider.models.push(model);
     if (profile.defaultModelId) nativeDefaults[profile.harness] = profile.defaultModelId;
   }
-  return { providers, nativeDefaults, failures: catalog.failures, accessSources: catalog.profiles.map((profile) => ProviderAccessSourceSchema.parse({
+  return { providers, nativeDefaults, failures: catalog.failures, accessSources: catalog.profiles.map((profile) => profile.harness === "antigravity"
+    ? antigravityAccessSource(profile) : ProviderAccessSourceSchema.parse({
     id: `harness_${profile.harness}_${profile.providerId}`, kind: "harness_profile", harness: profile.harness,
     fundingKind: "owner_account", providerId: profile.providerId, accountId: null,
     displayName: `${profile.harness === "pi" ? "Pi" : profile.harness === "hermes" ? "Hermes" : profile.harness === "openclaw" ? "OpenClaw" : "OpenCode"} account`,

@@ -114,6 +114,63 @@ function createApp(options: {
   return { app, getSnapshot, mutate, getPrincipal };
 }
 
+/** The harness wire enums shipped before Antigravity; older Electron and shells still parse these strictly. */
+const PreAntigravityHarnessWireSchema = z.object({
+  configurationHarnessKinds: z.array(z.enum(["hermes", "openclaw", "pi", "opencode", "codex", "claude"])).max(6).optional(),
+  harnesses: z.array(z.object({ harness: z.enum(["hermes", "openclaw", "pi", "opencode", "codex", "claude"]) }).passthrough()),
+  accessSources: z.array(z.object({ harness: z.enum(["hermes", "openclaw", "pi", "opencode"]).optional() }).passthrough()),
+}).passthrough();
+
+function antigravitySnapshot(): ProviderSettingsSnapshot {
+  const modelId = "antigravity:gemini-4-neon-high";
+  return ProviderSettingsSnapshotSchema.parse({
+    ...snapshot,
+    configurationHarnessKinds: ["claude", "codex", "antigravity", "hermes", "openclaw", "pi", "opencode"],
+    harnessCatalog: snapshot.harnessCatalog.map(entry => ({ ...entry, available: true, runnable: false,
+      setupAction: entry.installState === "installed" ? "retry" : "install", safeReason: entry.installState === "installed" ? "runtime_unavailable" : "not_installed" })),
+    modelProviders: [...snapshot.modelProviders, { id: "antigravity", displayName: "Antigravity",
+      models: [{ id: modelId, displayName: "Gemini 4 Neon (High)", enabled: true }] }],
+    accessSources: [...snapshot.accessSources, { id: "harness_antigravity", kind: "harness_profile", harness: "antigravity",
+      fundingKind: "owner_account", providerId: "antigravity", accountId: null, displayName: "Antigravity account",
+      readiness: { state: "ready", checkedAt: "2026-08-30T10:00:00.000Z", staleAfter: "2026-08-30T10:01:00.000Z", action: "none", safeReason: null },
+      eligibleModelIds: [modelId],
+      usage: { kind: "unavailable", authority: "unavailable", state: "not_applicable", scope: "access_source", reason: "provider_does_not_report", asOf: null } }],
+    harnesses: [{ id: "harness_antigravity", harness: "antigravity", displayName: "Antigravity", accentColor: null, enabled: true,
+      version: null, installState: "installed", authState: "authenticated", loginMethods: ["terminal"], recommendedLoginMethod: "terminal",
+      connectivity: "online", accountIds: [], selectedAccountId: null, accessSourceId: "harness_antigravity",
+      route: { kind: "fixed", providerId: "antigravity", modelId }, activeChatCount: 0 }],
+  });
+}
+
+describe("Antigravity presentation negotiation", () => {
+  it("strips every Antigravity record from clients that did not opt in", async () => {
+    const { app } = createApp({ getSnapshot: async () => antigravitySnapshot(),
+      mutate: async () => ({ kind: "snapshot", snapshot: antigravitySnapshot() }) });
+    const request = { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "set_harness_enabled", harnessInstanceId: "harness_antigravity", enabled: false, expectedRevision: 0, idempotencyKey: "agy" }) };
+    for (const response of [
+      await app.request("/api/ai/provider-settings?includeCapabilities=true"),
+      await app.request("/api/ai/provider-settings"),
+      await app.request("/api/ai/provider-settings/actions?includeCapabilities=true", request),
+    ]) {
+      const body = await response.json();
+      const wire = body.snapshot ?? body;
+      expect(PreAntigravityHarnessWireSchema.safeParse(wire).success).toBe(true);
+      expect(ProviderSettingsSnapshotSchema.safeParse(wire).success).toBe(true);
+      expect(JSON.stringify(wire)).not.toContain("antigravity");
+    }
+  });
+
+  it("returns Antigravity to clients that send includeAntigravity=true", async () => {
+    const { app } = createApp({ getSnapshot: async () => antigravitySnapshot() });
+    const body = await (await app.request("/api/ai/provider-settings?includeCapabilities=true&includeAntigravity=true")).json();
+    expect(body.harnesses).toEqual([expect.objectContaining({ harness: "antigravity", route: expect.objectContaining({ kind: "fixed" }) })]);
+    expect(body.accessSources).toEqual(expect.arrayContaining([expect.objectContaining({ id: "harness_antigravity", displayName: "Antigravity account" })]));
+    expect(body.configurationHarnessKinds).toContain("antigravity");
+    expect((await app.request("/api/ai/provider-settings?includeAntigravity=yes")).status).toBe(400);
+  });
+});
+
 describe("provider settings routes", () => {
   it("negotiates the upstream field and mutation together for mixed-version clients", async () => {
     const preferenceSnapshot: ProviderSettingsSnapshot = {

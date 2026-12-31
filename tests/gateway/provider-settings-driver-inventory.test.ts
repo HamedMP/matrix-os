@@ -38,6 +38,56 @@ describe("provider settings driver inventory", () => {
     ]));
   });
 
+  describe("Antigravity probe", () => {
+    const emptyRuntime = vi.fn(async () => ({
+      runtime: { selected: "hermes" as const, transition: null, options: [] },
+      providers: [],
+      messaging: { runtime: "hermes" as const, provider: "anthropic", model: "claude-sonnet-5", configured: true },
+    }));
+    const noAgents = vi.fn(async () => ({ agents: [] }));
+    const ready = { state: "ready" as const, models: [{ id: "antigravity:gemini-4-neon-high", displayName: "Gemini 4 Neon (High)" }],
+      defaultModelId: "antigravity:gemini-4-neon-high", checkedAt: "2026-12-07T10:00:00.000Z", staleAfter: "2026-12-07T10:01:00.000Z" };
+
+    it.each([
+      [ready, { installState: "installed", health: "ready", setupActions: [] }],
+      [{ state: "signed_out" as const }, { installState: "installed", health: "stopped", setupActions: ["connect_account"] }],
+      [{ state: "unavailable" as const, reason: "timeout" as const }, { installState: "installed", health: "unavailable", setupActions: ["retry"] }],
+      [{ state: "missing" as const }, { installState: "missing", health: "stopped", setupActions: ["install"] }],
+    ])("maps probe %o to the antigravity driver", async (result, expected) => {
+      const read = createProviderDriverInventoryReader({ detectAgentInstallations: noAgents, runtimeSource: emptyRuntime,
+        antigravityProbe: async () => result });
+      const drivers = await read(AbortSignal.timeout(1_000));
+      expect(drivers).toEqual([{ id: "antigravity", displayName: "Antigravity", kind: "cli",
+        capabilities: ["tools", "resume", "reasoning", "cancellation"], ...expected }]);
+    });
+
+    it("forwards a Settings refresh to the probe so the driver and catalog share one fresh verdict", async () => {
+      const probe = vi.fn(async () => ready);
+      const read = createProviderDriverInventoryReader({ detectAgentInstallations: noAgents, runtimeSource: emptyRuntime, antigravityProbe: probe });
+      await read(AbortSignal.timeout(1_000), { refresh: true });
+      await read(AbortSignal.timeout(1_000));
+      expect(probe.mock.calls).toEqual([[{ refresh: true }], [{ refresh: false }]]);
+    });
+
+    it("keeps every other driver when the probe outlives its budget", async () => {
+      vi.useFakeTimers();
+      try {
+        const read = createProviderDriverInventoryReader({
+          detectAgentInstallations: vi.fn(async () => ({ agents: [
+            { id: "pi" as const, command: "pi", displayName: "Pi", installState: "installed" as const, installed: true, authState: "unknown" as const, workspaceCompatibility: "not_applicable" as const, errorCode: null },
+          ] })),
+          runtimeSource: emptyRuntime,
+          antigravityProbe: () => new Promise(() => undefined),
+        });
+        const pending = read(AbortSignal.timeout(60_000));
+        await vi.advanceTimersByTimeAsync(5_000);
+        const drivers = await pending;
+        expect(drivers.map(driver => driver.id)).toEqual(["pi", "antigravity"]);
+        expect(drivers[1]).toMatchObject({ installState: "unknown", health: "unknown", setupActions: ["retry"] });
+      } finally { vi.useRealTimers(); }
+    });
+  });
+
   it("verifies both canonical inventory dependencies at registration time", () => {
     expect(() => createProviderDriverInventoryReader({
       detectAgentInstallations: undefined as never,

@@ -473,6 +473,41 @@ describe("AgentsProvidersView", () => {
     expect(readFileSync("desktop/electron.vite.config.ts", "utf8")).toContain('publicDir: resolve(__dirname, "../shell/public")');
   });
 
+  it("shows Antigravity under Coding agents, paid through its own account on a fixed route", () => {
+    const next = snapshot();
+    const modelId = "antigravity:gemini-4-neon-high";
+    next.configurationHarnessKinds = [...(next.configurationHarnessKinds ?? []), "antigravity"];
+    next.modelProviders.push({ id: "antigravity", displayName: "Antigravity",
+      models: [{ id: modelId, displayName: "Gemini 4 Neon (High)", enabled: true }] });
+    next.accessSources.push({ id: "harness_antigravity", kind: "harness_profile", harness: "antigravity", fundingKind: "owner_account",
+      providerId: "antigravity", accountId: null, displayName: "Antigravity account",
+      readiness: { state: "ready", checkedAt: now, staleAfter: later, action: "none", safeReason: null }, eligibleModelIds: [modelId],
+      usage: { kind: "unavailable", authority: "unavailable", state: "not_applicable", scope: "access_source", reason: "provider_does_not_report", asOf: now } });
+    next.harnesses.push({ ...next.harnesses[0]!, id: "harness_antigravity", harness: "antigravity", displayName: "Antigravity",
+      accentColor: null, enabled: true, configuredEnabled: true, installState: "installed", authState: "authenticated", connectivity: "online",
+      loginMethods: ["terminal"], recommendedLoginMethod: "terminal", accountIds: [], selectedAccountId: null,
+      accessSourceId: "harness_antigravity", route: { kind: "fixed", providerId: "antigravity", modelId }, activeChatCount: 0 });
+    const parsed = ProviderSettingsSnapshotSchema.parse(next);
+    const { container, onMutate } = setupRetained({ snapshot: parsed, selectedHarnessId: "harness_antigravity" });
+
+    const coding = screen.getByRole("region", { name: "Coding agents" });
+    const trigger = within(coding).getByRole("button", { name: /Antigravity/ });
+    expect(trigger.querySelector("img")).toHaveAttribute("src", "/agent-logos/antigravity.svg");
+    expect(within(screen.getByRole("region", { name: "General agents" })).queryByText("Antigravity")).toBeNull();
+    const names = [...coding.querySelectorAll(".matrix-ap-rail-name")].map(node => node.textContent);
+    expect(names.indexOf("Antigravity")).toBe(names.length - 1);
+    const signal = within(container).getAllByTestId("provider-signal-path").find(node => node.textContent?.includes("Antigravity account"));
+    expect(signal).toHaveTextContent("Paid through");
+    expect(signal).toHaveTextContent("Gemini 4 Neon (High)");
+    expect(screen.getByText("Fixed by Antigravity")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Paid through" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Display name")).toBeDisabled();
+    expect(screen.queryByText(/Matrix AI included credit/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(onMutate).toHaveBeenCalledWith({ type: "set_harness_enabled", harnessInstanceId: "harness_antigravity", enabled: false });
+  });
+
   it("keeps advertised legacy Terminal login collapsed and never starts it automatically", async () => {
     const next = snapshot();
     next.harnesses[1]!.accountIds = [];

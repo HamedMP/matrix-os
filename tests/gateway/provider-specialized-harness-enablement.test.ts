@@ -7,6 +7,7 @@ import { createProviderGenericHarnessCoordinator } from "../../packages/gateway/
 import { ProviderSettingsStore } from "../../packages/gateway/src/ai-providers/provider-settings-store.js";
 import { createCodexHarnessAdmission } from "../../packages/gateway/src/coding-agents/codex-harness-admission.js";
 import { createChatProviderCatalogService } from "../../packages/gateway/src/chat/provider-catalog.js";
+import { projectAntigravityNativeCatalog } from "../../packages/gateway/src/ai-providers/antigravity-native-catalog.js";
 import { PROVIDER_SETTINGS_NOW, providerSettingsCanonicalFixture, providerReady } from "./provider-settings-test-support.js";
 
 describe("specialized harness enablement", () => {
@@ -118,5 +119,43 @@ describe("specialized harness enablement", () => {
     const catalog = createChatProviderCatalogService({ codingProviders: { listProviders: async () => [summary], invalidate() {} }, harnessSettingsSource: { getSnapshot: async () => snapshot } });
     const result = await catalog.getCatalog({ userId: "synthetic_owner", source: "jwt" });
     expect(result.instances.find((i) => i.driverKind === (kind === "claude" ? "claude_code" : "codex"))).toMatchObject({ availability: "unavailable", unavailabilityReason: "disabled_in_settings" });
+  });
+});
+
+describe("Antigravity specialized enablement", () => {
+  let homePath: string;
+  afterEach(async () => { if (homePath) await rm(homePath, { recursive: true, force: true }); });
+
+  it("switches Antigravity off and on through its own driver, refusing generic route and removal writes", async () => {
+    homePath = await mkdtemp(join(tmpdir(), "antigravity-enablement-"));
+    const canonical = providerSettingsCanonicalFixture();
+    canonical.drivers.push({ id: "antigravity", displayName: "Antigravity", kind: "cli", installState: "installed", health: "ready",
+      capabilities: ["tools", "resume", "reasoning", "cancellation"], setupActions: [] });
+    canonical.nativeHarnessCatalog = projectAntigravityNativeCatalog({ state: "ready",
+      models: [{ id: "antigravity:gemini-4-neon-high", displayName: "Gemini 4 Neon (High)" }], defaultModelId: "antigravity:gemini-4-neon-high",
+      checkedAt: PROVIDER_SETTINGS_NOW.toISOString(), staleAfter: new Date(+PROVIDER_SETTINGS_NOW + 60_000).toISOString() });
+    const update = vi.fn(async () => { throw new Error("must not change the system runtime"); });
+    const runtimeSource = vi.fn(async () => { throw new Error("must not inspect the system runtime"); });
+    const runtime = createProviderGenericHarnessCoordinator({ homePath, runtimeController: { update }, runtimeSource, enabledCodingHarnesses: [] });
+    const store = new ProviderSettingsStore({ homePath, providerSnapshotReader: { getSnapshot: async () => canonical }, runtimeCoordinator: runtime, now: () => PROVIDER_SETTINGS_NOW });
+    const initial = await store.getSnapshot();
+    expect(initial.configurationHarnessKinds).toContain("antigravity");
+    const selected = initial.harnesses.find((h) => h.harness === "antigravity")!;
+    expect(selected).toMatchObject({ enabled: true, route: { kind: "fixed", providerId: "antigravity" } });
+    const off = await store.mutate({ type: "set_harness_enabled", harnessInstanceId: selected.id, expectedRevision: initial.revision, idempotencyKey: "agy_off", enabled: false });
+    expect(off.snapshot.harnesses.find((h) => h.id === selected.id)).toMatchObject({ enabled: false, configuredEnabled: false, route: selected.route });
+    const base = { harnessInstanceId: selected.id, expectedRevision: off.snapshot.revision, idempotencyKey: "agy_rejected" };
+    const rejected: ProviderSettingsMutation[] = [
+      { ...base, type: "update_harness", displayName: "Renamed" },
+      { ...base, type: "remove_harness", confirmation: "remove_harness" },
+      { ...base, type: "set_route", accountId: null, accessSourceId: selected.accessSourceId!, route: { ...selected.route, kind: "configurable" } },
+      { ...base, type: "add_harness", harness: "antigravity", displayName: "Second", route: selected.route, accessSourceId: selected.accessSourceId!, accountId: null } as ProviderSettingsMutation,
+    ];
+    for (const mutation of rejected) await expect(store.mutate(mutation)).rejects.toBeDefined();
+    const on = await store.mutate({ type: "set_harness_enabled", harnessInstanceId: selected.id, expectedRevision: off.snapshot.revision, idempotencyKey: "agy_on", enabled: true });
+    expect(on.snapshot.harnesses.find((h) => h.id === selected.id)).toMatchObject({ enabled: true, configuredEnabled: true, route: selected.route });
+    expect(on.snapshot.harnesses.filter((h) => h.harness === "antigravity")).toHaveLength(1);
+    expect(update).not.toHaveBeenCalled();
+    expect(runtimeSource).not.toHaveBeenCalled();
   });
 });

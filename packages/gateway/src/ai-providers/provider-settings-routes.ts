@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { projectConnectionModelInputs } from "./connection-model-input-projection.js";
+import { withoutAntigravitySettings } from "./antigravity-presentation.js";
 import {
   ProviderSettingsStoreError,
   type ProviderSettingsStoreWriter,
@@ -19,8 +20,9 @@ const PROVIDER_SETTINGS_BODY_LIMIT = 64 * 1024;
 const ManagedCreditQuerySchema = z.object({}).strict();
 const RefreshQuerySchema = z.enum(["true", "false"]).optional();
 
-function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, includeModels = false,
-  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false): ProviderSettingsSnapshot {
+function withCapabilities(negotiated: ProviderSettingsSnapshot, include: boolean, includeModels = false,
+  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false, includeAntigravity = false): ProviderSettingsSnapshot {
+  const snapshot = includeAntigravity ? negotiated : withoutAntigravitySettings(negotiated);
   const { matrixOpenAiConnection, matrixModelInventory, matrixAnthropicConnection, upstreamPreference, ...baseSnapshot } = snapshot;
   const hiddenModels = new Set(includeUpstreamPreference ? [] :
     snapshot.accessSources.find(source => source.id === MATRIX_BEDROCK_SOURCE_ID)?.eligibleModelIds ?? []);
@@ -237,7 +239,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
     const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
-    if (!claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
+    const antigravity = RefreshQuerySchema.safeParse(context.req.query("includeAntigravity"));
+    if (!antigravity.success || !claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     try {
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
       const snapshot = await options.store.getSnapshot({ refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true } : {}) });
@@ -252,7 +255,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
             ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
       }
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
-      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true"));
+      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", antigravity.data === "true"));
     } catch (error) {
       return handleStoreError(context, error);
     }
@@ -269,7 +272,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
     const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
-    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
+    const antigravity = RefreshQuerySchema.safeParse(context.req.query("includeAntigravity"));
+    if (!antigravity.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     const mutation = ProviderSettingsMutationSchema.safeParse(await readJson(context));
     if (!mutation.success) return invalidRequest(context);
     try {
@@ -278,7 +282,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
         return preferenceNotFound(context);
       }
       const result = await options.store.mutate(mutation.data);
-      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true") });
+      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true", antigravity.data === "true") });
     } catch (error) {
       return handleStoreError(context, error);
     }
@@ -295,7 +299,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     const openAiConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixOpenAiConnection"));
     const matrixConnection = RefreshQuerySchema.safeParse(context.req.query("includeMatrixAnthropicConnection"));
     const upstreamPreference = RefreshQuerySchema.safeParse(context.req.query("includeUpstreamPreference"));
-    if (!capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
+    const antigravity = RefreshQuerySchema.safeParse(context.req.query("includeAntigravity"));
+    if (!antigravity.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     const body = DeleteAccountBodySchema.safeParse(await readJson(context));
     if (!body.success) return invalidRequest(context);
     const mutation = ProviderSettingsMutationSchema.safeParse({
@@ -310,7 +315,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     try {
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
       const result = await options.store.mutate(mutation.data);
-      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true") });
+      return context.json({ ...result, snapshot: withCapabilities(result.snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", false, chatFunding.data === "true", matrixConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, false, openAiConnection.data === "true" && options.canReadNativeAccountMetadata?.(context) === true, ownerPreference && upstreamPreference.data === "true", antigravity.data === "true") });
     } catch (error) {
       return handleStoreError(context, error);
     }

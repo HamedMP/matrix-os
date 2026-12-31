@@ -69,4 +69,5 @@ Google's Antigravity CLI (`agy`) works in Matrix OS like the other coding agents
 - agy is new (1.5.x) and its CLI flags and stream-json shape may change. Pin the parser with fixtures and fail closed on unknown events.
 - Self-update means the version on a VPS is not pinned by the host bundle.
 - Google's installer appends a PATH line to the owner's shell profile (from `agy install`). That is harmless for the managed prefix, but it is a write to owner dotfiles.
+- Rollback: once a gateway has saved an `antigravity` Settings row, an older gateway rejects that file (`HarnessConfigurationSchema.harness`) and Settings is unavailable until the row is removed or the newer bundle returns. Roll forward rather than back.
 - Antigravity's brand mark is Google's trademark. It is used only to identify the integration, and is shipped locally from `antigravity.google/favicon.svg` with the favicon background removed.

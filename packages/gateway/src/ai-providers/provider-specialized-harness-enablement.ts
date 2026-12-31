@@ -5,8 +5,10 @@ import type { AiProviderSnapshotV3, ProviderSettingsMutation, ProviderSettingsSn
 import type { HarnessConfiguration } from "./provider-settings-persistence.js";
 import { ProviderSettingsStoreError } from "./provider-settings-errors.js";
 
+const SPECIALIZED_DRIVER_IDS = { claude: "claude_code", codex: "codex", antigravity: "antigravity" } as const;
+
 export function isSpecializedHarness(harness: HarnessConfiguration): boolean {
-  return harness.harness === "claude" || harness.harness === "codex";
+  return Object.hasOwn(SPECIALIZED_DRIVER_IDS, harness.harness);
 }
 
 /** Fixed native harnesses expose owner enablement only, never generic route writes. */
@@ -28,7 +30,7 @@ export function assertSpecializedHarnessEnablement(input: {
   } else if (input.mutation.type !== "set_harness_enabled") {
     throw new ProviderSettingsStoreError("runtime_unavailable", 503);
   }
-  const driverId = input.harness.harness === "claude" ? "claude_code" : "codex";
+  const driverId = (SPECIALIZED_DRIVER_IDS as Partial<Record<HarnessConfiguration["harness"], string>>)[input.harness.harness];
   if (input.harness.route.kind !== "fixed" || input.harness.driverId !== driverId) {
     throw new ProviderSettingsStoreError("invalid_route", 400);
   }
