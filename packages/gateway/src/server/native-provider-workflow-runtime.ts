@@ -7,6 +7,7 @@ import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { ProviderSettingsStoreWriter } from "../ai-providers/provider-settings-store.js";
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
+import type { AntigravityCliProbe } from "../coding-agents/antigravity-cli.js";
 import { buildAgentRuntimeEnvironment as buildSettingsAccountEnvironment } from "../agent-launcher.js";
 import { discoverPiSettingsAuth, createPiSettingsConnection } from "../ai-providers/pi-settings-auth.js";
 import { createOpenClawSettingsConnection } from "../ai-providers/openclaw-settings-auth.js";
@@ -29,6 +30,8 @@ export async function createNativeProviderWorkflowRuntime(options: {
   profileGuard: NativeProviderProfileGuard;
   inventory: () => Promise<Pick<AiProviderSnapshotV3, "drivers">>;
   invalidateNativeLoginCatalog?: (ownerId: string, harness: "claude" | "codex") => void;
+  /** The same `agy models` probe that feeds Settings readiness. */
+  antigravityProbe?: AntigravityCliProbe;
 }) {
   const { app, homePath, store: workflowStore, terminal: terminalWorkspaceRuntime, profileGuard: nativeProviderProfileGuard } = options;
   const genericWriter = createGenericNativeWriter(homePath);
@@ -71,6 +74,7 @@ export async function createNativeProviderWorkflowRuntime(options: {
       piConnection: piSettingsConnection,
       openclawConnection: openclawSettingsConnection,
       inventory: async () => (await options.inventory()).drivers,
+      ...(options.antigravityProbe ? { antigravityProbe: options.antigravityProbe } : {}),
       verifyKeys: { claude: createProviderKeyVerifier({ providerId: "anthropic", profileGuard: nativeProviderProfileGuard, profile: "claude", save: createOwnerAnthropicKeySaver({ homePath }) }), codex: createProviderKeyVerifier({ providerId: "openai", profileGuard: nativeProviderProfileGuard, profile: "codex", save: createCodexKeySaver({ homePath }) }) },
     }),
   });
