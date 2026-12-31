@@ -72,8 +72,12 @@ describe('deleting an account created with native Sign in with Apple', () => {
       } };
   }
 
-  it('accepts the request when Clerk holds no Apple token, then revokes the captured credential', async () => {
-    const account = await start('user_nativenotoken', refusal(422, 'oauth_missing_access_token'));
+  it.each([
+    // What production Clerk answers for an account made with native Sign in with Apple.
+    'oauth_missing_refresh_token',
+    'oauth_missing_access_token',
+  ])('accepts the request when Clerk answers %s, then revokes the captured credential', async (code) => {
+    const account = await start(`user_nativenotoken_${code}`, refusal(422, code));
     expect((await account.signIn()).status).toBe(200);
     const response = await account.requestDeletion();
     expect(response.status).toBe(202);
@@ -85,7 +89,6 @@ describe('deleting an account created with native Sign in with Apple', () => {
   });
 
   it.each([
-    ['oauth_missing_refresh_token', 422, 'oauth_missing_refresh_token'],
     ['oauth_token_retrieval_error', 400, 'oauth_token_retrieval_error'],
     ['external_account_not_found', 404, 'external_account_not_found'],
     ['user_private_looking_code', 422, 'other'],
@@ -101,8 +104,9 @@ describe('deleting an account created with native Sign in with Apple', () => {
     expect(account.revoked).toEqual(['native-refresh']);
   });
 
-  it('accepts the request without any Apple credential and asks for manual revocation', async () => {
-    const account = await start('user_nativenocredential', refusal(422, 'oauth_missing_access_token'));
+  it.each(['oauth_missing_refresh_token', 'oauth_missing_access_token'])(
+    'asks for manual revocation when Clerk answers %s and no Apple credential was captured', async (code) => {
+    const account = await start(`user_nativenocredential_${code}`, refusal(422, code));
     const response = await account.requestDeletion();
     expect(response.status).toBe(202);
     expect(await response.json()).toMatchObject({ status: 'scheduled', manualAppleRevocationRequired: true });
