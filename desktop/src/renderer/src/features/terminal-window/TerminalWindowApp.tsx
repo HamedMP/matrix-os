@@ -34,6 +34,26 @@ import { terminalRefKey } from "../../lib/terminal-workspaces";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
+/** The window's notice, if any; one about a failed action the person can dismiss. */
+function WindowNotice({ view }: { view: TerminalWindowView }) {
+  const failed = view.local.notice ?? view.computerNotice;
+  const text = failed === "create-failed" && view.local.notice === "create-failed" && view.local.createFailure
+    ? LOCAL_CREATE_FAILURE[view.local.createFailure]
+    : failed ? LOCAL_NOTICE[failed] : view.panes.notice ? PANE_NOTICE[view.panes.notice] : null;
+  if (!text) return null;
+  return (
+    <div role="alert" className="flex items-start gap-1 px-2 py-1 text-[12px]">
+      <p className="min-w-0 flex-1">{text}</p>
+      {failed ? (
+        <Button variant="ghost" size="icon" className="size-5 shrink-0" aria-label="Dismiss"
+          onClick={() => { view.local.dismissNotice(); view.dismissComputerNotice(); }}>
+          <X className="size-3" aria-hidden />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 const AVAILABILITY_LABEL: Record<MatrixComputer["availability"], string> = {
   available: "Available",
   starting: "Starting",
@@ -388,11 +408,7 @@ export default function TerminalWindowApp() {
   useEffect(() => { void loadAppearance(); }, [loadAppearance]);
   useEffect(() => { document.title = "Terminal"; }, []);
 
-  const failed = view.local.notice ?? view.computerNotice;
-  const noticeText = failed === "create-failed" && view.local.notice === "create-failed" && view.local.createFailure
-    ? LOCAL_CREATE_FAILURE[view.local.createFailure]
-    : failed ? LOCAL_NOTICE[failed] : view.panes.notice ? PANE_NOTICE[view.panes.notice] : null;
-  const notice = noticeText ? <p role="alert" className="px-2 py-1 text-[12px]">{noticeText}</p> : null;
+  const notice = <WindowNotice view={view} />;
   return (
     <div className="ph-no-capture flex h-screen w-screen flex-col" style={{ background: "var(--bg-app)", color: "var(--text-primary, var(--color-foreground))" }}>
       <LocalTerminalAttention state={view.local.state} activeId={view.localTerminal?.id ?? null} onOpen={(id) => view.select(localRowKey(id))} />
