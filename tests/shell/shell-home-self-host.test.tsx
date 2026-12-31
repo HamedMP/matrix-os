@@ -43,6 +43,7 @@ vi.mock("@/components/Desktop", () => ({
 }));
 vi.mock("@/components/mobile/MobileShell", () => ({ MobileShell: () => null }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
+vi.mock("@/components/voice/ShellTalkHost", () => ({ ShellTalkHost: () => null }));
 vi.mock("@/components/ApprovalDialog", () => ({ ApprovalDialog: () => null }));
 
 import * as NotificationContracts from "../../packages/contracts/src/notifications.js";
