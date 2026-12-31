@@ -24,10 +24,10 @@ const user = {
 
 const signals: GuardianSignal[] = [{
   source: "stall", trust: "server", clerkUserId: user.clerkUserId, handle: user.handle,
-  errorClass: "stall:provisioning", phase: "provisioning", at: "2026-12-03T10:20:00.000Z", evidence: [],
+  errorClass: "stall:provisioning", severity: "warning", phase: "provisioning", at: "2026-12-03T10:20:00.000Z", evidence: [],
 }, {
   source: "cloudrun", trust: "server", clerkUserId: user.clerkUserId, handle: user.handle,
-  errorClass: "provision_failed:vps_boot_timeout", phase: "provisioning", at: "2026-12-03T10:15:00.000Z",
+  errorClass: "provision_failed:vps_boot_timeout", severity: "error", phase: "provisioning", at: "2026-12-03T10:15:00.000Z",
   evidence: [{ kind: "cloud_log", ref: "projects/x/logs/run.googleapis.com%2Fstderr" }],
 }];
 

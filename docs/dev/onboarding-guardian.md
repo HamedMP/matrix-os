@@ -16,7 +16,7 @@ customer identifiers or secrets. Keep real values in the secret manager.
 | `guardian` | ops VPS, `distro/observability/docker-compose.observability.yml` | Hono service on port 8790 (docker network only). Ingests signals, runs the stall detector and diagnoses, posts Slack cases, sends user messages. |
 | `guardian-db` | ops VPS, same compose file | `postgres:16-alpine` case store. Network `guardian-internal` (`internal: true`), no host port, volume `guardian-db-data`. |
 | `logs-edge` | ops VPS, `distro/observability/logs-edge/Caddyfile` | The existing Caddy edge. Forwards only `POST /ingest/pubsub`, `POST /ingest/posthog` and `POST /fleet/<errorClass>/ack` to the Guardian; everything else (including `/healthz`) stays 404 from outside. |
-| Cloud Logging sink | GCP, `scripts/observability/setup-guardian-log-sink.sh` | Sends platform Cloud Run warnings and `journey.*` entries that carry `clerkUserId` to Pub/Sub. |
+| Cloud Logging sink | GCP, `scripts/observability/setup-guardian-log-sink.sh` | Sends platform Cloud Run warnings and `journey.*` entries that carry `clerkUserId` to Pub/Sub. Only WARNING-or-higher entries can open a case; `journey.*` INFO entries (every phase transition) are kept as case context and only make the stall detector re-check that user, except a `journey.phase` transition to `provisioning_failed`, which opens a case as a warning because some provisioning failures log nothing else. The Guardian drops its own `guardian.*` and `journey.guardian_*` logs. |
 | Pub/Sub | GCP, same script | Topic `guardian-onboarding`, OIDC push subscription `guardian-onboarding-push` to `https://<ops-host>/ingest/pubsub`, dead-letter topic `guardian-onboarding-dlq` with pull subscription `guardian-onboarding-dlq-sub`. |
 | PostHog destination | PostHog, `scripts/observability/setup-posthog-alerts.mjs --with-guardian-webhook` | Signed webhook for `$exception`, `onboarding_failed`, `matrix_vps_provision_failed` and `journey.*` events. |
 | Platform internal API | Cloud Run platform | Journey snapshots, incidents and message delivery, authenticated with `GUARDIAN_SERVICE_TOKEN`. |
@@ -47,7 +47,7 @@ is not interpolated). The `env_file` `format: raw` key needs **Docker Compose
 | `PLATFORM_INTERNAL_URL` | no | Platform base URL. |
 | `SLACK_CHANNEL_ID` | no | Channel for cases and fleet alerts. |
 | `PUBSUB_AUDIENCE` | no | Must equal the sink script's `--audience`. |
-| `PUBSUB_SERVICE_ACCOUNT_EMAIL` | no | Must equal `--push-service-account`; push tokens from any other account are rejected. |
+| `PUBSUB_SERVICE_ACCOUNT_EMAIL` | no | **Required**; startup fails without it. Must equal `--push-service-account`; push tokens from any other account are rejected. |
 | `POSTHOG_APP_HOST` | no | Default `eu.posthog.com`; person/replay links must use it. |
 | `POSTHOG_PROJECT_ID`, `GCP_PROJECT_ID` | no | Enable the PostHog and Cloud Logging agent tools. Cloud Logging also needs the credentials below. |
 | `GUARDIAN_DAILY_BUDGET_USD` | no | Default 20. Past it, cases are Slack-only. |
@@ -150,13 +150,108 @@ platform deploy. Agents prepare them; a human with access runs them.
 1. Platform layer (journey, `user.created`, internal API) deployed.
 2. Central Guardian running with both autosend flags `0`: **Slack-only**.
 3. Pre-VPS help card and opt-out shipped, then the VPS Guardian.
-4. After the team reviews a week of Slack-only cases, set
-   `GUARDIAN_AUTOSEND_PRE_VPS=1`, restart, watch; then `GUARDIAN_AUTOSEND_VPS=1`.
-   Turning a flag back to `0` and restarting stops user messages at once.
+4. Enabling automatic send is **Hamed-gated** and follows the checklist in
+   "Turning on automatic send" below (preconditions, acceptance run, flip
+   order, kill switch). Do not change the flags from this list.
 
 User messages are **English and ASCII-only at launch** (plus a few
 typographic quotes and dashes). The Guardian drops any message that fails the
 allowlist instead of sending it.
+
+## Turning on automatic send
+
+Every production step here is **Hamed-gated**: do not flip a flag or deploy
+without his go-ahead. The env template (`distro/observability/guardian.env.example`)
+ships both flags at `0`; test environments set them to `1` in their own env
+file. Production keeps `0` until this checklist passes. The service's own default in `packages/guardian/src/config.ts`
+stays `0`.
+
+### Preconditions
+
+- Layers 1-4 are deployed (Hamed-gated).
+- The onboarding notice and the Settings "Setup tips" toggle are live.
+- At least 7 days of Slack-only cases have been reviewed by the team.
+- The confidence threshold is confirmed after that review.
+- The Guardian docker image is built and the `/healthz` smoke passed.
+- The Clerk `user.created` subscription is active.
+
+### Acceptance run (preview platform + test VPS)
+
+Run all six against a preview platform and a disposable test VPS with both
+flags `1` there. Use a throwaway test account.
+
+1. **Provisioning stall.** Force a stall (hold provisioning past the stall
+   threshold). Observe: the in-product help card appears within 2 minutes and a
+   Slack case is posted whose evidence line reads `stall_rule: <rule name>` for
+   the forced rule. Pass: both present. (Slack links only PostHog evidence; find
+   the Cloud Run entries yourself in Cloud Logging by `clerkUserId`.)
+2. **Gateway crash loop.** Force the test VPS gateway to crash-loop. Observe:
+   a message arrives in the Guardian thread within 2 minutes. Inspect the
+   incident row in the platform database. Pass: message delivered and the row
+   holds no raw log text.
+3. **Central stopped.** Stop the central Guardian while the VPS Guardian keeps
+   producing events. The platform still accepts incidents, so the VPS queue
+   keeps draining; this step does not test the queue cap (step 4 does).
+   Observe: incident rows arrive in the platform database and no user messages
+   are sent. Pass: zero messages. Restart central afterwards.
+4. **VPS queue cap (preview test VPS only, never a customer VPS).** The live
+   watcher sends at most 10 summaries an hour, so filling its 200-entry queue
+   through real log lines would take a 20-hour outage. Instead drive the
+   shipped reporter, with its real queue, against an incident endpoint that
+   refuses connections (a closed local port stands in for the platform, so
+   nothing reaches it), and enqueue 250 summaries:
+
+   ```bash
+   sudo bash -c 'set -a; . /opt/matrix/env/host.env; set +a; cd /opt/matrix/app &&
+     /opt/matrix/runtime/node/bin/node --disable-warning=ExperimentalWarning --input-type=module -e "
+       const { createGuardianReporter } = await import(\"/opt/matrix/app/packages/gateway/dist/guardian/watcher/reporter.js\");
+       const reporter = createGuardianReporter({ baseUrl: \"http://127.0.0.1:9\", handle: process.env.MATRIX_HANDLE,
+         token: process.env.UPGRADE_TOKEN, log: () => {}, onWindow: () => {} });
+       for (let i = 0; i < 250; i += 1) reporter.enqueue({ handle: process.env.MATRIX_HANDLE,
+         clerkUserId: process.env.MATRIX_CLERK_USER_ID, ruleId: \"queue_cap_check\", errorClass: \"queue_cap_check\",
+         phase: \"ready\", service: \"matrix-gateway\", action: \"acceptance\", count: 1,
+         fingerprint: i.toString(16).padStart(16, \"0\"), at: new Date().toISOString() });
+       await reporter.flush();
+       console.log(\"queued\", reporter.queued());
+     "'
+   ```
+
+   Pass: it prints `queued 200` (the 50 oldest were dropped) and the platform
+   database has no `queue_cap_check` incident. The harness keeps its queue in
+   memory only and exits; the running `matrix-guardian` is untouched.
+5. **Fourth case.** Repeating one condition within an hour opens only one case
+   (cases are keyed by user, error class and UTC hour, and each VPS rule fires
+   at most once an hour). So open four distinct qualifying cases for the same
+   user within one UTC day: different error classes, or the same class in
+   different UTC hours, each meeting the other send checks. Pass: the first
+   three messages send, the fourth does not.
+6. **Mute.** Mute separately from each user-facing path: the "Stop these
+   tips" action on a Guardian tip in Chat, the pre-VPS help card, and the
+   Settings "Setup tips" toggle (re-enable between runs). There is no mute
+   from Slack. Pass: after each mute, no further
+   messages or cards appear on either the pre-VPS or VPS side.
+
+Record the results in ENG-700.
+
+### Flip order
+
+1. Set `GUARDIAN_AUTOSEND_PRE_VPS=1` on the ops VPS, restart the guardian, and
+   watch Slack and the platform incident feed (Hamed-gated).
+2. After a clean observation period, set `GUARDIAN_AUTOSEND_VPS=1`, restart,
+   watch again (Hamed-gated). The two flags are independent.
+
+### Kill switch
+
+Set the flag(s) to `0` and restart the guardian. The send gate abandons any
+pending retries, so user messages stop immediately. Slack cases continue.
+
+### Known limits
+
+- Native Mobile has no Setup tips toggle yet (follow-up).
+- `ready_without_chat` is off until enabled per "Enabling ready_without_chat".
+- Guardian user messages are English and ASCII-only.
+- The `chat_run_failed` and `http_5xx_burst` rules have no log source yet
+  (follow-up), so they never fire.
 
 ## Operating notes
 
@@ -185,8 +280,34 @@ allowlist instead of sending it.
   check `pg_stat_activity` for `idle in transaction` sessions.
 - **Health.** `GET /healthz` is reachable only on the docker network (the
   compose healthcheck uses it).
+- **`surface_mismatch` cases.** Central asks the platform to deliver on the
+  surface it gated automatic send on (pre-VPS card or VPS thread, from the
+  journey phase). When the platform would route elsewhere (for example a
+  lapsed plan with the old VPS still running), it answers `surface_mismatch`
+  without spending a daily slot, and the case is final: the Slack case shows
+  that status and no message is sent.
 - **Spend.** Past `GUARDIAN_DAILY_BUDGET_USD` diagnoses stop and cases go to
   Slack with no diagnosis until the next UTC day.
+
+## Enabling ready_without_chat
+
+The `ready_without_chat` stall rule (a `ready` user with no successful first
+chat after 24 h) ships **disabled**. Its input, the gateway's first-chat
+report, only exists in host bundles that include the Guardian gateway layer
+(4b). On an older bundle every ready user would look stalled, so the rule
+stays off until the whole fleet runs a bundle with that reporter.
+
+Enable it only after Hamed confirms the fleet is on such a bundle
+(**Hamed-gated**, platform database):
+
+```sql
+UPDATE onboarding_stall_rules SET enabled = true WHERE phase = 'ready_without_chat';
+```
+
+The central Guardian picks the change up on its next scan (30 s); the
+platform's `/internal/guardian/stall-rules` returns only enabled rules.
+Disable with the same statement and `enabled = false`. Migrations never
+re-disable a rule an operator enabled.
 
 ## Acknowledging a fleet alert
 

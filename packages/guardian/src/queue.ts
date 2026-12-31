@@ -1,8 +1,9 @@
-import { hasServerSignal, type GuardianSignal } from "./signals.js";
+import { hasServerSignal, hasTriageSignal, type GuardianSignal } from "./signals.js";
 
 // Bounded, deduplicated per-user triage work. Diagnosis and case handling
-// plug in as the handler. A user is triaged only when a server-observed signal
-// backs it (R17): client (PostHog) signals alone never create an item.
+// plug in as the handler. A user is triaged only when a server-observed
+// warning or error backs it (R17, C1): client (PostHog) signals and server
+// `info` context (healthy journey transitions) never create an item.
 // At most one handler runs per user, because the handler reads and rewrites
 // that user's saved memory; different users still run in parallel.
 
@@ -19,7 +20,8 @@ export interface TriageItem {
 
 /** Resolves once the item's case is saved; rejects when nothing was saved, so the item can be offered again. */
 export type TriageHandler = (item: TriageItem) => Promise<void>;
-export type EnqueueResult = "queued" | "duplicate" | "client_only" | "stopped";
+/** `client_only`: no server signal at all; `context_only`: server signals, but none at warning or above. */
+export type EnqueueResult = "queued" | "duplicate" | "client_only" | "context_only" | "stopped";
 
 export interface TriageQueueOptions {
   handler: TriageHandler;
@@ -84,7 +86,7 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
   async function run(item: TriageItem): Promise<void> {
     try {
       const signals = options.recentSignals(item.clerkUserId);
-      if (!hasServerSignal([...signals, item.signal])) return;
+      if (!hasTriageSignal([...signals, item.signal])) return;
       await options.handler({ ...item, signals });
     } catch (err: unknown) {
       console.error("[guardian] triage handler failed:", errorLabel(err));
@@ -116,7 +118,8 @@ export function createTriageQueue(options: TriageQueueOptions): TriageQueue {
       if (stopped) return "stopped";
       const key = triageKey(signal);
       if (seen.has(key)) return "duplicate";
-      if (!hasServerSignal([...options.recentSignals(signal.clerkUserId), signal])) return "client_only";
+      const recent = [...options.recentSignals(signal.clerkUserId), signal];
+      if (!hasTriageSignal(recent)) return hasServerSignal(recent) ? "context_only" : "client_only";
       remember(key);
       pending.push({ key, clerkUserId: signal.clerkUserId, signal, signals: [] });
       if (pending.length > maxQueued) {

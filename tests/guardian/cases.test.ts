@@ -21,6 +21,7 @@ function signal(overrides: Partial<GuardianSignal> = {}): GuardianSignal {
     clerkUserId: "user_A1",
     handle: "alice",
     errorClass: "stall:provisioning",
+    severity: "warning",
     phase: "provisioning",
     at: "2026-12-03T10:10:00.000Z",
     evidence: [{ kind: "stall_rule", ref: "provisioning" }],
@@ -114,8 +115,10 @@ describe("handleTriage", () => {
     diagnose.mockResolvedValueOnce(result({ confidence: 0.7 }));
     await handleTriage(item({ clerkUserId: "user_B2" }), deps);
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    const sent = sendMessage.mock.calls[0]![0] as { clerkUserId: string; incidentId: string; text: string };
+    const sent = sendMessage.mock.calls[0]![0] as { clerkUserId: string; incidentId: string; text: string; surface: string };
     expect(sent.clerkUserId).toBe("user_B2");
+    // I1: the platform must deliver on the surface central gated autosend on.
+    expect(sent.surface).toBe("pre_vps");
     expect(sent.text).toBe(TEXT);
     const row = await fixture.db.selectFrom("guardian_cases").selectAll().where("clerk_user_id", "=", "user_B2").executeTakeFirstOrThrow();
     expect(sent.incidentId).toBe(row.id);
@@ -156,10 +159,32 @@ describe("handleTriage", () => {
     expect(diagnose.mock.calls[0]![0].user.journey.phase).toBe("ready");
   });
 
-  it("never sends without a server-trust signal (R17)", async () => {
-    await handleTriage(item({ source: "posthog", trust: "client", errorClass: "$exception" }), deps);
+  it("opens no case, spends nothing and posts nothing without a server-trust signal (R17, C1)", async () => {
+    await handleTriage(item({ source: "posthog", trust: "client", errorClass: "$exception", severity: "error" }), deps);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(slackPost).not.toHaveBeenCalled();
+    expect(await fixture.db.selectFrom("guardian_cases").selectAll().execute()).toEqual([]);
+    expect(await spend()).toBe(0);
+  });
+
+  it("C1: server info context alone (a healthy journey.phase) opens no case and spends nothing", async () => {
+    await handleTriage(item({ source: "cloudrun", errorClass: "journey.phase", severity: "info", evidence: [] }), deps);
+    expect(diagnose).not.toHaveBeenCalled();
+    expect(slackPost).not.toHaveBeenCalled();
+    expect(await fixture.db.selectFrom("guardian_cases").selectAll().execute()).toEqual([]);
+    expect(await spend()).toBe(0);
+  });
+
+  it("a muted user's stall still posts a Slack case but never sends", async () => {
+    deps.lookupUser = () => snapshot({ muted: true });
+    await handleTriage(item(), deps);
+    expect(diagnose).toHaveBeenCalledTimes(1);
     expect(sendMessage).not.toHaveBeenCalled();
     expect(slackPost).toHaveBeenCalledTimes(1);
+    const row = await caseRow();
+    expect(row.message_status).toBe("muted");
+    expect(row.user_message).toBeNull();
   });
 
   it("does nothing for an existing case, even after a restart (R18)", async () => {
@@ -518,6 +543,29 @@ describe("handleTriage", () => {
       const row = await caseRow();
       expect(row.message_status).toBe("retry_expired");
       expect(row.retry_after).toBeNull();
+    });
+
+    it("sends the vps surface for a ready user and records surface_mismatch as final with a Slack note", async () => {
+      deps.lookupUser = () => snapshot({ journey: { phase: "ready" } });
+      sendMessage.mockResolvedValueOnce("surface_mismatch");
+      await handleTriage(item(), deps);
+      expect((sendMessage.mock.calls[0]![0] as { surface: string }).surface).toBe("vps");
+      const row = await caseRow();
+      expect(row.message_status).toBe("surface_mismatch");
+      expect(row.retry_after).toBeNull();
+      expect(slackText()).toContain("surface_mismatch");
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      await retryUndeliveredMessages(deps);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries with the surface the case was gated on", async () => {
+      sendMessage.mockResolvedValueOnce("vps_asleep");
+      await handleTriage(item(), deps);
+      now = new Date(NOW.getTime() + 11 * 60_000);
+      sendMessage.mockResolvedValueOnce("delivered");
+      await retryUndeliveredMessages(deps);
+      expect((sendMessage.mock.calls[1]![0] as { surface: string }).surface).toBe("pre_vps");
     });
 
     it("treats other platform statuses, including vps_delivery_failed, as final", async () => {

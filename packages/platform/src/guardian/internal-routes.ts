@@ -46,8 +46,8 @@ export interface GuardianInternalRoutesOptions {
   serviceToken: string | undefined;
   /** Signs platform -> VPS deliveries. */
   platformSecret: string;
-  /** Per-handle gateway token check, as for /internal/first-run. VPS routes answer 503 when absent. */
-  verifyInternalToken?: (handle: string, token: string | undefined) => boolean;
+  /** Runtime bearer check for a handle: the hosted per-handle token or a live owned machine's. VPS routes answer 503 when absent. */
+  verifyInternalToken?: (handle: string, token: string | undefined) => boolean | Promise<boolean>;
   /** Owner of a handle, so a gateway can only report for its own owner. VPS routes answer 503 when absent. */
   resolveHandleOwner?: (handle: string) => Promise<string | null>;
   /** The same journey reader `/api/journey` uses (createJourneyLoader), so both derive one phase. */
@@ -120,13 +120,13 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
     await next();
   });
 
-  /** Authenticates a gateway by its per-handle token and resolves the handle's owner. */
+  /** Authenticates a gateway by its runtime token and resolves the handle's owner. */
   async function authVps(c: Context): Promise<VpsCaller | Response> {
     if (!options.verifyInternalToken || !options.resolveHandleOwner) {
       return c.json({ error: 'Service unavailable' }, 503);
     }
     const handle = c.req.header('x-matrix-handle');
-    if (!handle || !options.verifyInternalToken(handle, bearer(c))) return c.json({ error: 'Unauthorized' }, 401);
+    if (!handle || !await options.verifyInternalToken(handle, bearer(c))) return c.json({ error: 'Unauthorized' }, 401);
     const owner = await options.resolveHandleOwner(handle);
     if (!owner) return c.json({ error: 'Forbidden' }, 403);
     return { handle, owner };
@@ -299,8 +299,9 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   });
 
   /**
-   * Routes first, then reserves, then delivers. An owner whose runtime cannot
-   * be reached or is asleep is answered without spending a daily slot. Once
+   * Routes first, then reserves, then delivers. A surface other than the one
+   * central asked for, or a runtime that cannot be reached or is asleep, is
+   * answered without spending a daily slot. Once
    * reserved, a refusal or failed delivery still counts, so a flaky runtime
    * cannot raise the daily limit; a failed delivery answers
    * `vps_delivery_failed`, which central must not retry.
@@ -308,16 +309,21 @@ export function createGuardianInternalRoutes(options: GuardianInternalRoutesOpti
   async function sendGuardianMessage(input: z.infer<typeof GuardianMessageRequestSchema>): Promise<GuardianMessageStatus> {
     const machine = await getActiveUserMachineByClerkId(db, input.clerkUserId);
     const route = resolveGuardianRuntimeRoute(machine, options.substrates);
+    // Central gated automatic send on a surface it derived from the journey
+    // phase; never deliver on a different one (e.g. plan_required with an old
+    // VPS still running). Checked before reserving, so no slot is spent.
+    const routedSurface = route.kind === 'none' ? 'pre_vps' : 'vps';
+    if (routedSurface !== input.surface) return 'surface_mismatch';
     if (route.kind === 'asleep') return 'vps_asleep';
     if (route.kind === 'unreachable') return 'vps_unreachable';
     const reserved = await reserveGuardianMessage(db, {
-      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: route.kind === 'upstream' ? 'vps' : 'pre_vps',
+      clerkUserId: input.clerkUserId, incidentId: input.incidentId, surface: routedSurface,
       text: input.text, now: now(),
     });
     if (!reserved.ok) return reserved.reason;
     if (route.kind === 'none' || !machine) return 'stored';
     const result = await deliverGuardianMessageToVps({
-      handle: machine.handle, clerkUserId: input.clerkUserId, upstream: route.upstream, platformSecret: options.platformSecret,
+      machine, clerkUserId: input.clerkUserId, upstream: route.upstream, platformSecret: options.platformSecret,
       message: { id: reserved.id, incidentId: input.incidentId, text: input.text },
       fetchImpl: options.fetchImpl, dispatcher: options.vpsDispatcher,
     });

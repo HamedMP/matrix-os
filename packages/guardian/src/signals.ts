@@ -8,6 +8,13 @@ import { GuardianHandleSchema, GuardianJourneyPhaseSchema } from "@matrix-os/con
  */
 export type SignalTrust = "server" | "client";
 
+/**
+ * How bad the observation is. Only `warning` and `error` can start triage;
+ * `info` (e.g. a `journey.phase` transition) is context for a case and a cue
+ * to re-check the user's stall rules, never a case by itself.
+ */
+export type SignalSeverity = "info" | "warning" | "error";
+
 /** One observation about one user, from any input path. Carries no raw log or event text. */
 export interface GuardianSignal {
   source: "cloudrun" | "posthog" | "vps" | "stall";
@@ -15,6 +22,7 @@ export interface GuardianSignal {
   clerkUserId: string;
   handle?: string;
   errorClass: string;
+  severity: SignalSeverity;
   phase?: string;
   at: string;
   evidence: { kind: string; ref: string }[];
@@ -25,6 +33,19 @@ export type SignalSink = (signal: GuardianSignal) => void;
 /** True when at least one signal was observed server-side. */
 export function hasServerSignal(signals: readonly GuardianSignal[]): boolean {
   return signals.some(signal => signal.trust === "server");
+}
+
+/**
+ * True when the signal may start triage on its own (C1): observed server-side
+ * at warning or error severity. Stall signals and VPS incidents qualify.
+ */
+export function isTriageSignal(signal: GuardianSignal): boolean {
+  return signal.trust === "server" && (signal.severity === "warning" || signal.severity === "error");
+}
+
+/** True when at least one signal may start triage. */
+export function hasTriageSignal(signals: readonly GuardianSignal[]): boolean {
+  return signals.some(isTriageSignal);
 }
 
 const ERROR_CLASS_MAX = 80;

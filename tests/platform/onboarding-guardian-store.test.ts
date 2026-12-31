@@ -15,6 +15,9 @@ import {
   reserveGuardianMessage,
   setGuardianMuted,
 } from '../../packages/platform/src/db.js';
+import { sql } from 'kysely';
+import { listGuardianStallRules } from '../../packages/platform/src/database/onboarding-guardian.js';
+import { migrateOnboardingGuardian } from '../../packages/platform/src/database/migrations/onboarding-guardian.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './platform-db-test-helper.js';
 import { AccountDeletionRepository } from '../../packages/platform/src/account-deletion/repository.js';
 
@@ -39,15 +42,36 @@ describe('onboarding guardian store', () => {
   beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
-  it('seeds the stall rules once', async () => {
+  it('seeds the stall rules once, with ready_without_chat disabled until the fleet reports first chats', async () => {
     const rules = await db.executor.selectFrom('onboarding_stall_rules')
-      .select(['phase', 'max_duration_seconds']).orderBy('phase').execute();
+      .select(['phase', 'max_duration_seconds', 'enabled']).orderBy('phase').execute();
     expect(rules).toEqual([
-      { phase: 'first_run', max_duration_seconds: 1800 },
-      { phase: 'payment_settling', max_duration_seconds: 600 },
-      { phase: 'provisioning', max_duration_seconds: 900 },
-      { phase: 'ready_without_chat', max_duration_seconds: 86400 },
+      { phase: 'first_run', max_duration_seconds: 1800, enabled: true },
+      { phase: 'payment_settling', max_duration_seconds: 600, enabled: true },
+      { phase: 'provisioning', max_duration_seconds: 900, enabled: true },
+      { phase: 'ready_without_chat', max_duration_seconds: 86400, enabled: false },
     ]);
+  });
+
+  it('lists only enabled stall rules', async () => {
+    expect((await listGuardianStallRules(db)).map(rule => rule.phase)).toEqual(['first_run', 'payment_settling', 'provisioning']);
+    await db.executor.updateTable('onboarding_stall_rules').set({ enabled: true }).where('phase', '=', 'ready_without_chat').execute();
+    await db.executor.updateTable('onboarding_stall_rules').set({ enabled: false }).where('phase', '=', 'first_run').execute();
+    expect((await listGuardianStallRules(db)).map(rule => rule.phase)).toEqual(['payment_settling', 'provisioning', 'ready_without_chat']);
+  });
+
+  it('keeps an operator enable across migration reruns', async () => {
+    await db.executor.updateTable('onboarding_stall_rules').set({ enabled: true }).where('phase', '=', 'ready_without_chat').execute();
+    await migrateOnboardingGuardian(db.kysely);
+    const row = await db.executor.selectFrom('onboarding_stall_rules').select('enabled').where('phase', '=', 'ready_without_chat').executeTakeFirstOrThrow();
+    expect(row.enabled).toBe(true);
+  });
+
+  it('adds the enabled column to a table seeded by an earlier layer and disables ready_without_chat once', async () => {
+    await sql`ALTER TABLE onboarding_stall_rules DROP COLUMN enabled`.execute(db.kysely);
+    await migrateOnboardingGuardian(db.kysely);
+    const rules = await db.executor.selectFrom('onboarding_stall_rules').select(['phase', 'enabled']).orderBy('phase').execute();
+    expect(rules.filter(rule => !rule.enabled).map(rule => rule.phase)).toEqual(['ready_without_chat']);
   });
 
   it('starts a 14 day window once and never moves it', async () => {
