@@ -38,6 +38,12 @@ export const GATEWAY_ROUTE_GROUPS: GatewayRouteGroup[] = [
     plannedModule: "server/app-runtime-routes.ts",
   },
   {
+    id: "app-os",
+    label: "App OS API calls and owner approvals",
+    paths: ["/api/app-os", "/api/app-grants"],
+    plannedModule: "server/app-os-routes.ts",
+  },
+  {
     id: "websockets",
     label: "Main, sync, forward, onboarding, and vocal WebSockets",
     paths: ["/ws", "/ws/forward", "/ws/onboarding", "/ws/vocal"],

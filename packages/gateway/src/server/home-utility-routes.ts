@@ -12,6 +12,7 @@ import type { CronService } from "../cron/service.js";
 import type { Dispatcher } from "../dispatcher.js";
 import type { InteractionLogger } from "../logger.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import type { AppRemoval } from "../app-os/grant-store.js";
 import { registerAppManagementRoutes } from "./app-management-routes.js";
 import type { ServerMessage } from "./types.js";
 
@@ -26,6 +27,7 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  appRemoval?: AppRemoval;
 }
 
 export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
@@ -196,7 +198,7 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath });
+  registerAppManagementRoutes(app, { homePath, ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}) });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());
