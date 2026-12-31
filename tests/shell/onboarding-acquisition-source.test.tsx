@@ -121,10 +121,12 @@ describe("onboarding acquisition source", () => {
     const agentList = screen.getByRole("list", { name: "Coding agents" });
     expect(agentList.className).toContain("flex-col");
     expect(agentList.className).not.toContain("grid-cols-2");
-    expect(agentList.querySelectorAll("li")).toHaveLength(4);
+    expect(agentList.querySelectorAll("li")).toHaveLength(5);
     expect(Array.from(agentList.querySelectorAll("kbd"), (key) => key.textContent)).toEqual([
-      "1", "2", "3", "4",
+      "1", "2", "3", "4", "5",
     ]);
+    // Antigravity is offered but not preselected.
+    expect((screen.getByRole("checkbox", { name: "Antigravity" }) as HTMLInputElement).checked).toBe(false);
     fireEvent.keyDown(window, { key: "1" });
     fireEvent.keyDown(window, { key: "4" });
 
@@ -136,6 +138,9 @@ describe("onboarding acquisition source", () => {
     fireEvent.keyDown(window, { key: "Enter" });
 
     expect(onBuild).toHaveBeenCalledWith(["claude-code", "opencode"]);
+    fireEvent.keyDown(window, { key: "5" });
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onBuild).toHaveBeenLastCalledWith(["claude-code", "opencode", "antigravity"]);
   });
 
   it("submits an immutable empty selection by click and Enter", () => {
