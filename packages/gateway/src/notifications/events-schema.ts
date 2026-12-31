@@ -2,7 +2,7 @@ import { sql, type ColumnType, type Transaction } from "kysely";
 import type { NotificationDatabase } from "./schema.js";
 
 type Timestamp = ColumnType<Date, Date, Date>;
-export type NotificationEventKind = "approval" | "question" | "reply_finished" | "run_failed";
+export type NotificationEventKind = "approval" | "question" | "reply_finished" | "run_failed" | "guardian_tip";
 export interface NotificationEventsTable {
   id: string; owner_id: string; dedupe_key: string;
   kind: NotificationEventKind;
@@ -41,6 +41,13 @@ export async function addCodingAgentNotifications(trx: Transaction<NotificationD
     )`.execute(trx);
   await sql`CREATE INDEX notification_events_active_thread ON notification_events(owner_id,thread_id)
     WHERE state IN ('open','sending','pushed') AND source='coding_agent'`.execute(trx);
+}
+/** Onboarding Guardian tips (spec 2711) land in the owner's "Matrix Guardian" chat. */
+export async function addGuardianTipNotifications(trx: Transaction<NotificationDatabase>): Promise<void> {
+  await sql`ALTER TABLE notification_events
+    DROP CONSTRAINT notification_events_kind_check,
+    ADD CONSTRAINT notification_events_kind_check
+      CHECK (kind IN ('approval','question','reply_finished','run_failed','guardian_tip'))`.execute(trx);
 }
 export interface NotificationAttemptsTable {
   id: string; event_id: string; channel: "expo_push" | "electron" | "web" | "mobile_live"; device_id: string | null;

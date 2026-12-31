@@ -30,7 +30,8 @@ export const GUARDIAN_WATCHED_SERVICES = ["matrix-gateway", "matrix-shell", "mat
 
 export const GUARDIAN_MESSAGE_MAX_CHARS = 600;
 export const GUARDIAN_INCIDENT_CURSOR_PATTERN = /^(\d{1,20}):(\d{1,19})$/;
-const INT8_MAX = 9_223_372_036_854_775_807n;
+// Not a bigint literal: the shell imports this module and targets below ES2020.
+const INT8_MAX = BigInt("9223372036854775807");
 
 /** `<xid8>:<seq>`, both within signed 64-bit range so Postgres casts cannot fail. */
 export const GuardianIncidentCursorSchema = z.string().max(40).refine((value) => {
@@ -159,3 +160,18 @@ export const GuardianVpsMessageSchema = z.strictObject({
   text: GuardianTextSchema,
 });
 export type GuardianVpsMessage = z.infer<typeof GuardianVpsMessageSchema>;
+
+const GUARDIAN_TIP_MESSAGE_ID = /^msg_guardian_[a-f0-9]{32}$/;
+
+/**
+ * Chat message ID of a delivered Guardian tip. One platform message maps to one
+ * chat message, so a retried delivery finds the row instead of appending twice.
+ */
+export function guardianTipMessageId(guardianMessageId: GuardianVpsMessage["id"]): string {
+  return `msg_guardian_${guardianMessageId.slice("gmsg_".length)}`;
+}
+
+/** True only for a Guardian tip's chat message, which shows "Stop these tips". */
+export function isGuardianTipMessageId(id: string): boolean {
+  return GUARDIAN_TIP_MESSAGE_ID.test(id);
+}

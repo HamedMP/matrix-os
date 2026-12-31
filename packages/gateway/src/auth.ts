@@ -104,6 +104,8 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/upgrade",
   "/api/internal/platform-speech/config",
   "/api/internal/platform-funded-ai/config",
+  // Platform-only Guardian delivery (spec 2711): the route checks UPGRADE_TOKEN and refuses owner sessions.
+  "/api/guardian/message",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
   "/api/internal/terminal-acceptance/run",

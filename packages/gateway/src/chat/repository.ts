@@ -636,6 +636,14 @@ export class ChatRepository {
       )));
   }
 
+  /** Server-only Guardian tips (spec 2711): one owner transaction; message events publish after commit. */
+  async withServerMessageAppend<T>(work: (trx: Executor, chats: ChatRepository,
+    publish: (owner: ChatOwner, revision: number, message: CanonicalChatMessage) => Promise<void>) => Promise<T>): Promise<T> {
+    return this.transact(trx => work(trx, new ChatRepository(trx, true, this.outboxDelivery, this.repositoryOptions),
+      (owner, revision, message) => this.appendOutbox(trx, owner, message.chatId, revision, "chat.updated",
+        { messageId: message.id, seq: message.seq }, undefined, { messages: [message] })));
+  }
+
   async appendOutboxEvent(
     ownerInput: ChatOwner,
     chatId: string,

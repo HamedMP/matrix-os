@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'node:crypto';
 import type { Dispatcher } from 'undici';
 import type { GuardianVpsMessage } from '@matrix-os/contracts/onboarding-guardian';
 import { buildPlatformVerificationToken } from '../platform-token.js';
@@ -9,6 +10,19 @@ import { errorNameOf, logEvent } from '../structured-log.js';
 
 export const GUARDIAN_VPS_MESSAGE_PATH = '/api/guardian/message';
 const VPS_DELIVERY_TIMEOUT_MS = 10_000;
+export const GUARDIAN_PROOF_HEADER = 'x-matrix-guardian-proof';
+
+/**
+ * Positive platform-origin proof the gateway requires (ruling R33): the browser
+ * session proxy forwards the same bearer but never signs bodies. Mirrors
+ * `packages/gateway/src/guardian/proof.ts`: `<ts>.<hex>` where hex is
+ * HMAC-SHA256(key = the handle's verification token, `guardian-message:${ts}:${sha256hex(body)}`).
+ */
+export function buildGuardianMessageProof(token: string, body: string, nowMs: number): string {
+  const ts = Math.floor(nowMs / 1000);
+  const bodyHash = createHash('sha256').update(body).digest('hex');
+  return `${ts}.${createHmac('sha256', token).update(`guardian-message:${ts}:${bodyHash}`).digest('hex')}`;
+}
 /** Platform states where a runtime is asleep or on its way there; checked before reserving. */
 const ASLEEP_STATUSES = new Set(['stopped', 'suspending', 'suspended', 'resuming']);
 const ROUTABLE_STATUSES = new Set(['running', 'recovering']);
@@ -47,11 +61,13 @@ export interface GuardianVpsDeliveryInput {
   fetchImpl?: typeof fetch;
   /** The shared customer-VPS pool, used for upstreams that need no verified transport. */
   dispatcher?: Dispatcher;
+  now?: () => number;
 }
 
 /**
  * Forwards one Guardian message to the owner's gateway with the per-handle
- * `x-platform-verified` proof. A 409 is the gateway refusing (its own mute or
+ * platform bearer (the VPS's `UPGRADE_TOKEN`), like other platform-to-VPS calls,
+ * plus a signed body proof. A 409 is the gateway refusing (its own mute or
  * daily-limit mirror); an ingress `runtime_asleep` answer is asleep; any other
  * failure, timeout or redirect is unreachable.
  */
@@ -59,9 +75,13 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
   if (!input.platformSecret) return 'unreachable';
   const fetchImpl = input.fetchImpl ?? fetch;
   const { upstream } = input;
+  const token = buildPlatformVerificationToken(input.handle, input.platformSecret);
+  // Signed over exactly the string sent as the body.
+  const body = JSON.stringify(input.message);
   const headers = new Headers({
     'content-type': 'application/json',
-    'x-platform-verified': buildPlatformVerificationToken(input.handle, input.platformSecret),
+    authorization: `Bearer ${token}`,
+    [GUARDIAN_PROOF_HEADER]: buildGuardianMessageProof(token, body, (input.now ?? Date.now)()),
   });
   applyUpstreamCredentials(headers, upstream);
   const dispatcher = needsVerifiedTransport(upstream) ? verifiedDispatcher(upstream) : input.dispatcher;
@@ -69,7 +89,7 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
     const response = await fetchImpl(upstream.url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(input.message),
+      body,
       redirect: 'error',
       signal: AbortSignal.timeout(VPS_DELIVERY_TIMEOUT_MS),
       ...(dispatcher ? { dispatcher } : {}),
