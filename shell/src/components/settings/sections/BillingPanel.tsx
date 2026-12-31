@@ -6,6 +6,7 @@ import {
   getMatrixBillingTrialDurationDays,
 } from "@matrix-os/contracts";
 import type { MatrixBillingActiveCheckout } from "@matrix-os/contracts";
+import { appStoreBillingView } from "@matrix-os/ui/billing";
 import {
   useEffect,
   useEffectEvent,
@@ -35,6 +36,7 @@ import type {
   BillingEntitlementSummary,
   BillingTrialOffer,
 } from "@/hooks/useMatrixBillingAccess";
+import { AppStoreBillingPanel } from "./AppStoreBillingPanel";
 import { ActiveBillingPanel, BillingPortalButton, TrialPaymentRecoveryPanel } from "./BillingManagementPanel";
 import { isSelfHostedDocument } from "@/lib/self-host-mode";
 import {
@@ -522,10 +524,22 @@ export function BillingPanel({
     checkoutReturnPath,
     checkoutRuntimeSlot,
   };
-  if (selfHostedDocument) {
-    return <BillingPanelInner {...props} selectedPlan={undefined} />;
+  // The server refuses Stripe checkout and the portal while Apple bills the owner,
+  // so the Stripe panel comes back only once the App Store plan has ended.
+  const appStorePlan = mode === "add-computer" ? null : appStoreBillingView(entitlement);
+  if (appStorePlan && (appStorePlan.billsOwner || active === true)) {
+    return <AppStoreBillingPanel view={appStorePlan} />;
   }
-  return <ManagedBillingPanel {...props} />;
+  const stripePanel = selfHostedDocument
+    ? <BillingPanelInner {...props} selectedPlan={undefined} />
+    : <ManagedBillingPanel {...props} />;
+  if (!appStorePlan) return stripePanel;
+  return (
+    <div className="space-y-4">
+      <AppStoreBillingPanel view={appStorePlan} />
+      {stripePanel}
+    </div>
+  );
 }
 
 function ManagedBillingPanel(props: {

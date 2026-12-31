@@ -251,7 +251,7 @@ export function TrialPaymentRecoveryPanel({
   );
 }
 
-function BillingMetric({
+export function BillingMetric({
   label,
   value,
   detail,

@@ -8,6 +8,9 @@ import SettingsView from "../../desktop/src/renderer/src/features/settings/Setti
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
+// Billing status v2 always carries these.
+const versionTwoFields = { canPurchaseInApp: false, appStoreOffer: null };
+
 const activeBilling = {
   access: { runtimeProxyAllowed: true, reason: "active" },
   trialOffer: { eligible: false, durationDays: 3 },
@@ -32,11 +35,11 @@ const activeBilling = {
   },
 };
 
-function makeApi(statusResponse: unknown) {
+function makeApi(statusResponse: object) {
   return {
     baseUrl: "https://app.matrix-os.com",
     forRuntime(_runtimeSlot: string) { return this; },
-    get: vi.fn(async () => statusResponse),
+    get: vi.fn(async (): Promise<unknown> => ({ ...versionTwoFields, ...statusResponse })),
     getText: vi.fn(),
     post: vi.fn(async (path: string) => ({
       url: path === "/billing/portal" ? "https://billing.stripe.test/session" : "https://checkout.stripe.test/session",
@@ -92,7 +95,7 @@ describe("desktop billing settings", () => {
     render(<BillingSection />);
 
     await waitFor(() => expect(screen.getByText("Billing active")).not.toBeNull());
-    expect(api.get).toHaveBeenCalledWith("/billing/status?trialOfferVersion=2");
+    expect(api.get).toHaveBeenCalledWith("/billing/status?trialOfferVersion=2&entitlementSourceVersion=2");
     expect(screen.getByText("Builder")).not.toBeNull();
     expect(screen.getByText("2 of 2")).not.toBeNull();
     expect(screen.queryByText("Default machine")).toBeNull();
@@ -329,6 +332,7 @@ describe("desktop billing settings", () => {
 
   it("refreshes checkout recovery after opening Stripe and when the app regains focus", async () => {
     const noBilling = {
+      ...versionTwoFields,
       access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
       entitlement: null,
       trialOffer: { eligible: true, durationDays: 3 },
@@ -361,6 +365,7 @@ describe("desktop billing settings", () => {
 
   it("ignores an older focus refresh after abandonment returns newer state", async () => {
     const openCheckout = {
+      ...versionTwoFields,
       access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
       entitlement: null,
       trialOffer: { eligible: true, durationDays: 3 },

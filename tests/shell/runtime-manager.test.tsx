@@ -724,7 +724,7 @@ describe("RuntimeManager", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "/api/auth/computers?include=owned") return json(inventory);
-      if (url === "/billing/status" || url === "/billing/status?trialOfferVersion=2") return json(billingStatus(2));
+      if (url === "/billing/status" || url === "/billing/status?trialOfferVersion=2&entitlementSourceVersion=2") return json(billingStatus(2));
       if (url.startsWith("/billing/status?runtimeSlot=")) {
         billingReads += 1;
         return json({
@@ -761,7 +761,7 @@ describe("RuntimeManager", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url === "/api/auth/computers?include=owned") return json(inventory);
-      if (url === "/billing/status" || url === "/billing/status?trialOfferVersion=2") return json(billingStatus(2));
+      if (url === "/billing/status" || url === "/billing/status?trialOfferVersion=2&entitlementSourceVersion=2") return json(billingStatus(2));
       if (url.startsWith("/billing/status?runtimeSlot=")) {
         billingReads += 1;
         return billingReads > 1

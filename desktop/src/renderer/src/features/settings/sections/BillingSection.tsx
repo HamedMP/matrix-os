@@ -1,20 +1,22 @@
 import { CreditCard, ExternalLink } from "@renderer/lib/hugeicons";
 import {
-  MatrixBillingStatusSchema,
+  MatrixBillingStatusV2Schema,
   getMatrixBillingDefaultPlanSlug,
   getMatrixBillingTrialDurationDays,
   MATRIX_HOSTED_TRIAL_RETENTION_NOTICE,
   MATRIX_HOSTED_BILLING_REGIONS,
   closestMatrixRegionSlug,
   type MatrixHostedBillingRegionSlug,
-  type MatrixBillingPublicEntitlement,
-  type MatrixBillingStatus,
+  type MatrixBillingPublicEntitlementV2,
+  type MatrixBillingStatusV2,
 } from "@matrix-os/contracts";
+import { appStoreBillingView, type AppStoreBillingView } from "@matrix-os/ui/billing";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { Button } from "../../../design/primitives";
 import { invoke } from "../../../lib/operator";
 import { useConnection } from "../../../stores/connection";
+import { AppStoreBillingManagement, AppStoreBillingNotice } from "./AppStoreBilling";
 import { Card, Row, SettingsSectionHeader } from "./section-kit";
 
 const BillingRedirectSchema = z.strictObject({
@@ -25,7 +27,7 @@ const BillingRedirectSchema = z.strictObject({
 });
 const BillingAbandonSchema = z.strictObject({ abandoned: z.boolean() });
 
-type BillingEntitlement = MatrixBillingPublicEntitlement;
+type BillingEntitlement = MatrixBillingPublicEntitlementV2;
 type BillingInterval = "monthly";
 type BillingPlan = "matrix_starter" | "matrix_builder" | "matrix_max";
 type BillingRegion = MatrixHostedBillingRegionSlug;
@@ -105,6 +107,12 @@ function entitlementSummary(entitlement: BillingEntitlement | null): string {
   return `${planLabel(entitlement.planSlug)} · ${formatStatus(entitlement.status)}`;
 }
 
+function billingHeadline(active: boolean, appStorePlan: AppStoreBillingView | null): string {
+  if (appStorePlan?.state === "paused") return "Billing paused";
+  if (appStorePlan?.state === "ended") return "Plan ended";
+  return active ? "Billing active" : "Billing required";
+}
+
 function billingUiReducer(state: BillingUiState, action: BillingUiAction): BillingUiState {
   switch (action.type) {
     case "set-plan":
@@ -126,7 +134,7 @@ async function openBillingUrl(url: string): Promise<void> {
 
 function useBillingStatus() {
   const api = useConnection((s) => s.api);
-  const [status, setStatus] = useState<MatrixBillingStatus | null>(null);
+  const [status, setStatus] = useState<MatrixBillingStatusV2 | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const refreshSequenceRef = useRef(0);
@@ -142,8 +150,9 @@ function useBillingStatus() {
     setLoading(true);
     setError(false);
     try {
-      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2");
-      const parsed = MatrixBillingStatusSchema.parse(raw);
+      // Without the source version the server shows a plan bought in the iOS app as support-managed (spec 2796).
+      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2&entitlementSourceVersion=2");
+      const parsed = MatrixBillingStatusV2Schema.parse(raw);
       if (refreshSequence !== refreshSequenceRef.current) return;
       setStatus(parsed);
     } catch (err: unknown) {
@@ -181,6 +190,7 @@ export default function BillingSection() {
 
   const active = status?.access.runtimeProxyAllowed === true;
   const entitlement = status?.entitlement ?? null;
+  const appStorePlan = appStoreBillingView(entitlement);
   const activeCheckout = status?.activeCheckout ?? null;
   const selectedPlan = activeCheckout?.planSlug ?? ui.plan ?? getMatrixBillingDefaultPlanSlug(status?.trialOffer);
   const trialDurationDays = getMatrixBillingTrialDurationDays(status?.trialOffer, selectedPlan);
@@ -256,10 +266,12 @@ export default function BillingSection() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-              {loading ? "Checking billing..." : active ? "Billing active" : "Billing required"}
+              {loading ? "Checking billing..." : billingHeadline(active, appStorePlan)}
             </p>
             <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-              {loading ? "Reading your platform billing status." : entitlementSummary(entitlement)}
+              {loading
+                ? "Reading your platform billing status."
+                : appStorePlan ? `${appStorePlan.planLabel} · ${appStorePlan.statusLabel}` : entitlementSummary(entitlement)}
             </p>
           </div>
           <Button onClick={() => void refresh()} disabled={loading}>
@@ -273,11 +285,14 @@ export default function BillingSection() {
           </p>
         ) : null}
 
+        {appStorePlan ? <AppStoreBillingNotice plan={appStorePlan} /> : null}
+
         <Row label="Access" value={loading ? "Checking" : active ? "Runtime allowed" : "Runtime locked"} />
         {entitlement ? (
           <>
             <Row label="Plan" value={planLabel(entitlement.planSlug)} />
-            <Row label="Status" value={formatStatus(entitlement.status)} />
+            <Row label="Status" value={appStorePlan?.statusLabel ?? formatStatus(entitlement.status)} />
+            {appStorePlan?.facts.map((fact) => <Row key={fact.label} label={fact.label} value={fact.value} />)}
             <Row
               label="Runtime slots"
               value={`${entitlement.includedRuntimeSlots + entitlement.addonRuntimeSlots} of ${entitlement.maxRuntimeSlots}`}
@@ -285,34 +300,38 @@ export default function BillingSection() {
           </>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
-          <div className="min-w-0 flex-1 basis-64">
-            <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
-              Billing management
-            </p>
-            <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
-              {loading
-                ? "Checking billing management availability."
-                : error || !api
-                  ? "Refresh your billing status to check whether billing management is available."
-                  : portalAvailable
-                    ? "Manage your subscription, invoices, and payment methods in your browser."
-                    : entitlement?.source === "override"
-                      ? "This account has no linked billing customer. Contact the Matrix team for billing help."
-                      : "Billing management is not available for this account yet."}
-            </p>
+        {appStorePlan ? (
+          <AppStoreBillingManagement plan={appStorePlan} onOpen={(url) => void openBillingUrl(url)} />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="min-w-0 flex-1 basis-64">
+              <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                Billing management
+              </p>
+              <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
+                {loading
+                  ? "Checking billing management availability."
+                  : error || !api
+                    ? "Refresh your billing status to check whether billing management is available."
+                    : portalAvailable
+                      ? "Manage your subscription, invoices, and payment methods in your browser."
+                      : entitlement?.source === "override"
+                        ? "This account has no linked billing customer. Contact the Matrix team for billing help."
+                        : "Billing management is not available for this account yet."}
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              onClick={() => void openPortal()}
+              disabled={!api || loading || error || !portalAvailable || ui.actionLoading !== null}
+            >
+              {ui.actionLoading === "portal" ? "Opening..." : "Manage billing"}
+              <ExternalLink size={14} />
+            </Button>
           </div>
-          <Button
-            variant="primary"
-            onClick={() => void openPortal()}
-            disabled={!api || loading || error || !portalAvailable || ui.actionLoading !== null}
-          >
-            {ui.actionLoading === "portal" ? "Opening..." : "Manage billing"}
-            <ExternalLink size={14} />
-          </Button>
-        </div>
+        )}
 
-        {!active ? (
+        {!active && !appStorePlan?.billsOwner ? (
           <div className="flex flex-col gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
             <div className="grid gap-3">
               <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>

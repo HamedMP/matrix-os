@@ -3,6 +3,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerBillingStatus, appStoreBillingStatus } from "../fixtures/app-store-billing.js";
 import { mockBrowserTimeZone } from "../helpers/browser-timezone.js";
 
 const clerkState = vi.hoisted(() => ({
@@ -330,7 +331,7 @@ describe("BillingGate", () => {
 
     await screen.findByRole("button", { name: "Continue to pay" });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/billing/status?runtimeSlot=studio&trialOfferVersion=2",
+      "/billing/status?runtimeSlot=studio&trialOfferVersion=2&entitlementSourceVersion=2",
       expect.objectContaining({ method: "GET" }),
     );
 
@@ -372,7 +373,7 @@ describe("BillingGate", () => {
     expect(await screen.findByText("Matrix workspace")).toBeTruthy();
     expect(screen.queryByText("Opening Matrix OS sign in")).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
-      "/billing/status?trialOfferVersion=2",
+      "/billing/status?trialOfferVersion=2&entitlementSourceVersion=2",
       expect.objectContaining({
         credentials: "include",
         method: "GET",
@@ -574,6 +575,29 @@ describe("BillingGate", () => {
     ).toBe(true);
     expect(screen.getByRole("button", { name: "Continue to pay" })).toBeTruthy();
     expect(screen.queryByTestId("pricing-table")).toBeNull();
+  });
+
+  it("sends an owner whose App Store payment failed to Apple, not to a checkout the server refuses", async () => {
+    vi.unstubAllEnvs();
+    clerkState.isLoaded = true;
+    clerkState.isSignedIn = true;
+    clerkState.activePlan = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => new Response(
+      JSON.stringify(answerBillingStatus(String(input), appStoreBillingStatus("paused"))),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    const { BillingGate } = await loadBillingGate();
+
+    render(
+      <BillingGate>
+        <div>Matrix workspace</div>
+      </BillingGate>,
+    );
+
+    expect(await screen.findByText("Your App Store payment didn’t go through")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Update payment method" })).toBeTruthy();
+    expect(screen.queryByText("Choose your Matrix computer")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Continue to pay" })).toBeNull();
   });
 
   it("shows the guardian tip above the blurred billing layer and keeps it clickable", async () => {
@@ -779,7 +803,7 @@ describe("BillingGate", () => {
     clerkState.activePlan = null;
     clerkState.getToken.mockResolvedValue("clerk-token");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      if (input === "/billing/status?trialOfferVersion=2") {
+      if (input === "/billing/status?trialOfferVersion=2&entitlementSourceVersion=2") {
         return new Response(JSON.stringify({ access: { runtimeProxyAllowed: true } }), {
           status: 200,
           headers: { "content-type": "application/json" },
