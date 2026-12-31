@@ -14,6 +14,7 @@ import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience"
 import GetStartedHost from "./features/get-started/GetStartedHost";
 import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetHost";
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
+import LiveControlHost from "./features/live-control/LiveControlHost";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
 import { useShortcuts } from "./stores/shortcuts";
@@ -69,6 +70,7 @@ export default function App() {
         <OnboardingWidgetHost />
       </GetStartedHost>
       <DesktopSupportWidget />
+      <LiveControlHost />
       <DesktopUpdateExperience />
       <Toaster
         position="bottom-right"
