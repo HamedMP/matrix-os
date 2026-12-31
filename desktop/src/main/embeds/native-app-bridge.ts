@@ -49,6 +49,7 @@ function parseQueryResponse(query: NativeAppQuery, value: unknown): unknown {
         return z.strictObject({ id: z.string().min(1).max(512) });
       case "bulkInsert":
         return z.strictObject({ ids: z.array(z.string().min(1).max(512)).max(200) });
+      case "saveWhiteboardScene":
       case "compareAndSwap":
         return z.strictObject({ ok: z.boolean() });
       case "update":
