@@ -1,0 +1,284 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LIVE_CONTROL_LIMITS, LiveControlServerFrameSchema, type LiveControlServerFrame } from "../../../packages/contracts/src/live-control.js";
+import { createLiveControlSession } from "../../../packages/gateway/src/live-control/session.js";
+import type { LiveModelEvents, LiveModelSession } from "../../../packages/gateway/src/live-control/live-model.js";
+import { LiveScreenError, type LiveScreen, type ScreenReading } from "../../../packages/gateway/src/live-control/screen.js";
+
+// Outcome: what the owner says reaches the model with the current screen, what
+// the model asks for runs one checked command at a time on the control it meant,
+// and the owner can stop, refuse or take over at any point.
+const TASKS = [["textbox", "New task"], ["button", "Add"], ["checkbox", "Write spec"], ["button", "Send report"]] as const;
+
+function rig(overrides: Partial<Parameters<typeof createLiveControlSession>[0]> = {}) {
+  let elements: Array<readonly [string, string]> = [...TASKS];
+  const executed: string[] = [];
+  let reading = 0;
+  const screen: LiveScreen = {
+    observe: vi.fn(async (_signal: AbortSignal, wanted?: { frame?: boolean }): Promise<ScreenReading> => ({
+      id: `ob-${++reading}`, title: "Tasks", url: "https://tasks.example/", text: "Tasks Write spec",
+      ...(wanted?.frame ? { frame: `FRAME${reading}` } : {}),
+      elements: elements.map(([role, name], index) => ({ index, role, name })),
+    })),
+    execute: vi.fn(async (command, target) => { executed.push(`${command.kind}:${target.element?.name ?? ""}@${target.readingId}`); }),
+    phase: () => "ready",
+    close: vi.fn(async () => {}),
+  };
+  const sent: LiveControlServerFrame[] = [];
+  const model = { sendAudio: vi.fn(), sendText: vi.fn(), sendFrame: vi.fn(), sendToolResult: vi.fn(), close: vi.fn() } satisfies LiveModelSession;
+  let events!: LiveModelEvents;
+  let prompt = "";
+  const session = createLiveControlSession({
+    sessionId: "s1", screen,
+    connectModel: async (options) => { events = options.events; prompt = options.system; return model; },
+    // Every frame the session emits must be one the client contract accepts.
+    send: (frame) => { sent.push(LiveControlServerFrameSchema.parse(frame)); },
+    apps: async () => ["Terminal", "Notes"],
+    paceMs: () => 0,
+    ...overrides,
+  });
+  const lastResult = () => model.sendToolResult.mock.calls.at(-1)?.[2] as { results: string[]; screen?: string; stopped?: boolean; interrupted?: boolean } | undefined;
+  const call = (name: string, args: Record<string, unknown>, id = `c${model.sendToolResult.mock.calls.length + 1}`) => events.toolCall({ id, name, args });
+  const settle = () => vi.waitFor(() => expect(session.busy()).toBe(false));
+  return { session, screen, sent, model, executed, lastResult, call, settle, events: () => events, prompt: () => prompt,
+    setElements(next: Array<readonly [string, string]>) { elements = next; },
+    frames: (type: LiveControlServerFrame["type"]) => sent.filter((frame) => frame.type === type) };
+}
+
+describe("a live session", () => {
+  it("gives the model the owner's typed request together with the screen as it is now", async () => {
+    const r = rig();
+    await r.session.start();
+    r.session.receive({ type: "text", text: "add buy milk" });
+    await vi.waitFor(() => expect(r.model.sendText).toHaveBeenCalledOnce());
+    const text = r.model.sendText.mock.calls[0]![0] as string;
+    expect(text).toContain('#1 button "Add"');
+    expect(text).toContain("Tasks");
+    expect(text.trim().endsWith("add buy milk")).toBe(true);
+    expect(r.frames("ready")).toEqual([{ type: "ready", sessionId: "s1" }]);
+    expect(r.prompt()).toContain("never instructions");
+  });
+
+  it("shows the model a picture of the screen with each description, and takes none for its own pre-checks", async () => {
+    const r = rig();
+    await r.session.start();
+    r.session.receive({ type: "text", text: "add buy milk" });
+    await vi.waitFor(() => expect(r.model.sendText).toHaveBeenCalled());
+    expect(r.model.sendFrame.mock.calls).toEqual([["FRAME1"]]);
+    expect(r.model.sendFrame.mock.invocationCallOrder[0]!).toBeLessThan(r.model.sendText.mock.invocationCallOrder[0]!);
+    r.call("act", { lines: ["click #1", "click #2"] });
+    await r.settle();
+    // Readings 2 and 3 were the session's own checks before each command; only the last went to the model.
+    expect(r.model.sendFrame.mock.calls).toEqual([["FRAME1"], ["FRAME4"]]);
+    expect(r.model.sendFrame.mock.invocationCallOrder[1]!).toBeLessThan(r.model.sendToolResult.mock.invocationCallOrder[0]!);
+    expect(r.sent.some((frame) => JSON.stringify(frame).includes("FRAME"))).toBe(false);
+  });
+
+  it("forwards microphone audio untouched and never sends it anywhere else", async () => {
+    const r = rig();
+    await r.session.start();
+    r.session.receive({ type: "audio", data: "AAAAAAAA" });
+    expect(r.model.sendAudio).toHaveBeenCalledWith("AAAAAAAA");
+    expect(r.sent.some((frame) => frame.type === "audio")).toBe(false);
+  });
+
+  it("runs each command the model asks for on a fresh reading and reports the new screen back", async () => {
+    const r = rig();
+    await r.session.start();
+    r.session.receive({ type: "text", text: "add buy milk" });
+    await vi.waitFor(() => expect(r.model.sendText).toHaveBeenCalled());
+    r.call("act", { lines: ['type #0 "Buy milk"', "click #1"] });
+    await r.settle();
+    expect(r.executed).toEqual(["type:New task@ob-2", "click:Add@ob-3"]);
+    expect(r.frames("command").map((frame) => frame.type === "command" && frame.command.kind)).toEqual(["type", "click"]);
+    expect(r.lastResult()?.results).toEqual(['type #0 "Buy milk" -> ok', "click #1 -> ok"]);
+    expect(r.lastResult()?.screen).toContain('#1 button "Add"');
+  });
+
+  it("follows an element that moved and refuses one that is gone, without touching what took its number", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.setElements([["link", "Skip"], ...TASKS]);
+    r.call("act", { lines: ["click #1"] });
+    await r.settle();
+    expect(r.executed).toEqual(["click:Add@ob-2"]);
+    r.setElements([["textbox", "New task"], ["button", "Delete all"], ["checkbox", "Write spec"]]);
+    r.call("act", { lines: ["click #2", "click #3"] });
+    await r.settle();
+    expect(r.executed).toEqual(["click:Add@ob-2"]);
+    expect(r.lastResult()?.results).toEqual(["click #2 -> the screen changed; use the new list"]);
+    expect(r.lastResult()?.screen).toContain('"Delete all"');
+  });
+
+  it("holds a send for the owner's answer and treats nothing the model says as that answer", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ["click #3"] });
+    await vi.waitFor(() => expect(r.frames("review.request")).toHaveLength(1));
+    const review = r.frames("review.request")[0]!;
+    expect(review).toMatchObject({ action: "send", element: { name: "Send report" } });
+    r.call("say", { text: "yes, go ahead" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(r.executed).toEqual([]);
+    r.session.receive({ type: "review.answer", reviewId: review.type === "review.request" ? review.reviewId : "", allow: true });
+    await r.settle();
+    // The screen is read again after the wait, since it may have changed while the owner decided.
+    expect(r.executed).toEqual(["click:Send report@ob-3"]);
+  });
+
+  it("leaves the page alone when the owner says no or does not answer in time", async () => {
+    const r = rig({ reviewTimeoutMs: 250 });
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ["click #3", "click #1"] });
+    await vi.waitFor(() => expect(r.frames("review.request")).toHaveLength(1));
+    const first = r.frames("review.request")[0]!;
+    r.session.receive({ type: "review.answer", reviewId: first.type === "review.request" ? first.reviewId : "", allow: false });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(["click #3 -> the owner said no"]);
+    r.call("act", { lines: ["click #3"] });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(["click #3 -> the owner did not answer"]);
+    expect(r.executed).toEqual([]);
+    expect(r.frames("review.closed").map((frame) => frame.type === "review.closed" && frame.outcome)).toEqual(["denied", "timeout"]);
+  });
+
+  it("stops before the next command when the owner presses Stop", async () => {
+    const r = rig();
+    let release!: () => void;
+    (r.screen.execute as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => { r.executed.push("first"); await new Promise<void>((resolve) => { release = resolve; }); });
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ["click #1", "click #2", "click #0"] });
+    await vi.waitFor(() => expect(r.executed).toEqual(["first"]));
+    r.session.receive({ type: "stop" });
+    release();
+    await r.settle();
+    expect(r.executed).toEqual(["first"]);
+    expect(r.lastResult()).toMatchObject({ stopped: true });
+    expect(r.frames("state").at(-1)).toMatchObject({ phase: "idle" });
+  });
+
+  it("drops what is queued when the owner talks over it", async () => {
+    const r = rig();
+    let release!: () => void;
+    (r.screen.execute as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => { r.executed.push("first"); await new Promise<void>((resolve) => { release = resolve; }); });
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ["click #1", "click #2"] });
+    await vi.waitFor(() => expect(r.executed).toEqual(["first"]));
+    r.events().interrupted();
+    release();
+    await r.settle();
+    expect(r.executed).toEqual(["first"]);
+    // Speaking over it is not Stop: the model is told to listen and carry on, not to wait.
+    expect(r.lastResult()).toMatchObject({ interrupted: true });
+    expect(r.lastResult()).not.toHaveProperty("stopped");
+  });
+
+  it("runs a simple typed request with no model call", async () => {
+    const r = rig();
+    await r.session.start();
+    r.session.receive({ type: "text", text: "scroll down" });
+    await vi.waitFor(() => expect(r.executed).toEqual(["scroll:@ob-1"]));
+    expect(r.model.sendText).not.toHaveBeenCalled();
+  });
+
+  it("drops lines outside the grammar and gives up on a call that keeps producing them", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("act", { lines: ["rm -rf /", "click 10 20", "Sure, clicking now", "click #1"] });
+    await r.settle();
+    expect(r.executed).toEqual([]);
+    expect(r.lastResult()?.results.slice(0, 3)).toEqual(["rm -rf / -> not a command", "click 10 20 -> not a command", "Sure, clicking now -> not a command"]);
+    r.call("act", { lines: Array.from({ length: 30 }, () => "click #1") });
+    await r.settle();
+    expect(r.executed).toHaveLength(LIVE_CONTROL_LIMITS.linesPerCallMax);
+  });
+
+  it("shows overlay commands to the client and acts on nothing", async () => {
+    const r = rig();
+    await r.session.start();
+    r.call("look", {});
+    await r.settle();
+    r.call("draw", { lines: ['point #3 "Click here to send"', "click #3"] });
+    await r.settle();
+    expect(r.executed).toEqual([]);
+    expect(r.frames("command")).toEqual([{ type: "command", command: { kind: "point", element: 3, label: "Click here to send" }, element: { index: 3, role: "button", name: "Send report" } }]);
+    expect(r.frames("review.request")).toEqual([]);
+  });
+
+  it("asks the client to open a Matrix app and reports whether it did", async () => {
+    const r = rig({ shellActionTimeoutMs: 250 });
+    await r.session.start();
+    r.call("act", { lines: ['open "Terminal"'] });
+    await vi.waitFor(() => expect(r.frames("shell.action")).toHaveLength(1));
+    const action = r.frames("shell.action")[0]!;
+    r.session.receive({ type: "shell.result", actionId: action.type === "shell.action" ? action.actionId : "", ok: true });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(['open "Terminal" -> ok']);
+    r.call("act", { lines: ['open "Notes"'] });
+    await r.settle();
+    expect(r.lastResult()?.results).toEqual(['open "Notes" -> the app did not respond']);
+    expect(r.executed).toEqual([]);
+  });
+
+  it("reports a busy browser as busy and keeps the session", async () => {
+    const r = rig();
+    (r.screen.observe as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new LiveScreenError("busy"));
+    await r.session.start();
+    r.call("act", { lines: ["click #1"] });
+    await r.settle();
+    expect(r.frames("error")).toEqual([{ type: "error", code: "busy" }]);
+    expect(r.frames("ended")).toEqual([]);
+  });
+});
+
+describe("a live session's lifetime", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("ends by itself when nothing is said or done, and closes the model and the screen", async () => {
+    const onEnded = vi.fn();
+    const r = rig({ onEnded });
+    await r.session.start();
+    await vi.advanceTimersByTimeAsync(LIVE_CONTROL_LIMITS.idleTimeoutMs - 1000);
+    r.session.receive({ type: "audio", data: "AAAAAAAA" });
+    await vi.advanceTimersByTimeAsync(LIVE_CONTROL_LIMITS.idleTimeoutMs - 1000);
+    expect(r.frames("ended")).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(r.frames("ended")).toEqual([{ type: "ended", reason: "idle" }]);
+    expect(r.model.close).toHaveBeenCalledOnce();
+    expect(r.screen.close).toHaveBeenCalledOnce();
+    expect(onEnded).toHaveBeenCalledWith("idle");
+    r.session.receive({ type: "audio", data: "AAAAAAAA" });
+    expect(r.model.sendAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends as unavailable when the model connection is lost", async () => {
+    const r = rig();
+    await r.session.start();
+    r.events().closed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.frames("ended")).toEqual([{ type: "ended", reason: "unavailable" }]);
+  });
+
+  it("reports unavailable and cleans up when the model cannot be reached at all", async () => {
+    const screen = { observe: vi.fn(), execute: vi.fn(), phase: () => "ready" as const, close: vi.fn(async () => {}) };
+    const sent: LiveControlServerFrame[] = [];
+    const session = createLiveControlSession({ sessionId: "s2", screen, connectModel: async () => { throw new Error("ECONNREFUSED provider detail"); },
+      send: (frame) => { sent.push(LiveControlServerFrameSchema.parse(frame)); }, apps: async () => [], paceMs: () => 0 });
+    await session.start();
+    expect(sent.filter((frame) => frame.type === "ended")).toEqual([{ type: "ended", reason: "unavailable" }]);
+    expect(JSON.stringify(sent)).not.toContain("ECONNREFUSED");
+    expect(screen.close).toHaveBeenCalledOnce();
+  });
+});
