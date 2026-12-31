@@ -1,4 +1,4 @@
-import type { LiveControlCommand, LiveControlElement } from "@matrix-os/contracts/live-control";
+import type { LiveControlClientFrame, LiveControlCommand, LiveControlElement } from "@matrix-os/contracts/live-control";
 
 /** One reading of a screen: what is on it and the controls that can be acted on. */
 export interface ScreenReading {
@@ -32,5 +32,7 @@ export interface LiveScreen {
   execute(command: ScreenCommand, target: { readingId: string; element?: LiveControlElement }, signal: AbortSignal): Promise<void>;
   /** `paused` while the owner has taken the screen back. */
   phase(): "ready" | "paused";
+  /** For a screen the client runs: the client's answers to reads and commands. */
+  receive?(frame: LiveControlClientFrame): void;
   close(): Promise<void>;
 }

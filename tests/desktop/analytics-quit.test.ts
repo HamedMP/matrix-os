@@ -51,7 +51,7 @@ function registerMacQuitWiring(dependencies: {
     let disposeNotifications = dependencies.disposeNotifications;
     const navigationCacheDrained = true, planDrained = true, planDiagnosticsDrained = true, importsDrained = true, downloadsDrained = true;
     const installedAppsDrained = true, installedApps = null, drainingInstalledApps = false, disposeMainWindowActions = null;
-    let updateCheckTimer, closeCodingAgentThreadEvents, terminalWindows, shortcutWiring, computerCredentials, localTerminalStreams = null;
+    let updateCheckTimer, closeCodingAgentThreadEvents, terminalWindows, shortcutWiring, computerCredentials, liveControlMac, localTerminalStreams = null;
     let localTerminals = dependencies.localTerminalHost;
     const senderRole = () => "main", windowSenders = {};
     const logMainError = (context, error) => { throw new Error(context, { cause: error }); };

@@ -108,6 +108,7 @@ import { launcherLinkPath, retargetLauncherLink } from "./installed-apps/launche
 import { installInstalledApps } from "./installed-apps/wiring";
 import { createMainWindowActionGate } from "./installed-apps/main-window-actions";
 import { registerInstalledAppsIpc } from "./installed-apps/install-ipc";
+import { installLiveControlMac } from "./live-control/register";
 import { createInstallControl } from "./installed-apps/install-control";
 import { createSenderPolicy, senderRole } from "./ipc/sender-policy";
 import { createTerminalWindowController } from "./terminal-window/controller";
@@ -183,6 +184,7 @@ let drainingPlan = false;
 let updateCheckTimer: ReturnType<typeof setInterval> | null = null;
 let fileDownloads: ReturnType<typeof createFileDownloadService> | null = null;
 let localUsage:ReturnType<typeof registerAiUsageIpc>|null=null;
+let liveControlMac: ReturnType<typeof installLiveControlMac> | null = null;
 let localChatImports:ReturnType<typeof createNativeChatImportService>|null=null;
 let nativeAppChatNavigation: ReturnType<typeof createNativeAppChatNavigationBroker> | null = null;
 let importsDrained=false;
@@ -846,6 +848,11 @@ if (!gotLock) {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         control: installs.control,
       });
+      liveControlMac = installLiveControlMac(ipcMain, {
+        platform: process.platform, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(),
+        isTrustedSender: (event) => senderRole(windowSenders, event) === "main",
+        openExternal: (url) => shell.openExternal(url),
+      });
       registerSharedAppDeepLinkIpc(ipcMain, {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.sharedApps.take(),
@@ -1177,6 +1184,7 @@ if (!gotLock) {
   });
 
   app.on("will-quit", () => {
+    liveControlMac?.dispose();
     disposeNotifications?.();
     disposeNotifications = null;
     disposeDesktopPairing?.();

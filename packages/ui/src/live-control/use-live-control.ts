@@ -1,7 +1,19 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { LiveControlServerFrameSchema, LIVE_CONTROL_LIMITS, type LiveControlClientFrame } from "@matrix-os/contracts/live-control";
+import { LiveControlServerFrameSchema, LIVE_CONTROL_LIMITS, type LiveControlClientFrame, type LiveControlCommand, type LiveControlElement, type LiveControlObservation } from "@matrix-os/contracts/live-control";
 import type { LiveControlMic, LiveControlMicCapture } from "./mic.js";
 import { INITIAL_LIVE_CONTROL_STATE, reduceLiveControl } from "./state.js";
+
+export type LiveControlScreenFailure = "screen_changed" | "unsupported" | "unavailable" | "needs_permission" | "refused";
+/**
+ * A screen this client runs itself: an app on the owner's Mac, read and driven
+ * by Electron Desktop. Without one, the session drives the Matrix Browser.
+ */
+export interface LiveControlClientScreen {
+  /** Shown in the bar so the owner always sees what is being driven. */
+  label: string;
+  observe(): Promise<{ ok: true; reading: LiveControlObservation & { title?: string } } | { ok: false; code: LiveControlScreenFailure }>;
+  execute(input: { readingId: string; command: LiveControlCommand; element?: LiveControlElement }): Promise<{ ok: true } | { ok: false; code: LiveControlScreenFailure }>;
+}
 
 /** What a host (the web shell or Electron Desktop) supplies. The shared code never builds a URL or holds a credential. */
 export interface LiveControlPorts {
@@ -12,6 +24,8 @@ export interface LiveControlPorts {
   runShellAction?(kind: "open" | "focus", target: string): boolean | Promise<boolean>;
   /** A session is starting, so the host can bring the Matrix Browser into view. */
   onSessionStart?(): void;
+  /** Set to drive a screen this client runs instead of the Matrix Browser. Read when a session starts. */
+  screen?: LiveControlClientScreen;
 }
 
 const PING_MS = 25_000;
@@ -31,6 +45,7 @@ export function useLiveControl(ports: LiveControlPorts) {
   const socketRef = useRef<WebSocket | null>(null);
   const micRef = useRef<LiveControlMicCapture | null>(null);
   const generationRef = useRef(0);
+  const [screenLabel, setScreenLabel] = useState<string | undefined>(undefined);
   const portsRef = useRef(ports);
   useEffect(() => { portsRef.current = ports; });
 
@@ -83,10 +98,21 @@ export function useLiveControl(ports: LiveControlPorts) {
     catch (error: unknown) { report("connection failed", error); if (generation === generationRef.current) dispatch({ type: "closed" }); return; }
     if (generation !== generationRef.current) { socket.close(); return; }
     socketRef.current = socket;
+    // The screen is fixed for the session: picking another app takes a new session.
+    const screen = portsRef.current.screen;
+    setScreenLabel(screen?.label);
+    const answerScreen = (requestId: string, work: Promise<{ ok: true; reading?: LiveControlObservation & { title?: string } } | { ok: false; code: LiveControlScreenFailure }>) => {
+      void work.catch((error: unknown) => { report("screen request failed", error); return { ok: false as const, code: "unavailable" as const }; }).then((result) => {
+        if (generation !== generationRef.current) return;
+        if (!result.ok) send({ type: "screen.failed", requestId, code: result.code });
+        else if (result.reading) send({ type: "screen.reading", requestId, reading: result.reading });
+        else send({ type: "screen.result", requestId, ok: true });
+      });
+    };
     const begin = () => {
       if (generation !== generationRef.current) return;
-      send({ type: "start", screen: "matrix_browser" });
-      portsRef.current.onSessionStart?.();
+      send({ type: "start", screen: screen ? "mac" : "matrix_browser" });
+      if (!screen) portsRef.current.onSessionStart?.();
       if (options.voice) void startMic();
     };
     socket.onmessage = (event: MessageEvent) => {
@@ -100,6 +126,12 @@ export function useLiveControl(ports: LiveControlPorts) {
         void Promise.resolve().then(() => portsRef.current.runShellAction?.(frame.kind, frame.target) ?? false)
           .catch((error: unknown) => { report("shell action failed", error); return false; })
           .then((ok) => { if (generation === generationRef.current) send({ type: "shell.result", actionId: frame.actionId, ok }); });
+        return;
+      }
+      if (frame.type === "screen.observe" || frame.type === "screen.execute") {
+        if (!screen) send({ type: "screen.failed", requestId: frame.requestId, code: "unavailable" });
+        else if (frame.type === "screen.observe") answerScreen(frame.requestId, screen.observe());
+        else answerScreen(frame.requestId, screen.execute({ readingId: frame.readingId, command: frame.command, ...(frame.element ? { element: frame.element } : {}) }).then((result) => (result.ok ? { ok: true as const } : result)));
         return;
       }
       dispatch({ type: "frame", frame, now: Date.now() });
@@ -125,7 +157,7 @@ export function useLiveControl(ports: LiveControlPorts) {
   useEffect(() => () => { teardown(); }, []);
 
   return {
-    state, micOn, micLevel, micError,
+    state, micOn, micLevel, micError, screenLabel,
     micSupported: Boolean(ports.mic?.isSupported()),
     start,
     end() { teardown(); dispatch({ type: "reset" }); },
