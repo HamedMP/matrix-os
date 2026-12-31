@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { vi } from "vitest";
 import type { TerminalWorkspace } from "@matrix-os/contracts";
 import { authMiddleware } from "../../../packages/gateway/src/auth";
@@ -6,7 +6,7 @@ import { buildPlatformVerificationToken } from "../../../packages/platform/src/p
 import { buildPlatformUserProof } from "../../../packages/platform/src/session-routing-websocket";
 import { issueSyncJwt } from "../../../packages/platform/src/sync-jwt";
 import { installationOf } from "./helpers";
-import { registerAppOs, type AppOsDeps } from "../../../packages/gateway/src/server/app-os-routes";
+import { registerAppOs, type AppOsDeps, type AppOsStreamDeps } from "../../../packages/gateway/src/server/app-os-routes";
 
 const HANDLE = "owner";
 const PLATFORM_SECRET = "app-os-platform-secret";
@@ -39,7 +39,7 @@ export async function jwtHeaders(userId = OWNER): Promise<Record<string, string>
   return { authorization: `Bearer ${token}` };
 }
 
-export function createGateway(home: string, deps: Partial<AppOsDeps> = {}, auth: {
+export function createGateway(home: string, { streams = false, ...deps }: Partial<AppOsDeps> & { streams?: boolean } = {}, auth: {
   token?: string | undefined; options?: Parameters<typeof authMiddleware>[1];
 } = { token: TOKEN }) {
   const app = new Hono();
@@ -47,6 +47,7 @@ export function createGateway(home: string, deps: Partial<AppOsDeps> = {}, auth:
   const handle = registerAppOs(app, {
     homePath: home, terminalOwnerIds: [OWNER], terminal: { listWorkspaces: async () => [] }, ...deps,
   });
+  if (streams) handle.registerStreams(streamDeps(home));
   const send = (method: string, path: string, body?: unknown, headers: Record<string, string> = platformHeaders(), env?: object) =>
     app.request(path, {
       method,
@@ -64,6 +65,17 @@ export function createGateway(home: string, deps: Partial<AppOsDeps> = {}, auth:
         app: appName, operation, input,
         ...(operation === "os.describe" ? {} : { installation: await installationOf(home, identity) }),
       }, headers),
+  };
+}
+
+/** Terminal services of the right shape, for tests that open no stream. */
+export function streamDeps(home: string, overrides: Partial<AppOsStreamDeps> = {}): AppOsStreamDeps {
+  return {
+    upgradeWebSocket: (() => async (context: Context) => context.text("upgraded")) as never,
+    terminalEvents: { subscribe: () => { throw new Error("not used"); } },
+    terminal: { homePath: home, terminalWorkspaceRuntime: {}, terminalLiveOwnership: {}, workspaceSessionRuntimeBridge: {},
+      terminalWorkspaceProjectAdmission: {}, terminalRuntimeOwnerIds: [OWNER], chatRepository: null, telemetry: {} } as never,
+    ...overrides,
   };
 }
 

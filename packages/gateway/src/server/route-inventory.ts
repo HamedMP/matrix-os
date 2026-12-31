@@ -39,8 +39,8 @@ export const GATEWAY_ROUTE_GROUPS: GatewayRouteGroup[] = [
   },
   {
     id: "app-os",
-    label: "App OS API calls and owner approvals",
-    paths: ["/api/app-os", "/api/app-grants"],
+    label: "App OS API calls, streams and owner approvals",
+    paths: ["/api/app-os", "/api/app-grants", "/ws/app-os"],
     plannedModule: "server/app-os-routes.ts",
   },
   {
