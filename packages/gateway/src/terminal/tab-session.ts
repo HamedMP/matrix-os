@@ -59,8 +59,15 @@ export interface TerminalTabRequest {
    * and again before its confirmed attach takes the lease; both need true.
    */
   confirmLease?(): Promise<boolean>;
+  /** When an app's attach must hold its lease, as `Date.now()`. By default 30 s from now. */
+  readyBy?: number;
   /** For the same streams. A frame from the viewer is dropped unless this answers true right before it is used. */
   confirmInput?(): Promise<boolean>;
+  /**
+   * Whether the check those two answered about still counts. Asked in the same
+   * turn in which the lease is taken or the frame is used; if not, they are asked again.
+   */
+  isConfirmed?(): boolean;
 }
 
 export interface TerminalTabSink {
@@ -71,6 +78,8 @@ export interface TerminalTabSink {
 export interface TerminalTabSession {
   /** Accepts frames immediately; they wait in a bounded queue until the attach completes. */
   receive(frame: TerminalTabClientFrame): void;
+  /** Its attach is complete, refused or given up: none of it goes on after this. Never rejects. */
+  settled: Promise<void>;
   /** Releases the lease, queue and stream. Transports must call it once their peer is gone, including after `sink.close`. */
   close(): void;
 }
@@ -143,11 +152,13 @@ export function createTerminalTabSession(
     loseApp();
     sink.close();
   };
-  const readyTimer = joinsLate ? setTimeout(() => {
+  const readyBy = request.readyBy ?? Date.now() + APP_OS_GATEWAY_TIMEOUT_MS;
+  const giveUpAttach = () => {
     logBestEffortFailure("Terminal tab attach timed out", new Error("Terminal attach not confirmed"));
     failAttach();
     stream?.close();
-  }, APP_OS_GATEWAY_TIMEOUT_MS) : undefined;
+  };
+  const readyTimer = joinsLate ? setTimeout(giveUpAttach, Math.max(0, readyBy - Date.now())) : undefined;
   readyTimer?.unref();
 
   const authorizeChatBinding = async (
@@ -298,8 +309,13 @@ export function createTerminalTabSession(
     if (gone() || !stream) { stream?.close(); stream = null; return; }
     if (joinsLate) {
       await confirmed.promise;
+      if (gone()) return;
       await terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, terminalRef.workspaceId, "run", async () => {
-        if (gone() || (request.confirmLease && !await request.confirmLease()) || gone()) return;
+        do {
+          if (gone() || (request.confirmLease && !await request.confirmLease()) || gone()) return;
+        } while (request.isConfirmed && !request.isConfirmed());
+        // The timer can be late. Nothing is awaited from here to the claim.
+        if (Date.now() >= readyBy) { giveUpAttach(); return; }
         joinLiveOwnership();
         if (attached && request.lease === "exclusive") sendAttached(attached);
       });
@@ -314,7 +330,9 @@ export function createTerminalTabSession(
         terminalRef.workspaceId,
         "run",
         async () => {
-          if (request.confirmInput && !await request.confirmInput()) return;
+          do {
+            if (request.confirmInput && !await request.confirmInput()) return;
+          } while (request.isConfirmed && !request.isConfirmed());
           if (closed || !stream || !attachmentMode || !ownershipKey) return;
           terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
           if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();
@@ -333,12 +351,13 @@ export function createTerminalTabSession(
     });
   };
 
-  void attach().catch((error: unknown) => {
+  const settled = attach().catch((error: unknown) => {
     logBestEffortFailure("Terminal tab authorization failed", error);
     failAttach();
   });
 
   return {
+    settled,
     receive(frame) {
       if (!closed) inputQueue.enqueue(frame);
     },
