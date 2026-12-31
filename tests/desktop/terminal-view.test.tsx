@@ -186,7 +186,7 @@ vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
     activeSessionName: null,
     attach: attachMock,
     cacheBuffer: vi.fn(),
-    detachActive: vi.fn(),
+    closeSession: vi.fn(),
     getCachedBuffer: vi.fn(() => null),
   }),
 }));
@@ -207,6 +207,7 @@ describe("TerminalView session switching", () => {
       writeBinary: attachmentWriteBinary,
       focus: vi.fn(),
       facts: vi.fn(),
+      park: vi.fn(),
     }));
     attachmentResize.mockReset();
     attachmentWrite.mockReset();

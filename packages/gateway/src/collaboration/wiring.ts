@@ -481,6 +481,8 @@ async function createPreparedGatewayCollaboration(options: {
           authorityRuntimeId: options.config.runtimeId,
         }, () => operation());
       },
+      holdLegacyAdmission: (input: Omit<Parameters<typeof projectFence.holdLegacyAdmission>[0], "authorityRuntimeId">,
+        onRevoked: () => void) => projectFence.holdLegacyAdmission({ ...input, authorityRuntimeId: options.config.runtimeId }, onRevoked),
     },
     async enableOrganizationDrive(r2: R2Client): Promise<void> {
       if (registered || closing || organizationDrive || !options.config.ownerId) {

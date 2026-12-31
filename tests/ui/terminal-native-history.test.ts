@@ -66,6 +66,7 @@ it("coalesces dragging, respects ownership, and stops polling after disposal", a
     expect(send).toHaveBeenLastCalledWith({ type: "scroll-to", line: 60 });
     writer = false;
     history.update({ above: 60, below: 40, rows: 36 }); history.scrollTo(10);
+    history.invalidate();
     vi.advanceTimersByTime(500);
     expect(send).toHaveBeenLastCalledWith({ type: "scroll-query" });
     history.dispose(); const count = send.mock.calls.length;
@@ -80,6 +81,7 @@ it("recovers after an unavailable native query and clears state across reattachm
   const history = createTerminalNativeHistory({ send, canWrite: () => true, onState });
   try {
     history.attach(true); history.update(null);
+    history.invalidate();
     vi.advanceTimersByTime(500); expect(send).toHaveBeenCalledTimes(2);
     history.update({ above: 10, below: 40, rows: 36 });
     history.scrollTo(25); history.attach(false);
@@ -105,4 +107,75 @@ it.each(["unsupported", "disposed"])("rejects a scroll target when native histor
     expect(history.scrollTo(20)).toBe(false);
     expect(send).not.toHaveBeenCalled();
   } finally { history.dispose(); }
+});
+
+describe("native history queries without idle polling", () => {
+  async function create() {
+    const { createTerminalNativeHistory } = await import("../../packages/ui/src/terminal/terminal-native-history");
+    const send = vi.fn();
+    const history = createTerminalNativeHistory({ send, canWrite: () => true, onState() {} });
+    return { history, send };
+  }
+
+  it("sends no timer-driven queries while an attached terminal is idle", async () => {
+    vi.useFakeTimers();
+    const { history, send } = await create();
+    try {
+      history.attach(true);
+      expect(send).toHaveBeenCalledTimes(1);
+      history.update({ above: 10, below: 0, rows: 36 });
+      vi.advanceTimersByTime(60_000);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally { history.dispose(); vi.useRealTimers(); }
+  });
+
+  it("resumes queries during interaction, coalesced to one per spacing window", async () => {
+    vi.useFakeTimers();
+    const { history, send } = await create();
+    try {
+      history.attach(true); history.update({ above: 10, below: 0, rows: 36 });
+      vi.advanceTimersByTime(1_000);
+      history.invalidate("interaction");
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenLastCalledWith({ type: "scroll-query" });
+      history.update({ above: 5, below: 5, rows: 36 });
+      for (let index = 0; index < 10; index += 1) history.invalidate("interaction");
+      expect(send).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(500);
+      expect(send).toHaveBeenCalledTimes(3);
+      vi.advanceTimersByTime(10_000);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally { history.dispose(); vi.useRealTimers(); }
+  });
+
+  it("refreshes after output less eagerly than after interaction", async () => {
+    vi.useFakeTimers();
+    const { history, send } = await create();
+    try {
+      history.attach(true); history.update({ above: 10, below: 0, rows: 36 });
+      history.invalidate("output");
+      vi.advanceTimersByTime(1_999);
+      expect(send).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(send).toHaveBeenCalledTimes(2);
+      history.update({ above: 12, below: 0, rows: 36 });
+      history.invalidate("output");
+      history.invalidate("interaction");
+      vi.advanceTimersByTime(500);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally { history.dispose(); vi.useRealTimers(); }
+  });
+
+  it("queues a refresh requested while a reply is in flight until that reply arrives", async () => {
+    vi.useFakeTimers();
+    const { history, send } = await create();
+    try {
+      history.attach(true);
+      vi.advanceTimersByTime(600);
+      history.invalidate("interaction");
+      expect(send).toHaveBeenCalledTimes(1);
+      history.update({ above: 10, below: 0, rows: 36 });
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { history.dispose(); vi.useRealTimers(); }
+  });
 });
