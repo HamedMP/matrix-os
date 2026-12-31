@@ -601,7 +601,7 @@ describe("BillingSection", () => {
     }
     render(<ScopedBillingProbe />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(
-      "/billing/status?runtimeSlot=studio&trialOfferVersion=2",
+      "/billing/status?runtimeSlot=studio&trialOfferVersion=2&entitlementSourceVersion=2",
       expect.objectContaining({ method: "GET", credentials: "include" }),
     ));
   });
@@ -623,7 +623,7 @@ describe("BillingSection", () => {
     render(<BillingSection />);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/billing/status?trialOfferVersion=2",
+      "/billing/status?trialOfferVersion=2&entitlementSourceVersion=2",
       expect.objectContaining({
         credentials: "include",
         method: "GET",

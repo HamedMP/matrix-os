@@ -3,11 +3,11 @@
 import { useAuth } from "@clerk/nextjs";
 import {
   MatrixBillingActiveCheckoutSchema,
-  MatrixBillingPublicEntitlementSchema,
+  MatrixBillingPublicEntitlementV2Schema,
   MatrixBillingTrialOfferSchema,
   type MatrixBillingStatus,
   type MatrixBillingActiveCheckout,
-  type MatrixBillingPublicEntitlement,
+  type MatrixBillingPublicEntitlementV2,
 } from "@matrix-os/contracts";
 import {
   useCallback,
@@ -52,7 +52,7 @@ export type BillingAccessIssue = "auth" | "status" | null;
 
 export type BillingTrialOffer = MatrixBillingStatus["trialOffer"];
 
-export type BillingEntitlementSummary = MatrixBillingPublicEntitlement;
+export type BillingEntitlementSummary = MatrixBillingPublicEntitlementV2;
 
 type BillingAccessRemoteState = {
   active: boolean | null;
@@ -152,6 +152,7 @@ export function useMatrixBillingAccess(runtimeSlot?: string): BillingAccessState
         effectiveFrom: "2026-08-29T00:00:00.000Z",
         effectiveUntil: null,
         updatedAt: "2026-08-29T00:00:00.000Z",
+        appStore: null,
       },
       trialOffer: { eligible: false, durationDays: 3 },
       accessReason: "e2e_legacy_trial",
@@ -206,6 +207,7 @@ export function useMatrixBillingAccess(runtimeSlot?: string): BillingAccessState
         effectiveFrom: "2026-08-31T00:00:00.000Z",
         effectiveUntil: null,
         updatedAt: "2026-08-31T00:00:00.000Z",
+        appStore: null,
       },
       trialOffer: null,
       accessReason: "e2e_test_bypass",
@@ -426,6 +428,8 @@ function readRemoteBillingStatus(
   const statusQuery = new URLSearchParams();
   if (options.runtimeSlot) statusQuery.set("runtimeSlot", options.runtimeSlot);
   statusQuery.set("trialOfferVersion", "2");
+  // Without it the server shows a plan bought in the iOS app as support-managed (spec 2796).
+  statusQuery.set("entitlementSourceVersion", "2");
   const statusPath = `/billing/status?${statusQuery.toString()}`;
   const promise = fetch(statusPath, {
     method: "GET",
@@ -461,7 +465,7 @@ function readRemoteBillingStatus(
       };
       const parsedEntitlement = body.entitlement === null || body.entitlement === undefined
         ? null
-        : MatrixBillingPublicEntitlementSchema.safeParse(body.entitlement);
+        : MatrixBillingPublicEntitlementV2Schema.safeParse(body.entitlement);
       if (parsedEntitlement && !parsedEntitlement.success) throw new Error("billing_status_invalid");
       return {
         active: body.access?.runtimeProxyAllowed === true,

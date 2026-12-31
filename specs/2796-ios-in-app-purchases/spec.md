@@ -108,7 +108,7 @@ iPad uses the same flow (6.9). Dark mode: 6.10a (6.1) and 6.10b (6.4). Every fra
 | --- | --- |
 | Native Mobile (iOS, iPhone and iPad) | Full purchase UI: J1–J15 |
 | Native Mobile (Android) | Consumption only: no prices, no purchase buttons or links. Delete account tells an owner whose plan Apple bills that Apple keeps billing until they cancel it in Settings on their iPhone or iPad (7.7, no Manage subscription button). Google Play allows apps that only use access bought elsewhere when they show no purchase calls to action. Selling on Android would need Play Billing outside the US, which is a separate later stack |
-| Web Desktop, Web Canvas, Electron Desktop, Web Mobile | Stripe checkout unchanged. An App Store subscriber sees the plan read-only with "Billed by the App Store, manage it on your iPhone or iPad" and a link to Apple's subscription page. The Stripe portal and Stripe checkout are hidden for that owner |
+| Web Desktop, Web Canvas, Electron Desktop, Web Mobile | Stripe checkout unchanged. An App Store subscriber sees the plan read-only with "Billed by the App Store, manage it on your iPhone or iPad" and a link to Apple's subscription page. The Stripe portal and Stripe checkout are hidden for that owner while Apple bills the plan, grace and billing retry included, with the same states and copy as iOS (7.1, 7.3a, 7.3b). Once the plan has ended, the page says so and offers web checkout again. These clients ask for `entitlementSourceVersion=2`; without it the server still shows such a plan as `override` |
 
 ### Surface matrix
 

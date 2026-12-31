@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { desktopPalette, palette } from "@matrix-os/brand";
+import { appStoreBillingView } from "@matrix-os/ui/billing";
 import { Badge } from "@/components/ui/badge";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import type { BillingAccessIssue } from "@/hooks/useMatrixBillingAccess";
@@ -71,6 +72,7 @@ export function BillingSection({
 }) {
   const { active, entitlement, trialOffer, activeCheckout, accessReason, accessIssue, retry } = useMatrixBillingAccess(checkoutRuntimeSlot);
   const startsNewSubscription = mode === "add-computer" && entitlement?.source !== "override";
+  const appStorePlan = mode === "add-computer" ? null : appStoreBillingView(entitlement);
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-2 font-[family-name:var(--font-geist-sans)] sm:p-4">
@@ -85,7 +87,8 @@ export function BillingSection({
           Billing
         </h2>
         <BillingStatusBadge
-          active={active}
+          // An ended App Store plan is not active, even while the owner may take the free plan.
+          active={appStorePlan && appStorePlan.statusLabel !== "Active" ? false : active}
           startsNewSubscription={startsNewSubscription}
           accessIssue={accessIssue}
         />
