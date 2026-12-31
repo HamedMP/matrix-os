@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createCanonicalTerminalLaunch } from "../../../packages/gateway/src/terminal/canonical-launch.js";
+import { terminalNativeOrdinaryCommand } from "../../../packages/gateway/src/terminal/native-launch.js";
 it("missing native host prerequisites deny only routine source and preserve the fixed ordinary Terminal launch", async () => {
   const runtime = { listWorkspaces: vi.fn(async () => []), createTab: vi.fn(async (_workspace, input) => ({ id: input.tabId })) };
   const coordinator = createCanonicalTerminalLaunch({ runtime: runtime as never, host: undefined, launcher: { build: async () => ({ command: "/owner/bin/hermes", args: [], cwd: "/owner", env: { HOME: "/owner", PATH: "/owner/bin:/bin" }, inheritEnv: false }) },
@@ -17,7 +18,7 @@ it.each(["claude", "codex", "hermes", "opencode", "pi"] as const)("normal %s men
   const coordinator = createCanonicalTerminalLaunch({ runtime: runtime as never, host, launcher: { build }, homePath: "/owner", generation: "gen_" + "b".repeat(64), computerId: "computer", ownerIds: ["owner"] });
   try {
     await coordinator.launch({ userId: "owner", source: "jwt" }, "tws_" + "a".repeat(32), { name: harness, cwd: "", managedLaunch: { harness } });
-    expect(runtime.createTab).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ command: ["sh", "-lc", harness === "codex" ? "codex --no-alt-screen" : harness] }));
+    expect(runtime.createTab).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ command: terminalNativeOrdinaryCommand({ harness }) }));
     expect(host.start).not.toHaveBeenCalled(); expect(build).not.toHaveBeenCalled();
   } finally { await coordinator.close(); }
 });

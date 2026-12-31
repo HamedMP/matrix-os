@@ -18,9 +18,16 @@ const commands: Record<TerminalHarness, { command: string; displayName: string; 
   opencode: { command: "opencode", displayName: "OpenCode", args: [] },
   pi: { command: "pi", displayName: "Pi", args: [] },
 };
+// Interactive Codex otherwise runs turns and hooks in its shared daemon, which keeps the
+// environment of the pane that started it, so terminal status lands on another tab.
+// Releases before the daemon reject --no-daemon; MATRIX_CODEX_SHARED_DAEMON=1 keeps it.
+const CODEX_TERMINAL_SCRIPT = 'if [ "${MATRIX_CODEX_SHARED_DAEMON:-}" != 1 ] && codex --help 2>/dev/null | grep -q -- --no-daemon; '
+  + "then exec codex --no-daemon --no-alt-screen; fi; exec codex --no-alt-screen";
 /** Original menu command, resolved by the owner's login shell. No source authority. */
 export function terminalNativeOrdinaryCommand(raw: TerminalManagedLaunch): string[] {
-  const selected = commands[TerminalManagedLaunchSchema.parse(raw).harness];
+  const { harness } = TerminalManagedLaunchSchema.parse(raw);
+  if (harness === "codex") return ["sh", "-lc", CODEX_TERMINAL_SCRIPT];
+  const selected = commands[harness];
   return ["sh", "-lc", [selected.command, ...selected.args].join(" ")];
 }
 type Runner = (command: string, args: string[], options: { cwd: string; timeout: number; env: Record<string, string> }) => Promise<{ stdout: string; stderr: string }>;
