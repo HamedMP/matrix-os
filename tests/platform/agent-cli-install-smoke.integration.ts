@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { AGENT_INSTALLS, PACKAGE_MANAGER_INSTALLS, packageBuildName, type AgentInstallDefinition, type PackageManagerInstallDefinition } from "./agent-install-matrix";
+import { AGENT_INSTALLS, PACKAGE_MANAGER_INSTALLS, npmPackageOf, packageBuildName, type AgentInstallDefinition, type PackageManagerInstallDefinition } from "./agent-install-matrix";
 
 interface Sandbox {
   root: string;
@@ -121,7 +121,7 @@ test -n "$resolved"
 }
 
 function packageInstallScript(agent: AgentInstallDefinition, manager: PackageManagerInstallDefinition, sandbox: Sandbox): string {
-  const packageName = shellQuote(agent.npmPackage);
+  const packageName = shellQuote(npmPackageOf(agent));
   const ignoreScripts = agent.ignoreScripts ? "--ignore-scripts " : "";
 
   if (manager.id === "npm") {
@@ -171,7 +171,7 @@ describeLive("live agent CLI install smoke", () => {
     }
   });
 
-  for (const agent of AGENT_INSTALLS) {
+  for (const agent of AGENT_INSTALLS.filter((item) => item.npmPackage !== null)) {
     for (const manager of PACKAGE_MANAGER_INSTALLS) {
       const selected = selectedManagers.includes(manager.id);
       const available = commandExists(manager.executable);
@@ -210,6 +210,18 @@ ${verifyBinaryScript(agent)}
       300_000,
     );
   }
+
+  it("installs Antigravity into the runtime prefix the Terminal and provisioning use", () => {
+    const agent = AGENT_INSTALLS.find((item) => item.id === "antigravity");
+    if (!agent?.curlInstall) throw new Error("Missing Antigravity installer");
+    const sandbox = createSandbox(agent, "prefix");
+    runSmokeScript("Antigravity prefix install", `
+export MATRIX_NODE_PREFIX=${shellQuote(sandbox.prefix)}
+${agent.curlInstall.smokeCommand} -s -- --dir "$MATRIX_NODE_PREFIX/bin"
+test -x "$MATRIX_NODE_PREFIX/bin/agy"
+"$MATRIX_NODE_PREFIX/bin/agy" --version
+`, sandbox);
+  }, 600_000);
 
   it("does not invent a curl installer for Pi until upstream publishes one", () => {
     expect(AGENT_INSTALLS.find((agent) => agent.id === "pi")?.curlInstall).toBeUndefined();

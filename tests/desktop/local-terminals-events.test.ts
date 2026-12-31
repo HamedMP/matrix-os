@@ -75,6 +75,16 @@ describe("local terminal events", () => {
     expect(h.latest()?.[0]?.status).toBe("working");
   });
 
+  it("keeps the Antigravity agent label so its logo shows while it runs", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("t1", { status: { state: "working", app: "agy" }, status_ms: 1_000, labels: { "matrix.agent": "antigravity" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()?.[0]?.agent).toBe("antigravity");
+  });
+
   it("shows what runs in a terminal and where, from its foreground program", async () => {
     const h = harness();
     h.events.start();

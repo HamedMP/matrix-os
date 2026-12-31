@@ -6,6 +6,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { TerminalAgentLogo } from "./TerminalAgentLogo";
 import { getShellVisualStatus, type ShellSessionSummary } from "./terminal-session-state";
 import { TERMINAL_MONO_FONT_FAMILY, TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
+import { formatAgentStrength, formatTerminalAgentName } from "./terminal-agent-names";
 
 const HOVER_CARD_WIDTH = 288;
 const HOVER_CARD_GAP = 12;
@@ -55,17 +56,6 @@ function readHoverCardTheme(card: HTMLElement | null): TerminalHoverCardTheme {
   };
 }
 
-export function formatTerminalAgentName(agent: NonNullable<ShellSessionSummary["agent"]>): string {
-  if (agent === "claude") return "Claude";
-  if (agent === "codex") return "Codex";
-  if (agent === "opencode") return "OpenCode";
-  return "Pi";
-}
-
-export function formatAgentStrength(strength: string): string {
-  if (strength.toLowerCase() === "xhigh") return "XHigh";
-  return `${strength.charAt(0).toUpperCase()}${strength.slice(1).toLowerCase()}`;
-}
 
 function formatAgentUpdatedAt(value: string | undefined): string {
   if (!value) return "Updated recently";

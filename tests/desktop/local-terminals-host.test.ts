@@ -473,6 +473,16 @@ describe("local terminal host against a scripted core", () => {
     expect(runs).toHaveLength(1);
   });
 
+  it("starts Antigravity through its fixed agy command", async () => {
+    const runs: Call[] = [];
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    await expect(host.create({ cols: 100, rows: 30 }, { agent: "antigravity" })).resolves.toBe("t9");
+    expect((runs[0]!.params.argv as string[]).at(-1)).toBe("agy");
+    expect(runs[0]!.params.labels).toEqual({ "matrix.agent": "antigravity" });
+  });
+
   it("renames through a label that wins over the program's title, and puts pasted files beside the terminal", async () => {
     const calls: Call[] = [];
     const { host } = start((core, call) => {

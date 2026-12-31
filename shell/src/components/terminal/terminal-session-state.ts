@@ -21,7 +21,7 @@ export interface ShellSessionSummary {
   visualStatus?: "running" | "waiting" | "finished" | "idle";
   /** Live agent status from the terminal events stream; wins over `visualStatus`. */
   agentVisualStatus?: "running" | "waiting" | "finished" | "idle";
-  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi";
+  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
   subtitle?: string;
   lastAction?: string;
   agentUpdatedAt?: string;
