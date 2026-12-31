@@ -41,7 +41,7 @@ export async function readAppBridgeResponse(response: Response, request?: {url:s
   return readBoundedJson(response, replyBytes(request));
 }
 
-async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+export async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
   if (!response.body?.getReader) {
     const text = await response.text();
     if (new TextEncoder().encode(text).length > maxBytes) throw new Error("App response unavailable");
@@ -67,8 +67,8 @@ async function readBoundedJson(response: Response, maxBytes: number): Promise<un
 }
 
 
-export function prepareAppBridgeFetch(app: string, url: string, init: RequestInit): { url: string; init: RequestInit } {
-  if (url === APP_FILES_BRIDGE_PATH) return { url, init: prepareAppFileRequest(app, init) };
+export function prepareAppBridgeFetch(app: string, url: string, init: RequestInit, installation?: string): { url: string; init: RequestInit } {
+  if (url === APP_FILES_BRIDGE_PATH) return { url, init: prepareAppFileRequest(app, init, installation) };
   if (url === "/api/bridge/ai") return { url, init: prepareAppAiRequest(app, init) };
   if (url === "/api/bridge/ai/routes") return { url: `${url}?app=${encodeURIComponent(AppIdentitySchema.parse(app))}`, init: { method: "GET" } };
   if (url === "/api/bridge/capabilities") return { url, init: prepareAppCapabilityRequest(app, init) };
@@ -115,9 +115,10 @@ function utf8BytesWithin(text: string, maxBytes: number): boolean {
 
 /**
  * Binds the trusted app identity to a file request. The app sends only the
- * input; any `app` it names is dropped. Only a write may use the large body cap.
+ * input; any `app` it names is dropped. Older gateways refuse `installation`,
+ * so it is sent only when `os.describe` named one. Only a write may use the large body cap.
  */
-export function prepareAppFileRequest(app: string, init: RequestInit): RequestInit {
+export function prepareAppFileRequest(app: string, init: RequestInit, installation?: string): RequestInit {
   AppIdentitySchema.parse(app);
   if (init.method !== "POST" || typeof init.body !== "string" || !utf8BytesWithin(init.body, MAX_APP_FILE_REQUEST_BYTES)) {
     throw new Error("Invalid app file request");
@@ -128,7 +129,7 @@ export function prepareAppFileRequest(app: string, init: RequestInit): RequestIn
   delete candidate.app;
   const input = AppFileInputSchema.parse(candidate);
   const maxBytes = appFileRequestBytes(input.kind);
-  const body = JSON.stringify({ app, input });
+  const body = JSON.stringify({ app, input, ...(installation ? { installation } : {}) });
   if (!utf8BytesWithin(init.body, maxBytes) || !utf8BytesWithin(body, maxBytes)) throw new Error("Invalid app file request");
   const bound: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body };
   appFileRequestKinds.set(bound, input.kind);
