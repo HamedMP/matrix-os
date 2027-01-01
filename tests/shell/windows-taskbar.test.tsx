@@ -372,6 +372,10 @@ describe("WindowsTaskbar", () => {
     expect(document.activeElement).toBe(deletion);
     expect(deletion.getAttribute("href")).toBe("https://app.matrix-os.com/account/delete");
     fireEvent.keyDown(flyout, { key: "ArrowDown" });
+    const apps = within(flyout).getByRole("menuitem", { name: "Connected apps" });
+    expect(document.activeElement).toBe(apps);
+    expect(apps.getAttribute("href")).toBe("https://app.matrix-os.com/auth/device/apps");
+    fireEvent.keyDown(flyout, { key: "ArrowDown" });
     expect(document.activeElement).toBe(within(flyout).getByRole("menuitem", { name: "Sign out" }));
     fireEvent.keyDown(flyout, { key: "ArrowDown" });
     expect(document.activeElement).toBe(switchComputer);

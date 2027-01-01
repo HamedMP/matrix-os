@@ -717,6 +717,20 @@ interface DeviceCodesTable {
   expires_at: number;
   last_polled_at: number | null;
   created_at: number;
+  /** Set when an app asked for its own month-long sign-in (spec 2803). */
+  app_client: string | null;
+}
+
+interface DeviceAppGrantsTable {
+  id: string;
+  clerk_user_id: string;
+  client_id: string;
+  scope: string;
+  renewal_hash: string;
+  previous_renewal_hash: string | null;
+  created_at: number;
+  last_used_at: number;
+  expires_at: number;
 }
 
 interface MatrixUsersTable {
@@ -965,6 +979,7 @@ export interface PlatformDatabase extends AppStoreTables {
   billing_runtime_actions: BillingRuntimeActionsTable;
   port_assignments: PortAssignmentsTable;
   device_codes: DeviceCodesTable;
+  device_app_grants: DeviceAppGrantsTable;
   matrix_users: MatrixUsersTable;
   apps_registry: AppsRegistryTable;
   app_ratings: AppRatingsTable;

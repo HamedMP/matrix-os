@@ -30,6 +30,10 @@ import {
 } from './db.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import { approvalPage, approvalSuccessPage } from './device-approval-page.js';
+import { DEVICE_APP_CLIENT, DEVICE_APP_SCOPE } from '@matrix-os/contracts/device-app-access';
+import { createDeviceAppGrants } from './device-app-grants.js';
+import { appApprovalPage, appApprovedPage } from './device-app-pages.js';
+import { registerDeviceAppRoutes } from './device-app-routes.js';
 import { isOwnedHeartbeatFresh } from './owned-machines/repository.js';
 import { registerSupportIdentityRoute } from './support-identity-routes.js';
 
@@ -214,6 +218,9 @@ function logDeviceApprovalAuthFailure(
 export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   const app = new Hono();
   const rateLimit = createRateLimiter();
+  const grants = createDeviceAppGrants({
+    db: config.db, jwtSecret: config.jwtSecret, now: config.now, pilotCohortPolicy: config.pilotCohortPolicy,
+  });
 
   function captureAuthEvent(
     event: string,
@@ -224,6 +231,20 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       shell_surface: "cli_tui",
       ...properties,
     });
+  }
+
+  // Best-effort display profile; never let it break sign-in.
+  async function displayProfile(clerkUserId: string): Promise<DeviceProfile | null> {
+    if (!config.fetchUserProfile) return null;
+    try {
+      return await config.fetchUserProfile(clerkUserId);
+    } catch (err: unknown) {
+      console.error(
+        '[device/token] profile lookup failed:',
+        err instanceof Error ? err.message : String(err),
+      );
+      return null;
+    }
   }
 
   const flow: DeviceFlow = createDeviceFlow({
@@ -245,8 +266,14 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
       return { handle: machine.handle, runtimeSlot: machine.runtimeSlot };
     },
-    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle }) => {
+    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle, appClient }) => {
       assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, clerkUserId);
+      if (appClient) {
+        const handle = (await getActiveUserMachineByClerkId(config.db, clerkUserId))?.handle ?? '';
+        const profile = await displayProfile(clerkUserId);
+        const { accessToken, expiresAt, ...signIn } = await grants.issue(clerkUserId);
+        return { token: accessToken, expiresAt, handle, app: signIn, ...(profile ? { profile } : {}) };
+      }
       const container = config.ignoreLegacyContainers || runtimeSlot
         ? undefined
         : await getContainerByClerkId(config.db, clerkUserId);
@@ -266,18 +293,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
         sessionProvenance: 'clerk-device',
         runtimeSlot: runtimeSlot ?? machine?.runtimeSlot,
       });
-      // Best-effort display profile; never let it break sign-in.
-      let profile: DeviceProfile | null = null;
-      if (config.fetchUserProfile) {
-        try {
-          profile = await config.fetchUserProfile(clerkUserId);
-        } catch (err: unknown) {
-          console.error(
-            '[device/token] profile lookup failed:',
-            err instanceof Error ? err.message : String(err),
-          );
-        }
-      }
+      const profile = await displayProfile(clerkUserId);
       return {
         token: issued.token,
         expiresAt: issued.expiresAt,
@@ -298,7 +314,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       // Read body to engage bodyLimit and validate the clientId. RFC 8628
       // doesn't require a clientId, but we keep one for usage analytics
       // and to lay the groundwork for per-client policy.
-      let body: { clientId?: unknown; redirectUri?: unknown };
+      let body: { clientId?: unknown; redirectUri?: unknown; scope?: unknown };
       try {
         body = await c.req.json();
       } catch (err: unknown) {
@@ -311,9 +327,14 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       if (typeof body.clientId !== 'string' || body.clientId.length > 256) {
         return c.json({ error: 'invalid_client' }, 400);
       }
+      // Only an app that asks for its own sign-in gets one (spec 2803); released clients send no scope.
+      if (body.scope !== undefined && (body.clientId !== DEVICE_APP_CLIENT || body.scope !== DEVICE_APP_SCOPE)) {
+        return c.json({ error: 'invalid_scope' }, 400);
+      }
+      const appClient = body.scope === DEVICE_APP_SCOPE ? DEVICE_APP_CLIENT : undefined;
 
       try {
-        const issued = await flow.createDeviceCode();
+        const issued = await flow.createDeviceCode(appClient);
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
@@ -332,6 +353,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
           verificationUri: verificationUrl.toString(),
           expiresIn: issued.expiresIn,
           interval: issued.interval,
+          ...(appClient ? { scope: DEVICE_APP_SCOPE } : {}),
         });
       } catch (err) {
         console.error('[device/code] failed:', err instanceof Error ? err.message : String(err));
@@ -380,6 +402,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
               userId: result.clerkUserId,
               handle: result.handle,
               ...(result.runtimeSlot ? { runtimeSlot: result.runtimeSlot } : {}),
+              ...(result.app ?? {}),
               ...(result.profile?.displayName ? { displayName: result.profile.displayName } : {}),
               ...(result.profile?.imageUrl ? { imageUrl: result.profile.imageUrl } : {}),
               ...(result.profile?.email ? { email: result.profile.email } : {}),
@@ -397,7 +420,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   );
 
   // GET /auth/device?user_code=ABCD-EFGH -- public; renders approval HTML.
-  app.get('/auth/device', (c) => {
+  app.get('/auth/device', async (c) => {
     const userCodeRaw = c.req.query('user_code') ?? '';
     const nativeRedirectUri = verifiedNativeRedirectUri(
       config.jwtSecret,
@@ -421,6 +444,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       `device_csrf=${csrf}; Path=/auth/device; Max-Age=900; HttpOnly; SameSite=Strict${secure}`,
     );
     applyNoFrameHeaders(c, scriptNonce, { allowClerkCaptcha: true });
+    if (await flow.appClientOf(userCodeRaw)) {
+      return c.html(appApprovalPage({ userCode: userCodeRaw, csrf, publishableKey, scriptNonce }));
+    }
     return c.html(approvalPage(
       userCodeRaw,
       csrf,
@@ -509,7 +535,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
         return c.json({ error: 'invalid_request' }, 400);
       }
 
+      let appClient: string | null;
       try {
+        appClient = await flow.appClientOf(userCode);
         await flow.approveDeviceCode(userCode, verifyResult.userId, parsedRuntimeSlot.data);
         captureAuthEvent("cli_device_approved");
       } catch (err) {
@@ -524,10 +552,17 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       applyNoFrameHeaders(c);
-      return c.html(approvalSuccessPage(nativeRedirectUri));
+      return c.html(appClient ? appApprovedPage() : approvalSuccessPage(nativeRedirectUri));
     },
   );
 
+  registerDeviceAppRoutes(app, {
+    grants,
+    clerkAuth: config.clerkAuth,
+    pilotCohortPolicy: config.pilotCohortPolicy,
+    withinRateLimit: (c) => rateLimit.check(clientIp(c)),
+    applyPageHeaders: (c, nonce) => applyNoFrameHeaders(c, nonce, { allowClerkCaptcha: true }),
+  });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.

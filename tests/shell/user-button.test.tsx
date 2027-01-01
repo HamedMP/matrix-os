@@ -118,6 +118,13 @@ describe("UserButton", () => {
     expect(screen.getByRole("menuitem", { name: "Account data and deletion" }).getAttribute("href")).toBe("https://app.matrix-os.com/account/delete");
   });
 
+  it("links connected apps, where a signed-in app can be ended", async () => {
+    const { UserButton } = await import("../../shell/src/components/UserButton.js");
+    render(<UserButton variant="settings" />);
+    await openAccountMenu();
+    expect(screen.getByRole("menuitem", { name: "Connected apps" }).getAttribute("href")).toBe("https://app.matrix-os.com/auth/device/apps");
+  });
+
   it("renders the settings account control as a left-aligned row with the user's name", async () => {
     const { UserButton } = await import("../../shell/src/components/UserButton.js");
 

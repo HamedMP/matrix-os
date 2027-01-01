@@ -18,6 +18,7 @@ import { migratePreviewDrive } from './migrations/preview-drive.js';
 import { migrateFreeOwnerCompensations, migrateFreeTier, migrateFreeTierAdmissionRefusals } from './migrations/free-tier.js';
 import { migrateMetalSleep } from './migrations/metal-sleep.js';
 import { migrateFreeFunding } from './migrations/free-funding.js';
+import { migrateDeviceAppGrants } from './migrations/device-app-grants.js';
 import { migrateOnboardingGuardian } from './migrations/onboarding-guardian.js';
 
 export interface PlatformMigrationStep {
@@ -54,6 +55,7 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'free-owner-compensations', run: migrateFreeOwnerCompensations },
   { name: 'free-tier-admission-refusals', run: migrateFreeTierAdmissionRefusals },
   { name: 'onboarding-guardian', run: migrateOnboardingGuardian },
+  { name: 'device-app-grants', run: migrateDeviceAppGrants },
 ];
 
 export async function migratePlatformSchema(db: PlatformMigrationExecutor): Promise<void> {

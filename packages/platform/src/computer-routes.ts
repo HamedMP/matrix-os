@@ -1,6 +1,7 @@
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from './request-admission.js';
 import { EDGE_SECRET_HEADER } from './session-routing-proxy.js';
 import {
+  loadPilotCohortPolicy,
   MatrixComputerListSchema,
   OWNED_MACHINE_HEARTBEAT_FRESH_MS,
   MatrixComputerSchema,
@@ -24,6 +25,7 @@ import {
   listUserRuntimeComputersByClerkId,
   type UserRuntimeComputerRecord,
 } from './computer-repository.js';
+import { createDeviceAppGrants } from './device-app-grants.js';
 import { isPreviewMachine } from './customer-vps-preview.js';
 import { appOrigin } from './origins.js';
 import {
@@ -153,6 +155,8 @@ export function createComputerRoutes(opts: {
   getGatewayUrlForHandle: (handle: string) => string;
 }) {
   const routes = new Hono();
+  const grants = opts.platformJwtSecret
+    ? createDeviceAppGrants({ db: opts.db, jwtSecret: opts.platformJwtSecret, env: opts.appEnv, pilotCohortPolicy: loadPilotCohortPolicy(opts.appEnv) }) : null;
   const resolveIdentity = opts.resolveIdentity ?? resolveAppDomainIdentity;
   const resolveSyncIdentity = opts.resolveSyncIdentity ?? resolveSyncBearerIdentity;
   const sourceRateLimiter = createBoundedRateLimiter(RUNTIME_SELECTION_SOURCE_RATE_MAX);
@@ -176,8 +180,15 @@ export function createComputerRoutes(opts: {
     }
 
     let identity: AppDomainIdentity | null;
+    let ownOnly = false;
     try {
-      identity = await resolveIdentity({
+      const deviceApp = grants ? await grants.authorize(c.req.header('authorization')) : { kind: 'other' as const };
+      if (deviceApp.kind === 'refused') {
+        opts.applyNoStoreHeaders(c);
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+      ownOnly = deviceApp.kind === 'allowed';
+      identity = deviceApp.kind === 'allowed' ? { handle: '', userId: deviceApp.identity.userId } : await resolveIdentity({
         authHeader: c.req.header('authorization'),
         cookieHeader: c.req.header('cookie'),
         clerkAuth: opts.clerkAuth,
@@ -205,7 +216,7 @@ export function createComputerRoutes(opts: {
         identity.userId,
         COMPUTER_QUERY_LIMIT,
         requestedSelectedSlot ?? undefined,
-        { includeOwned: query.data.include === 'owned' },
+        { includeOwned: query.data.include === 'owned', ownOnly },
       );
       const projected = records.flatMap((record) => {
         const computer = projectComputer(record);

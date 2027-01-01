@@ -26,7 +26,7 @@ export async function listUserRuntimeComputersByClerkId(
   clerkUserId: string,
   limit: number,
   selectedRuntimeSlot?: string,
-  options: { includeOwned?: boolean } = {},
+  options: { includeOwned?: boolean; ownOnly?: boolean } = {},
 ): Promise<UserRuntimeComputerRecord[]> {
   await db.ready;
   const boundedLimit = Math.max(1, Math.min(limit, 21));
@@ -47,6 +47,8 @@ export async function listUserRuntimeComputersByClerkId(
     .where(sql<boolean>`${sql.ref('handle')} ~ ${HANDLE_PATTERN_SOURCE}`)
     .where(sql<boolean>`${sql.ref('runtime_slot')} ~ ${'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'}`)
     .where(sql<boolean>`char_length(${sql.ref('runtime_slot')}) <= 32`);
+  // An app signed in for a month reaches the person's own computers, never ones shared with them.
+  if (options.ownOnly) query = query.where('clerk_user_id', '=', clerkUserId);
   if (selectedRuntimeSlot) {
     query = query.orderBy(sql`CASE WHEN runtime_slot = ${selectedRuntimeSlot} THEN 0 WHEN runtime_slot = 'primary' THEN 1 ELSE 2 END`);
   } else {

@@ -823,3 +823,34 @@ describe("authMiddleware request principal readiness", () => {
     await expect(res.json()).resolves.toEqual({ error: "Gateway request failed" });
   });
 });
+
+describe("a request from an app signed in for a month (spec 2803)", () => {
+  const scoped = (scope: string | undefined, method: string, path: string, token = TEST_TOKEN) => {
+    const app = new Hono();
+    app.use("*", authMiddleware(TEST_TOKEN));
+    app.all("*", (c) => c.json({ ok: true }));
+    return app.request(path, { method, headers: { authorization: `Bearer ${token}`, "x-forwarded-for": "198.51.100.23", ...(scope === undefined ? {} : { "x-matrix-app-scope": scope }) } });
+  };
+  const SCOPE = "computers-and-chats";
+
+  it.each([
+    ["POST", "/api/terminal/run"], ["GET", "/api/chats?limit=100"], ["POST", "/api/chats/chat_a/turns"], ["GET", "/ws/forward"],
+  ])("lets it through to its own routes: %s %s", async (method, path) => {
+    expect((await scoped(SCOPE, method, path)).status).toBe(200);
+  });
+
+  it.each([
+    ["GET", "/api/files/list"], ["GET", "/health"], ["GET", "/apps/notes/index.html"], ["DELETE", "/api/chats/chat_a"], ["POST", "/ws/forward"],
+  ])("stops it at every other route, public ones included: %s %s", async (method, path) => {
+    expect((await scoped(SCOPE, method, path)).status).toBe(403);
+  });
+
+  it("allows nothing for a scope it does not know, and never replaces the sign-in", async () => {
+    expect((await scoped("everything", "POST", "/api/terminal/run")).status).toBe(403);
+    expect((await scoped(SCOPE, "POST", "/api/terminal/run", "wrong")).status).toBe(401);
+  });
+
+  it("changes nothing without a scope", async () => {
+    expect((await scoped(undefined, "GET", "/api/files/list")).status).toBe(200);
+  });
+});

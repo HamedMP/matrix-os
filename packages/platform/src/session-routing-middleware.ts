@@ -1,5 +1,8 @@
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
 import { isGmailOAuthCallback, isGmailPipedreamCallback, postHogRestSignInReturn } from './integration-public-path.js';
+import { DEVICE_APP_SCOPE_HEADER } from '@matrix-os/contracts/device-app-access';
+import { authorizeDeviceAppRoute } from './device-app-access.js';
+import { createDeviceAppGrants } from './device-app-grants.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';
 import { readAuthShellRequestBody, resolveAuthShellBrowserHost } from "./auth-shell-request.js";
@@ -452,6 +455,9 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     headers.append('set-cookie', buildCodeSessionCookie(issued.token));
   }
 
+  const grants = platformJwtSecret
+    ? createDeviceAppGrants({ db, jwtSecret: platformJwtSecret, env: appEnv, pilotCohortPolicy }) : null;
+
   return async (c, next) => {
     const host = getTrustedSessionRouteHost(
       c.req.header('host'),
@@ -663,7 +669,14 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       ? previewHostHandle ?? readAppDomainRouteCookie(path, cookieHeader)
       : null;
 
-    let identity = await resolveAppDomainIdentity({
+    const deviceApp = explicitVmRoute && grants
+      ? await authorizeDeviceAppRoute({ grants, authorization: authHeader, route: explicitVmRoute, method: c.req.method })
+      : { kind: 'other' as const };
+    if (deviceApp.kind === 'refused') {
+      applyNoStoreHeaders(c);
+      return c.json({ error: deviceApp.status === 401 ? 'Unauthorized' : 'Not allowed for this app' }, deviceApp.status);
+    }
+    let identity: AppDomainIdentity | null = deviceApp.kind === 'allowed' ? deviceApp.identity : await resolveAppDomainIdentity({
       authHeader,
       cookieHeader,
       clerkAuth,
@@ -794,7 +807,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         ),
       );
       if (!machine || !canRouteMachineOnPreviewHost(host, machine)
-        || (identity.userId && !canClerkUserAccessMachine(machine, identity.userId))) {
+        || (identity.userId && !canClerkUserAccessMachine(machine, identity.userId))
+        || (identity.deviceApp && machine.clerkUserId !== identity.userId)) {
         applyNoStoreHeaders(c);
         return c.text('Matrix OS computer unavailable', 404);
       }
@@ -874,6 +888,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       const consentError = await setGmailHostedConsentProof(headers, { request: c.req.raw, path: explicitVmRoute.upstreamPath,
         forwardedQuery: qs, target: machine, identity, secret: platformSecret });
       if (consentError) return c.json({ error: 'Gmail consent request unavailable' }, consentError.status);
+      if (identity.deviceApp) headers.set(DEVICE_APP_SCOPE_HEADER, identity.deviceApp.scope);
       for (const proof of approvalProof) headers.set(browserApprovalProofHeader(proof), proof);
       if (typeof turnProof === 'string') headers.set(PREVIEW_DRIVE_TURN_PROOF_HEADER, turnProof);
       const rawCookie = c.req.header('cookie');

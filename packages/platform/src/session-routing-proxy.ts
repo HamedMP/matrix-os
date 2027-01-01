@@ -1,3 +1,4 @@
+import { DEVICE_APP_SCOPE_HEADER } from '@matrix-os/contracts/device-app-access';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
@@ -21,6 +22,7 @@ const SENSITIVE_PROXY_HEADERS = new Set([
   EDGE_SECRET_HEADER,
   NATIVE_APP_SESSION_PROXY_HEADER,
   PLATFORM_SESSION_PROXY_HEADER,
+  DEVICE_APP_SCOPE_HEADER,
   'x-matrix-code-proxy-token',
   'x-matrix-custom-mcp-approval-proof',
   'x-matrix-browser-approval-proof',

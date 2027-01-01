@@ -105,6 +105,7 @@ import { createLegacyContainerRoutes } from './legacy-container-routes.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
+import { endDeviceAppsOfAccount } from './device-app-grants.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
@@ -451,7 +452,10 @@ export function createApp(deps: {
     exportData:deps.accountDeletion?.exportData,exportPlatformData:deps.accountDeletion?.exportPlatformData,
     registerAppleAuthorization:deps.accountDeletion?.registerAppleAuthorization,
     recordRecipientLifecycle: appEnv.ACCOUNT_DELETION_SECRET
-      ? event => recordSiteRecipientLifecycle(db, { ...event, secret: appEnv.ACCOUNT_DELETION_SECRET })
+      ? async event => {
+        if (event.state !== 'active') await endDeviceAppsOfAccount(db, event.userId);
+        return recordSiteRecipientLifecycle(db, { ...event, secret: appEnv.ACCOUNT_DELETION_SECRET });
+      }
       : undefined,
     recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
       ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,

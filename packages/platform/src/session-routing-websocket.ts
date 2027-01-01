@@ -1,3 +1,4 @@
+import { DEVICE_APP_SCOPE_HEADER } from '@matrix-os/contracts/device-app-access';
 import { createHmac } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import {
@@ -84,6 +85,8 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
   includePlatformProof: boolean;
   isCodeDomain: boolean;
   previewTerminalAccess?: string;
+  /** What an app signed in for a month may reach; the computer checks it again. */
+  deviceAppScope?: string;
   /** Spec 2707: owned machines get their own bearer and origin headers instead of the handle token. */
   machine?: Parameters<typeof buildRuntimeAuthToken>[0];
   upstreamHeaders?: Readonly<Record<string, string>>;
@@ -94,6 +97,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
       k.toLowerCase() !== 'x-platform-user-id' &&
       k.toLowerCase() !== 'x-platform-verified' &&
       k.toLowerCase() !== PREVIEW_TERMINAL_ACCESS_HEADER &&
+      k.toLowerCase() !== DEVICE_APP_SCOPE_HEADER &&
       k.toLowerCase() !== ROUTINE_FULL_ACCESS_PROOF_HEADER &&
       k.toLowerCase() !== ROUTINE_ACTION_PROOF_HEADER &&
       k !== 'host' &&
@@ -125,6 +129,7 @@ export function buildPlatformWebSocketUpgradeHeaders(opts: {
     )
     .concat(opts.includePlatformProof && opts.platformSecret && opts.previewTerminalAccess
       ? [`${PREVIEW_TERMINAL_ACCESS_HEADER}: ${opts.previewTerminalAccess}`] : [])
+    .concat(opts.deviceAppScope ? [`${DEVICE_APP_SCOPE_HEADER}: ${opts.deviceAppScope}`] : [])
     .concat(
       opts.platformSecret && opts.isCodeDomain
         ? [`x-matrix-code-proxy-token: ${buildPlatformVerificationToken(opts.handle, opts.platformSecret)}`]

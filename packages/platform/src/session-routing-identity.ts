@@ -9,6 +9,7 @@ import {
 } from './db.js';
 import { canClerkUserAccessMachine } from './customer-vps-preview.js';
 import { verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
+import type { DeviceAppIdentity } from './device-app-grants.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import {
   APP_ROUTE_COOKIE,
@@ -47,6 +48,8 @@ export interface AppDomainIdentity {
   sessionExpiresAt?: number;
   /** Server-only positive human evidence; separate from ordinary routing lifetime. */
   verifiedHumanBrowserExpiresAt?: number;
+  /** An app's month-long sign-in (spec 2803): its own routes, on the person's own computers. */
+  deviceApp?: DeviceAppIdentity;
 }
 
 export interface SyncBearerIdentity {

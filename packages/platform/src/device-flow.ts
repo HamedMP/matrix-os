@@ -31,12 +31,15 @@ export interface IssuedToken {
   expiresAt: number; // epoch ms
   handle: string;
   profile?: DeviceProfile;
+  /** An app's month-long sign-in (spec 2803). */
+  app?: { renewalToken: string; grantExpiresAt: number; scope: string };
 }
 
 export interface IssueTokenInput {
   clerkUserId: string;
   runtimeSlot?: string;
   handle?: string;
+  appClient?: string;
 }
 
 export interface DeviceApprovalTarget {
@@ -65,6 +68,7 @@ export type DevicePollResult =
       clerkUserId: string;
       runtimeSlot?: string;
       profile?: DeviceProfile;
+      app?: IssuedToken['app'];
     };
 
 export interface DeviceFlowConfig {
@@ -84,7 +88,9 @@ export interface DeviceFlowConfig {
 }
 
 export interface DeviceFlow {
-  createDeviceCode(): Promise<DeviceCodeIssue>;
+  createDeviceCode(appClient?: string): Promise<DeviceCodeIssue>;
+  /** The app a waiting code belongs to, or null for the CLI, the desktop app and unknown codes. */
+  appClientOf(userCode: string): Promise<string | null>;
   pollDeviceCode(deviceCode: string): Promise<DevicePollResult>;
   approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string): Promise<void>;
 }
@@ -145,7 +151,14 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
   }
 
   return {
-    async createDeviceCode(): Promise<DeviceCodeIssue> {
+    async appClientOf(userCode: string): Promise<string | null> {
+      await config.db.ready;
+      const row = await config.db.executor.selectFrom('device_codes').select('app_client')
+        .where('user_code', '=', normalizeUserCode(userCode)).executeTakeFirst();
+      return row?.app_client ?? null;
+    },
+
+    async createDeviceCode(appClient?: string): Promise<DeviceCodeIssue> {
       const ts = now();
       await gcExpired(ts);
 
@@ -165,6 +178,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               expires_at: ts + expiresInSec * 1000,
               last_polled_at: null,
               created_at: ts,
+              app_client: appClient ?? null,
             })
             .execute();
 
@@ -239,6 +253,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           clerkUserId: row.clerk_user_id,
           runtimeSlot: row.runtime_slot,
           runtimeHandle: row.runtime_handle,
+          appClient: row.app_client,
         } as const;
       });
 
@@ -310,6 +325,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               clerkUserId: claimed.clerkUserId,
               ...(claimed.runtimeSlot ? { runtimeSlot: claimed.runtimeSlot } : {}),
               ...(claimed.runtimeHandle ? { handle: claimed.runtimeHandle } : {}),
+              ...(claimed.appClient ? { appClient: claimed.appClient } : {}),
             }).then(
               (value) => {
                 clearTimeout(timer);
@@ -330,6 +346,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
             clerkUserId: claimed.clerkUserId,
             ...(claimed.runtimeSlot ? { runtimeSlot: claimed.runtimeSlot } : {}),
             ...(issued.profile ? { profile: issued.profile } : {}),
+            ...(issued.app ? { app: issued.app } : {}),
           });
         } catch (err: unknown) {
           rejectIssue(err);
@@ -374,6 +391,8 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           throw new Error('Device code already approved');
         }
 
+        // An app's sign-in covers the person's computers, never one chosen on the page.
+        if (row.app_client && runtimeSlot) throw new DeviceApprovalError();
         let selectedTarget: DeviceApprovalTarget | null = null;
         if (runtimeSlot) {
           selectedTarget = config.resolveApprovalTarget

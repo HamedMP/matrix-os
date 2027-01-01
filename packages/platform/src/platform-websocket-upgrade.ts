@@ -2,6 +2,8 @@ import type { RuntimeUpstream } from './substrates/types.js';
 
 const OWNED_UPSTREAM_CONNECT_TIMEOUT_MS = 10_000;
 import { buildPreviewTerminalAccess } from "./preview-terminal-access.js";
+import { authorizeDeviceAppRoute, closeSocketWithSignIn } from './device-app-access.js';
+import { createDeviceAppGrants } from './device-app-grants.js';
 import { isPilotCohortMember, loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createConnection, type Socket } from 'node:net';
 import { connect as createTlsConnection } from 'node:tls';
@@ -92,6 +94,8 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
   ): Promise<EntitlementAccessDecision>;
   /** On-demand runtimes are woken and owned machines (spec 2707) are dialed through their substrate; absent, both are unavailable. */
   substrates?: SubstrateRegistry;
+  /** How often an open connection of a signed-in app is checked; shorter in tests. */
+  deviceAppCheckMs?: number;
   /** S05: runtime control-stream upgrade (`/internal/collaboration/control`); handled before session routing. */
   collaborationDirect?: {
     handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): Promise<boolean>;
@@ -119,6 +123,8 @@ export function registerPlatformWebSocketUpgradeHandler(
     collaborationDirect,
     substrates,
   } = opts;
+  const grants = platformJwtSecret
+    ? createDeviceAppGrants({ db, jwtSecret: platformJwtSecret, env: env as NodeJS.ProcessEnv, pilotCohortPolicy }) : null;
   const customerVpsTls = opts.customerVpsTls ?? {
     mode: resolveCustomerVpsTlsMode(),
     resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
@@ -208,7 +214,14 @@ export function registerPlatformWebSocketUpgradeHandler(
     const wsToken = getWebSocketUpgradeToken(webSocketProxyPath);
     let identity: AppDomainIdentity | null;
     try {
-      identity = await resolveAppDomainIdentity({
+      const deviceApp = explicitVmRoute && grants
+        ? await authorizeDeviceAppRoute({ grants, authorization: req.headers.authorization, route: explicitVmRoute, method: 'socket' })
+        : { kind: 'other' as const };
+      if (deviceApp.kind === 'refused') {
+        refuse(deviceApp.status);
+        return;
+      }
+      identity = deviceApp.kind === 'allowed' ? deviceApp.identity : await resolveAppDomainIdentity({
         authHeader: req.headers.authorization as string | undefined,
         cookieHeader: req.headers.cookie,
         clerkAuth,
@@ -308,7 +321,8 @@ export function registerPlatformWebSocketUpgradeHandler(
         ?? await getActiveUserMachineByHandle(db, explicitVmRoute.handle, explicitVmRoute.runtimeSlot)
           .then((machine) => (machine && takesOnDemandPath(machine) ? machine : undefined));
       if (!explicitMachine || !canRouteMachineOnPreviewHost(host, explicitMachine)
-        || (identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))) {
+        || (identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))
+        || (identity.deviceApp && explicitMachine.clerkUserId !== identity.userId)) {
         refuse(404);
         return;
       }
@@ -379,6 +393,7 @@ export function registerPlatformWebSocketUpgradeHandler(
     };
     socket.on('error', destroyUpstream);
     socket.on('close', destroyUpstream);
+    if (identity.deviceApp && grants) closeSocketWithSignIn(socket as Socket, grants, identity.deviceApp, opts.deviceAppCheckMs);
     /**
      * Adopts a freshly connected upstream, or refuses it. A connection dialled before the
      * client half went away can still complete afterwards -- relay eviction, the shutdown
@@ -407,6 +422,7 @@ export function registerPlatformWebSocketUpgradeHandler(
         platformSecret,
         includePlatformProof: includePlatformProof && identity.source !== 'static-route',
         isCodeDomain,
+        deviceAppScope: identity.deviceApp?.scope,
         previewTerminalAccess: runningMachine && identity.source !== 'static-route'
           ? buildPreviewTerminalAccess({ machine: runningMachine, actorId: identity.userId,
               path: new URL(webSocketProxyPath, 'https://app.matrix-os.com').pathname, platformSecret })

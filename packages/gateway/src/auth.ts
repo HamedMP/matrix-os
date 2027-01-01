@@ -1,3 +1,4 @@
+import { DEVICE_APP_SCOPE_HEADER, deviceAppMayOpenSocket, deviceAppMayRequest } from "@matrix-os/contracts/device-app-access";
 import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isDirectLoopbackCaller, isLocalTerminalAgentRoute } from "./terminal-agent/local-token.js";
@@ -271,6 +272,14 @@ export function authMiddleware(
     const expectedRuntimeSlot = process.env.MATRIX_RUNTIME_SLOT;
 
     const normalizedPath = c.req.path;
+    // Spec 2803: a request from an app signed in for a month names its scope. The platform
+    // checked it already; this computer checks again, before any route or public path.
+    const appScope = c.req.header(DEVICE_APP_SCOPE_HEADER);
+    if (appScope !== undefined && !deviceAppMayRequest(appScope, c.req.method, normalizedPath)
+      && !(c.req.method === "GET" && deviceAppMayOpenSocket(appScope, normalizedPath))) {
+      markAuthContextReady(c);
+      return c.json({ error: "Not allowed for this app" }, 403);
+    }
     if ((c.req.method === "GET" && /^\/api\/share\/chats\/[a-f0-9]{64}$/.test(normalizedPath)) || PUBLIC_PATHS.some((p) => normalizedPath === p) ||
         PUBLIC_PREFIXES.some((p) => normalizedPath.startsWith(p))) {
       return nextWithReady(c, next);

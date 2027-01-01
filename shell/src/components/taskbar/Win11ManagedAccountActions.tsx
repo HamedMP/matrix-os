@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuth, useClerk } from "@clerk/nextjs";
-import { Loader2Icon, LogOutIcon, UserIcon } from "@/lib/hugeicons";
+import { Loader2Icon, LogOutIcon, LinkIcon, UserIcon } from "@/lib/hugeicons";
 import {
   clearMatrixAppSession,
   clerkSignOutWithTimeout,
@@ -61,6 +61,10 @@ export function Win11ManagedAccountActions({ onClose }: { onClose: () => void })
       <a role="menuitem" className="win11-power-flyout-item" href="https://app.matrix-os.com/account/delete" target="_blank" rel="noreferrer" onClick={onClose}>
         <UserIcon aria-hidden="true" />
         <span>Account data and deletion</span>
+      </a>
+      <a role="menuitem" className="win11-power-flyout-item" href="https://app.matrix-os.com/auth/device/apps" target="_blank" rel="noreferrer" onClick={onClose}>
+        <LinkIcon aria-hidden="true" />
+        <span>Connected apps</span>
       </a>
       <button
         type="button"

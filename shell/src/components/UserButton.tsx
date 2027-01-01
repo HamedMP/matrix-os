@@ -23,6 +23,7 @@ import {
   ServerIcon,
   SettingsIcon,
   UsersIcon,
+  LinkIcon,
   UserIcon,
 } from "@/lib/hugeicons";
 import Image from "next/image";
@@ -312,6 +313,12 @@ function LegacyAccountContent({ avatarUrl, displayName, secondary, signingOut, s
               <a className={itemClass} href="https://app.matrix-os.com/account/delete" target="_blank" rel="noreferrer">
                 <UserIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                 Account data and deletion
+              </a>
+            </DropdownMenuPrimitive.Item>
+            <DropdownMenuPrimitive.Item asChild>
+              <a className={itemClass} href="https://app.matrix-os.com/auth/device/apps" target="_blank" rel="noreferrer">
+                <LinkIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                Connected apps
               </a>
             </DropdownMenuPrimitive.Item>
             {showSharedWithMe ? <DropdownMenuPrimitive.Item asChild>
