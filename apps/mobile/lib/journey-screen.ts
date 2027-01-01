@@ -19,6 +19,8 @@ export type JourneyScreen =
   | { kind: "capacity" }
   | { kind: "finish-on-web" }
   | { kind: "building" }
+  /** A computer that already exists is waking or recovering. */
+  | { kind: "starting" }
   | { kind: "setup-failed"; error?: string }
   | { kind: "needs-attention" }
   | { kind: "connecting" };
@@ -66,7 +68,9 @@ export function journeyScreen(result: JourneyFetchResult, { setupError, planLink
       return refusal.error ? { ...setUp, error: refusal.error } : setUp;
     }
     case "provisioning":
-      return { kind: "building" };
+      // A first build never reaches this stage; the platform sends it only for
+      // a paused, waking or recovering computer.
+      return journey.progress?.stage === "finalizing" ? { kind: "starting" } : { kind: "building" };
     case "provisioning_failed":
       if (!journey.failure?.retryable) return { kind: "needs-attention" };
       if (refusal.capacity) return { kind: "capacity" };
