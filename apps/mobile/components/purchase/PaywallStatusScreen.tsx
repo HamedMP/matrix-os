@@ -2,9 +2,9 @@ import type { ReactElement, ReactNode } from "react";
 
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
 import { Button } from "@/components/ui/Button";
-import { AlertIcon, GlobeIcon, HourglassIcon, LockIcon, RestorePurchasesIcon, WifiOffIcon } from "@/components/ui/icons";
+import { AlertIcon, ComputerIcon, GlobeIcon, HourglassIcon, LockIcon, RestorePurchasesIcon, WifiOffIcon } from "@/components/ui/icons";
 import { openAppStoreSubscriptions } from "@/lib/app-store/manage";
-import { BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, PENDING_PURCHASE_COPY, UNCLEAR_PURCHASE_COPY, type PaywallScreen } from "@/lib/app-store/paywall";
+import { BILLED_ON_WEB_COPY, LINKED_ELSEWHERE_COPY, NO_PLAN_FITS_COPY, PENDING_PURCHASE_COPY, UNCLEAR_PURCHASE_COPY, type PaywallScreen } from "@/lib/app-store/paywall";
 import { isAppStoreRuntime } from "@/lib/app-store/storekit";
 
 export interface PaywallStatusActions {
@@ -201,6 +201,21 @@ const SCREENS: Renderers = {
         <>
           <Primary label="Restore purchases" loading={actions.working} onPress={actions.onRestore} />
           <Secondary label="Back to plans" disabled={actions.working} onPress={actions.onBackToPlans} />
+        </>
+      }
+    />
+  ),
+  "no-plan-fits": (_screen, actions) => (
+    <AuthStatusScreen
+      testID="paywall-no-plan-fits"
+      icon={ComputerIcon}
+      title={NO_PLAN_FITS_COPY.title}
+      body={NO_PLAN_FITS_COPY.body}
+      menu={actions.menu}
+      actions={
+        <>
+          <Primary label="Contact support" onPress={actions.onContactSupport} />
+          <Secondary label="Back" onPress={actions.onBack} />
         </>
       }
     />

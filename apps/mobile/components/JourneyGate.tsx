@@ -39,6 +39,8 @@ export interface JourneyGateProps {
   onOpenPlans?: () => void;
   /** Billing status names an App Store plan: set up the plan's computer, not a free one. */
   paidPlan?: boolean;
+  /** Billing status says the owner's App Store plan ended: its words stand in for "No active plan". */
+  endedPlan?: { title: string; body: string } | null;
 }
 
 type GateContext = {
@@ -51,6 +53,7 @@ type GateContext = {
   /** The ··· account menu for screens that show it. */
   menu: ReactNode;
   onOpenPlans?: () => void;
+  endedPlan: JourneyGateProps["endedPlan"];
 };
 
 type ScreenOf<K extends JourneyScreen["kind"]> = Extract<JourneyScreen, { kind: K }>;
@@ -135,8 +138,9 @@ const SCREENS: ScreenRenderers = {
     <AuthStatusScreen
       testID="journey-no-plan"
       icon={ComputerIcon}
-      title="No active plan"
-      body="This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account."
+      title={gate.endedPlan?.title ?? "No active plan"}
+      body={gate.endedPlan?.body
+        ?? "This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account."}
       menu={gate.menu}
       actions={
         gate.onOpenPlans ? (
@@ -330,6 +334,7 @@ export function JourneyGate({
   setupError = null,
   onOpenPlans,
   paidPlan = false,
+  endedPlan = null,
 }: JourneyGateProps) {
   // The first answer is still on its way: hold the startup screen rather than
   // switching to a loading layout of its own for a moment.
@@ -353,7 +358,7 @@ export function JourneyGate({
 
   return (
     <ScreenFade kind={screen.kind}>
-      {renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu, onOpenPlans })}
+      {renderScreen(screen, { onRetry, onRefresh, onSignOut, onContactSupport, onOpenUrl, working, menu, onOpenPlans, endedPlan })}
     </ScreenFade>
   );
 }

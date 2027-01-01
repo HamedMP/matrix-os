@@ -6,6 +6,7 @@ import {
   MATRIX_HOSTED_BILLING_PLANS,
   type MatrixAppStoreCreditPack,
   type MatrixBillingStatusV2,
+  type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
@@ -14,6 +15,8 @@ import {
   appStorePlanState,
   BILLED_ON_WEB_COPY,
   LINKED_ELSEWHERE_COPY,
+  NO_PLAN_FITS_COPY,
+  NOT_SOLD_WHERE_COMPUTER_RUNS,
   PENDING_PURCHASE_COPY,
   PURCHASE_IN_PROGRESS_MESSAGE,
   UNCLEAR_PURCHASE_COPY,
@@ -26,6 +29,7 @@ import { isAppStoreRuntime } from "./storekit";
 
 type Entitlement = NonNullable<MatrixBillingStatusV2["entitlement"]>;
 type Machine = { vcpus: number; memoryGb: number; diskGb: number };
+type RunningComputer = { regionSlug: MatrixHostedBillingRegionSlug; machine: Machine };
 
 /**
  * - `app_store`: the plan is billed by Apple. `live` (7.1), `grace` while a
@@ -75,6 +79,26 @@ export function runningMachineLine(entitlement: Entitlement): string | null {
   return machine ? machineSpec(machine) : null;
 }
 
+/**
+ * What the owner reads once their App Store plan ended, in Billing (7.3b) and
+ * on the journey gate; null for any other plan. Apple leaves renewal on for a
+ * subscription that stopped because a payment failed.
+ */
+export function endedPlanCopy(
+  view: AppStoreBillingView | null,
+  { canSubscribe }: { canSubscribe: boolean },
+): { title: string; body: string } | null {
+  if (view?.kind !== "app_store" || view.state !== "ended") return null;
+  const why = view.entitlement.appStore?.autoRenew
+    ? "Apple couldn’t take the payment, so the subscription stopped."
+    : "The subscription ended.";
+  const paused = canSubscribe ? "Your computer is paused until you subscribe again." : "Your computer is paused.";
+  return {
+    title: `Your ${view.planLabel} plan has ended`,
+    body: hasComputer(view.entitlement) ? `${why} ${paused}` : why,
+  };
+}
+
 /** "15 January 2027", in the phone's time zone; null for a missing or unreadable date. */
 export function billingDate(iso: string | null | undefined): string | null {
   const date = iso ? new Date(iso) : null;
@@ -97,26 +121,61 @@ export interface ChangePlanChoice {
 }
 
 /**
- * The plans the computer can move to, in the catalog's order: those sold in
- * the region it runs in whose computer is no bigger than the one running. A
- * plan change never resizes the computer, so a bigger plan would be charged
- * and never delivered. Empty when the region or the computer is unknown, or
- * nothing else fits.
+ * The plans the computer can move to, in the catalog's order, with the
+ * current one. Empty when the region or the computer is unknown, or nothing
+ * else fits.
  */
 export function changePlanChoices(entitlement: Entitlement, products: AppStoreProducts | null): ChangePlanChoice[] {
-  const regionSlug = entitlement.runtimePlacement?.regionSlug;
-  const computer = entitlement.appStore?.machine;
-  if (!regionSlug || !computer || !products) return [];
+  const computer = runningComputer(entitlement);
+  if (!computer || !products) return [];
   const currentLevel = groupLevelOf(entitlement.planSlug);
-  const choices = paywallPlans(products).flatMap((plan) => {
-    const machine = plan.machines.find((candidate) => candidate.regionSlug === regionSlug);
-    if (!machine) return [];
+  const choices = plansThatFit(computer, products, entitlement.planSlug).map((plan): ChangePlanChoice => {
     const level = groupLevelOf(plan.planSlug);
     const direction = level === currentLevel ? "current" : level < currentLevel ? "upgrade" : "downgrade";
-    if (direction !== "current" && !fitsIn(machine, computer)) return [];
-    return [{ plan, machine: machineSpec(machine), current: direction === "current", direction } as ChangePlanChoice];
+    return { plan, machine: machineSpec(plan.machines[0]!), current: direction === "current", direction };
   });
   return choices.some((choice) => !choice.current) ? choices : [];
+}
+
+/**
+ * What 6.1 sells to an owner whose App Store plan ended while their computer
+ * still exists: only the plans that computer can deliver, the ended one
+ * included only if it fits. `plans` is empty when none does, or when the
+ * region or the size is unknown. Null for everyone else (no ended App Store
+ * plan, or the computer was deleted), who picks a new computer.
+ */
+export function pausedComputerOffer(
+  status: MatrixBillingStatusV2,
+  products: AppStoreProducts,
+): { machine: string | null; plans: PaywallPlan[] } | null {
+  const view = appStoreBillingView(status);
+  if (view?.kind !== "app_store" || view.state !== "ended" || !hasComputer(view.entitlement)) return null;
+  const computer = runningComputer(view.entitlement);
+  return { machine: runningMachineLine(view.entitlement), plans: computer ? plansThatFit(computer, products) : [] };
+}
+
+/** Status names the computer's region, its size, or both while it exists; neither once it was deleted. */
+function hasComputer(entitlement: Entitlement): boolean {
+  return Boolean(entitlement.runtimePlacement || entitlement.appStore?.machine);
+}
+
+function runningComputer(entitlement: Entitlement): RunningComputer | null {
+  const regionSlug = entitlement.runtimePlacement?.regionSlug;
+  const machine = entitlement.appStore?.machine;
+  return regionSlug && machine ? { regionSlug, machine } : null;
+}
+
+/**
+ * The plans sold in the region the computer runs in whose computer is no
+ * bigger than it, each with its machine there only. No plan resizes a
+ * computer, so a bigger plan would be charged and never delivered. `keep` is
+ * the plan the owner has, listed whatever its size.
+ */
+function plansThatFit({ regionSlug, machine: computer }: RunningComputer, products: AppStoreProducts, keep?: string): PaywallPlan[] {
+  return paywallPlans(products).flatMap((plan) => {
+    const machine = plan.machines.find((candidate) => candidate.regionSlug === regionSlug);
+    return machine && (plan.planSlug === keep || fitsIn(machine, computer)) ? [{ ...plan, machines: [machine] }] : [];
+  });
 }
 
 function fitsIn(machine: Machine, computer: Machine): boolean {
@@ -246,7 +305,7 @@ function billingRefusal(code: string): { title: string; message: string } {
         message: "Your plan is billed to a different Apple Account, or it changed since this page opened. Check Manage subscription, then try again.",
       };
     case "capacity_unavailable":
-      return { title: "Plan not changed", message: "This plan isn’t available where your computer runs right now. Try again later." };
+      return { title: "Plan not changed", message: NOT_SOLD_WHERE_COMPUTER_RUNS };
     case "rate_limited":
       return { title: NOT_CHARGED.title, message: "You’ve tried a few times. Wait a few minutes, then try again." };
     // The rollout flag turned off, or no answer: either way nothing was bought.
@@ -290,5 +349,7 @@ export function purchaseAlert(screen: PaywallScreen): { title: string; message: 
         title: "Restore your purchase",
         message: "Apple has a purchase this account hasn’t claimed yet. Tap Restore purchases to use it here.",
       };
+    case "no-plan-fits":
+      return { title: NO_PLAN_FITS_COPY.title, message: NO_PLAN_FITS_COPY.body };
   }
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import type { MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
+import { pausedComputerOffer } from "@/lib/app-store/billing";
 import { firstHeldPlanIntent, giveBackUnbought, readKeptPlanIntent, readKeptPlanIntents } from "@/lib/app-store/kept-intent";
 import { afterPurchase, afterRestore, hasLiveAppStorePlan, type CheckPlanStep, type PaywallScreen, type PaywallStep, type RestoreStep } from "@/lib/app-store/paywall";
 import { deviceTimeZone, paywallPlans, planRegion, type PaywallPlan } from "@/lib/app-store/plans";
@@ -46,6 +47,8 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
 }) {
   const [view, setView] = useState<PaywallView>({ step: "closed" });
   const [plans, setPlans] = useState<PaywallPlan[]>([]);
+  // The owner's paused computer, which `plans` then fit; null when a plan gets a new one.
+  const [pausedMachine, setPausedMachine] = useState<string | null>(null);
   const [choice, setChoice] = useState<PaywallChoice>(PREFERRED_PLAN);
   const [regionSlug, setRegionSlug] = useState<MatrixHostedBillingRegionSlug | null>(null);
   const [busy, setBusy] = useState<"purchase" | "restore" | null>(null);
@@ -105,6 +108,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
     if (kept.some((intent) => intent.state === "not_bought" || intent.state === "unseen")) void giveBack();
     if (loaded.kind === "screen") return setView({ step: "screen", screen: loaded.screen });
     setPlans(loaded.plans);
+    setPausedMachine(loaded.pausedMachine);
     setChoice((current) => (current === "free" && freeAvailable && !held) || loaded.plans.some((plan) => plan.planSlug === current)
       ? current
       : (loaded.plans.find((plan) => plan.planSlug === PREFERRED_PLAN) ?? loaded.plans[0]!).planSlug);
@@ -125,7 +129,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
     const outcome = await purchaseFromAppStore({ kind: "plan", planSlug: plan.planSlug, regionSlug: planRegion(plan, regionSlug, timeZone) }, session);
     if (!mounted.current) return;
     // 6.1 stays busy until status says what happened, so nothing can leave it meanwhile.
-    await settle(afterPurchase(outcome));
+    await settle(afterPurchase(outcome, { existingComputer: pausedMachine !== null }));
     const held = await readKeptPlanIntent(session);
     if (!mounted.current) return;
     setOutstanding(held !== null);
@@ -175,6 +179,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
   return {
     view,
     plans,
+    pausedMachine,
     choice,
     regionSlug,
     timeZone,
@@ -203,15 +208,24 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
   };
 }
 
-type LoadedPlans = { kind: "plans"; plans: PaywallPlan[] } | { kind: "screen"; screen: PaywallScreen };
+type LoadedPlans = { kind: "plans"; plans: PaywallPlan[]; pausedMachine: string | null } | { kind: "screen"; screen: PaywallScreen };
 
-/** The offer from status v2, priced by StoreKit: 6.7b when the server sells nothing, 6.7a when nothing loads. */
+/**
+ * The offer from status v2, priced by StoreKit: 6.7b when the server sells
+ * nothing, 6.7a when nothing loads. An owner whose paused computer still
+ * exists gets only the plans it can deliver, in its region.
+ */
 async function loadPlans(session: AppStoreSession): Promise<LoadedPlans> {
   try {
     const status = await fetchAppStoreBillingStatus(session.getToken);
     if (!status.canPurchaseInApp || !status.appStoreOffer) return { kind: "screen", screen: { kind: "purchases-off" } };
-    const plans = paywallPlans(await loadAppStoreProducts(status.appStoreOffer));
-    return plans.length > 0 ? { kind: "plans", plans } : { kind: "screen", screen: { kind: "plans-unavailable" } };
+    const products = await loadAppStoreProducts(status.appStoreOffer);
+    const plans = paywallPlans(products);
+    if (plans.length === 0) return { kind: "screen", screen: { kind: "plans-unavailable" } };
+    const paused = pausedComputerOffer(status, products);
+    if (!paused) return { kind: "plans", plans, pausedMachine: null };
+    if (paused.plans.length === 0) return { kind: "screen", screen: { kind: "no-plan-fits" } };
+    return { kind: "plans", plans: paused.plans, pausedMachine: paused.machine };
   } catch (error: unknown) {
     console.warn("[mobile] plans unavailable", error instanceof Error ? error.name : typeof error);
     return { kind: "screen", screen: { kind: "plans-unavailable" } };

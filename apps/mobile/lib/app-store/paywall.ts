@@ -31,7 +31,9 @@ export type PaywallScreen =
   /** Apple charged and the server refused: support sorts it out (spec: Idempotency). */
   | { kind: "needs-support" }
   /** Apple's purchase has no Matrix account yet: Restore claims it. */
-  | { kind: "needs-restore" };
+  | { kind: "needs-restore" }
+  /** The owner's paused computer matches no plan for sale, so 6.1 has nothing it could deliver. */
+  | { kind: "no-plan-fits" };
 
 /** An iOS alert over 6.1 (6.6a and the other short answers). */
 export type PaywallAlert = { kind: "alert"; title: string; message: string };
@@ -103,12 +105,21 @@ export const BILLED_ON_WEB_COPY = {
   body: "Plans for this account can’t be bought or changed in this app.",
 } as const;
 
+/** No plan for sale fits the computer the owner already has, or its size is unknown. */
+export const NO_PLAN_FITS_COPY = {
+  title: "We can’t match a plan to your computer",
+  body: "None of the plans here fit the computer you already have. Contact support and we’ll help you subscribe again.",
+} as const;
+
 /** Another device, or this one before a reinstall, holds the account's one plan purchase (intent-reservation.ts). */
 export const PURCHASE_IN_PROGRESS_MESSAGE =
   "Another plan purchase for this account is still in progress, maybe on another device. You haven’t been charged. Try again once it finishes.";
 
 /** 6.1's Free card while this device's plan purchase is outstanding: the server refuses Free until it ends. */
 export const FREE_WHILE_PURCHASE_PENDING = "Not available while your plan purchase is pending";
+
+/** `capacity_unavailable` for a computer that already exists: no plan moves it, so no other region helps. */
+export const NOT_SOLD_WHERE_COMPUTER_RUNS = "This plan isn’t available where your computer runs right now. Try again later.";
 
 const REFUSAL_MESSAGES: Partial<Record<string, string>> = {
   purchase_in_progress: PURCHASE_IN_PROGRESS_MESSAGE,
@@ -117,7 +128,8 @@ const REFUSAL_MESSAGES: Partial<Record<string, string>> = {
   free_upgrade_unavailable: FREE_PLAN_COPY.morePlans,
 };
 
-export function afterPurchase(outcome: AppStorePurchaseOutcome): PaywallStep {
+/** `existingComputer`: the plan brings back a paused computer, whose region the owner cannot change. */
+export function afterPurchase(outcome: AppStorePurchaseOutcome, { existingComputer = false }: { existingComputer?: boolean } = {}): PaywallStep {
   switch (outcome.kind) {
     case "completed":
       // Apple charged and the server said yes; status catches up in seconds.
@@ -141,11 +153,11 @@ export function afterPurchase(outcome: AppStorePurchaseOutcome): PaywallStep {
     case "unavailable":
       return show({ kind: "purchases-off" });
     case "refused":
-      return afterRefusal(outcome.code, outcome.charged);
+      return afterRefusal(outcome.code, outcome.charged, existingComputer);
   }
 }
 
-function afterRefusal(code: string, charged: boolean): PaywallStep {
+function afterRefusal(code: string, charged: boolean, existingComputer: boolean): PaywallStep {
   if (code === "linked_to_another_account") return show({ kind: "linked-elsewhere" });
   // Apple has the money: "you haven't been charged" would be untrue.
   if (charged) return show({ kind: "needs-support" });
@@ -154,7 +166,7 @@ function afterRefusal(code: string, charged: boolean): PaywallStep {
   if (code === "billed_by_app_store") return checkPlan(show({ kind: "failed" }));
   // The rollout flag turned off since 6.1 loaded, or no answer: status tells which.
   if (code === "unavailable") return { kind: "check-offer" };
-  const message = REFUSAL_MESSAGES[code];
+  const message = existingComputer && code === "capacity_unavailable" ? NOT_SOLD_WHERE_COMPUTER_RUNS : REFUSAL_MESSAGES[code];
   return show(message ? { kind: "failed", message } : { kind: "failed" });
 }
 

@@ -12,8 +12,10 @@ import {
 
 import { createAppStoreWorld } from "./app-store-test-world";
 
+type PlanRegions = Record<MatrixHostedBillingPlanSlug, Array<{ regionSlug: MatrixHostedBillingRegionSlug; vcpus: number; memoryGb: number; diskGb: number }>>;
+
 /** Where each plan is sold in these tests, and its machine there. */
-export const PLAN_REGIONS: Record<MatrixHostedBillingPlanSlug, Array<{ regionSlug: MatrixHostedBillingRegionSlug; vcpus: number; memoryGb: number; diskGb: number }>> = {
+export const PLAN_REGIONS: PlanRegions = {
   matrix_starter: [
     { regionSlug: "region_fsn1", vcpus: 2, memoryGb: 4, diskGb: 80 },
     { regionSlug: "region_ash", vcpus: 2, memoryGb: 4, diskGb: 80 },
@@ -24,6 +26,22 @@ export const PLAN_REGIONS: Record<MatrixHostedBillingPlanSlug, Array<{ regionSlu
     { regionSlug: "region_hel1", vcpus: 8, memoryGb: 16, diskGb: 320 },
   ],
   matrix_max: [{ regionSlug: "region_fsn1", vcpus: 12, memoryGb: 24, diskGb: 480 }],
+};
+
+/** Every plan sold in Nuremberg and Hillsboro, where the same plan has a smaller machine (the catalog's sizes). */
+export const PLANS_IN_EUROPE_AND_US: PlanRegions = {
+  matrix_starter: [
+    { regionSlug: "region_nbg1", vcpus: 2, memoryGb: 4, diskGb: 80 },
+    { regionSlug: "region_hil", vcpus: 3, memoryGb: 4, diskGb: 80 },
+  ],
+  matrix_builder: [
+    { regionSlug: "region_nbg1", vcpus: 8, memoryGb: 16, diskGb: 320 },
+    { regionSlug: "region_hil", vcpus: 4, memoryGb: 8, diskGb: 160 },
+  ],
+  matrix_max: [
+    { regionSlug: "region_nbg1", vcpus: 12, memoryGb: 24, diskGb: 480 },
+    { regionSlug: "region_hil", vcpus: 8, memoryGb: 16, diskGb: 240 },
+  ],
 };
 
 const NOW = "2026-12-15T10:00:00.000Z";
@@ -53,9 +71,12 @@ export class FakeMatrixAccount {
   autoRenew = true;
   /**
    * The size of the computer as it runs, when it differs from the plan's in
-   * its region: a plan change does not resize it.
+   * its region: a plan change does not resize it. `unknown` for a machine the
+   * server's catalog no longer names.
    */
-  computerSize: { vcpus: number; memoryGb: number; diskGb: number } | null = null;
+  computerSize: { vcpus: number; memoryGb: number; diskGb: number } | "unknown" | null = null;
+  /** Where each plan is sold, and its machine there. */
+  planRegions: PlanRegions = PLAN_REGIONS;
   /** A plan billed by Stripe on the web, in place of an App Store plan. */
   webPlan: MatrixHostedBillingPlanSlug | null = null;
   webPlanStatus: "active" | "canceled" = "active";
@@ -137,7 +158,7 @@ export class FakeMatrixAccount {
         planSlug: plan.planSlug,
         status: this.planStatus,
         allowedPlanSlugs: [plan.planSlug],
-        allowedSelections: (this.soldRegions ?? PLAN_REGIONS[plan.planSlug].map((machine) => machine.regionSlug))
+        allowedSelections: (this.soldRegions ?? this.planRegions[plan.planSlug].map((machine) => machine.regionSlug))
           .map((regionSlug) => ({ planSlug: plan.planSlug, regionSlug })),
         portalAvailable: false,
         billingInterval: "monthly",
@@ -205,8 +226,9 @@ export class FakeMatrixAccount {
   }
 
   private runningSize(planSlug: MatrixHostedBillingPlanSlug, regionSlug: MatrixHostedBillingRegionSlug) {
+    if (this.computerSize === "unknown") return null;
     if (this.computerSize) return this.computerSize;
-    const machine = PLAN_REGIONS[planSlug].find((candidate) => candidate.regionSlug === regionSlug);
+    const machine = this.planRegions[planSlug].find((candidate) => candidate.regionSlug === regionSlug);
     return machine ? { vcpus: machine.vcpus, memoryGb: machine.memoryGb, diskGb: machine.diskGb } : null;
   }
 
@@ -225,7 +247,7 @@ export class FakeMatrixAccount {
         plans: MATRIX_APP_STORE_PLAN_PRODUCTS.map((candidate) => ({
           planSlug: candidate.planSlug,
           productId: candidate.productId,
-          machines: PLAN_REGIONS[candidate.planSlug],
+          machines: this.planRegions[candidate.planSlug],
         })),
         // Credit is sold, while its flag is on, to owners with a live paid plan from any source (spec: Credit).
         creditPacks: paid && this.creditForSale
@@ -282,6 +304,7 @@ export function createPaywallWorld() {
             planSlug: product.planSlug,
             regionSlug: (intent?.regionSlug as MatrixHostedBillingRegionSlug | undefined) ?? null,
           };
+          account.planStatus = "active";
         }
         return response;
       }
