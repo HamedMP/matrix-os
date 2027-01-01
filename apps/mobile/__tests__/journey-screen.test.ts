@@ -11,6 +11,8 @@ function ok(journey: Partial<MobileJourneyState>): JourneyFetchResult {
 const freeStart = ok({ phase: "install_choices_required", nextAction: { kind: "start_provision" } });
 const retryable = ok({ phase: "provisioning_failed", failure: { retryable: true, attempt: 1 } });
 const store = { setupError: null, planLinks: false };
+const provisioning = (stage: string) =>
+  ok({ phase: "provisioning", nextAction: { kind: "wait" }, progress: { stage, startedAt: "2026-12-01T00:00:00.000Z" } });
 
 describe("journeyScreen", () => {
   it.each([
@@ -29,6 +31,16 @@ describe("journeyScreen", () => {
     ["a ready computer", ok({ phase: "ready" }), "connecting"],
   ])("shows %s as %s", (_name, result, kind) => {
     expect(journeyScreen(result, store).kind).toBe(kind);
+  });
+
+  // The platform sends `finalizing` only for a computer that already exists:
+  // one that is paused, waking or recovering.
+  it("says an existing computer is starting, not being built", () => {
+    expect(journeyScreen(provisioning("finalizing"), store)).toEqual({ kind: "starting" });
+  });
+
+  it.each(["creating_server", "booting", "registering", "a_later_stage"])("keeps the building screen at stage %s", (stage) => {
+    expect(journeyScreen(provisioning(stage), store)).toEqual({ kind: "building" });
   });
 
   it("says free computers need an invite only when the platform says so", () => {

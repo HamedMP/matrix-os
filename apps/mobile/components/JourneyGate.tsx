@@ -269,6 +269,15 @@ const SCREENS: ScreenRenderers = {
       menu={gate.menu}
     />
   ),
+  starting: (_screen, gate) => (
+    <AuthStatusScreen
+      testID="journey-starting"
+      busy
+      title="Starting your computer"
+      body="It opens here when it’s ready. You can close the app while you wait."
+      menu={gate.menu}
+    />
+  ),
   "setup-failed": ({ error }, gate) => (
     <AuthStatusScreen
       testID="journey-setup-failed"

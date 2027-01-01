@@ -125,6 +125,26 @@ describe("JourneyGate", () => {
       expect(screen.queryByText(/Booting/)).toBeNull();
     });
 
+    it("says an existing computer is starting, with no build wording and no time since it was first built", () => {
+      const detail = "Restarting your Matrix computer…";
+      render(
+        <JourneyGate
+          result={ok({
+            phase: "provisioning",
+            detail,
+            progress: { stage: "finalizing", startedAt: "2026-12-01T00:00:00.000Z" },
+            nextAction: { kind: "wait" },
+          })}
+          {...handlers()}
+        />,
+      );
+
+      expect(screen.getByRole("progressbar", { name: "Starting your computer" })).toBeTruthy();
+      expect(screen.getByText("It opens here when it’s ready. You can close the app while you wait.")).toBeTruthy();
+      expect(screen.queryByText(/build|minute|hour|day|December|2026/i)).toBeNull();
+      expect(screen.queryByText(detail)).toBeNull();
+    });
+
     it.each(["first_run", "ready"] as const)("says it is connecting while a %s computer opens", (phase) => {
       render(<JourneyGate result={ok({ phase })} {...handlers()} />);
 
@@ -246,6 +266,7 @@ describe("JourneyGate", () => {
     it.each([
       ["set up", freeStart],
       ["building", ok({ phase: "provisioning", nextAction: { kind: "wait" } })],
+      ["starting", ok({ phase: "provisioning", progress: { stage: "finalizing", startedAt: "x" }, nextAction: { kind: "wait" } })],
       ["failed setup", retryable],
       ["no plan", ok({ phase: "plan_required" })],
     ])("offers support, sign out and deletion on the %s screen", (_name, result) => {
