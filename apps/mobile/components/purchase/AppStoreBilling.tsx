@@ -15,6 +15,7 @@ import {
   changePlanChoices,
   changePlanDetail,
   currentPlanOf,
+  endedPlanCopy,
   purchaseAlert,
   runningMachineLine,
   type AppStoreBillingView,
@@ -120,12 +121,8 @@ function SubscriberBanner({ view, onUpdate }: { view: SubscriberView; onUpdate: 
     return <GraceBanner planLabel={view.planLabel} until={billingDate(view.entitlement.gracePeriodEndsAt)} onUpdate={onUpdate} />;
   }
   if (view.state === "paused") return <PausedBanner planLabel={view.planLabel} onUpdate={onUpdate} />;
-  if (view.state !== "ended") return null;
-  // Apple leaves renewal on for a subscription that stopped because a payment failed.
-  const why = view.entitlement.appStore?.autoRenew
-    ? "Apple couldn’t take the payment, so the subscription stopped."
-    : "The subscription ended.";
-  return <EndedBanner planLabel={view.planLabel} body={`${why} Your computer is paused until you subscribe again.`} />;
+  const ended = endedPlanCopy(view, { canSubscribe: true });
+  return ended ? <EndedBanner {...ended} /> : null;
 }
 
 function SubscriberPlanCard({ view, products }: { view: SubscriberView; products: Billing["products"] }) {
@@ -184,7 +181,7 @@ function FreeBilling({ billing }: { billing: Billing }) {
 function ElsewhereBilling({ view }: { view: ElsewhereView }) {
   return (
     <SettingsPage>
-      {view.ended ? <EndedBanner planLabel={view.planLabel} body="Your computer is paused until you choose a plan." /> : null}
+      {view.ended ? <EndedBanner title={`Your ${view.planLabel} plan has ended`} body="Your computer is paused until you choose a plan." /> : null}
       <SectionLabel>Plan</SectionLabel>
       <Spacer size="sm" />
       <PlanCard
@@ -258,14 +255,14 @@ function PausedBanner({ planLabel, onUpdate }: { planLabel: string; onUpdate: ()
 }
 
 /** 7.3b: the plan ended. See plans opens 6.1 on the journey gate (J2). */
-function EndedBanner({ planLabel, body }: { planLabel: string; body: string }) {
+function EndedBanner({ title, body }: { title: string; body: string }) {
   // Billing is a page above the shell, where an href to `/` only finds the chat screen.
   const navigation = useNavigationContainerRef();
   const { userId } = useAuth();
   return (
     <Banner
       icon={PauseIcon}
-      title={`Your ${planLabel} plan has ended`}
+      title={title}
       body={body}
       action={<Button label="See plans" fullWidth onPress={() => void showPlansFromBilling(navigation, userId)} />}
     />

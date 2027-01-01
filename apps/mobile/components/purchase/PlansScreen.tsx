@@ -8,7 +8,7 @@ import type { MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 import { FreePlanIncludes } from "@/components/journey/FreePlanIncludes";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { AndroidBackIcon, BackIcon, GlobeIcon } from "@/components/ui/icons";
+import { AndroidBackIcon, BackIcon, ComputerIcon, GlobeIcon } from "@/components/ui/icons";
 import { FREE_WHILE_PURCHASE_PENDING } from "@/lib/app-store/paywall";
 import { machineLine, planRegion, priceLabel, purchaseDisclosure, regionChoices, subscribeLabel, type PaywallPlan, type PaywallRegionChoice } from "@/lib/app-store/plans";
 import { ChoiceCard } from "./ChoiceCard";
@@ -20,6 +20,8 @@ export type PaywallChoice = "free" | PaywallPlan["planSlug"];
 
 export interface PlansScreenProps {
   plans: PaywallPlan[];
+  /** The size of the paused computer these plans bring back, in its own region; null when a plan gets a new one. */
+  pausedMachine?: string | null;
   /** The free plan is a choice only from 3.1, where it can still be set up. */
   freeAvailable: boolean;
   /** A plan purchase from this device may still go through: the free plan shows, turned off, and says why. */
@@ -83,7 +85,9 @@ export function PlansScreen(props: PlansScreenProps) {
             </View>
           </View>
 
-          {where ? <RegionRow region={where} canChange={choices.length > 1} disabled={busy !== null} onChange={() => setPicking(true)} /> : null}
+          {where ? (
+            <WhereItRuns region={where} pausedMachine={props.pausedMachine ?? null} canChange={choices.length > 1} disabled={busy !== null} onChange={() => setPicking(true)} />
+          ) : null}
 
           <PlanActions plan={plan} busy={busy} freeBlocked={freeBlocked} onBuy={props.onBuy} onSetUpFree={props.onSetUpFree} onRestore={props.onRestore} />
         </View>
@@ -134,9 +138,16 @@ function FreePlanCard({ chosen, blocked, busy, onChoose }: { chosen: boolean; bl
   );
 }
 
-/** "Runs in …" under the plans, with Change when the plan is sold in more than one region. */
-function RegionRow({ region, canChange, disabled, onChange }: { region: PaywallRegionChoice; canChange: boolean; disabled: boolean; onChange: () => void }) {
+/** Under the plans: the paused computer they bring back, or "Runs in …" with Change when the plan is sold in more than one region. */
+function WhereItRuns({ region, pausedMachine, canChange, disabled, onChange }: {
+  region: PaywallRegionChoice;
+  pausedMachine: string | null;
+  canChange: boolean;
+  disabled: boolean;
+  onChange: () => void;
+}) {
   const { theme } = useUnistyles();
+  if (pausedMachine) return <PausedComputerRow region={region} machine={pausedMachine} />;
   return (
     <View style={styles.regionRow}>
       <Icon icon={GlobeIcon} size={16} color={theme.v2.colors.textSubtle} />
@@ -155,6 +166,20 @@ function RegionRow({ region, canChange, disabled, onChange }: { region: PaywallR
           <Text style={styles.regionChange}>Change</Text>
         </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+/** The computer the owner comes back to: no plan moves it or resizes it, so there is nothing to change. */
+function PausedComputerRow({ region, machine }: { region: PaywallRegionChoice; machine: string }) {
+  const { theme } = useUnistyles();
+  return (
+    <View testID="paywall-paused-computer" style={styles.regionRow}>
+      <Icon icon={ComputerIcon} size={16} color={theme.v2.colors.textSubtle} />
+      <View style={styles.pausedComputer}>
+        <Text style={styles.pausedComputerRegion}>{`Your computer runs in ${region.label}`}</Text>
+        <Text style={styles.pausedComputerSize}>{machine}</Text>
+      </View>
     </View>
   );
 }
@@ -257,6 +282,18 @@ const styles = StyleSheet.create((theme) => ({
   regionText: {
     ...theme.v2.text.caption,
     flex: 1,
+    color: theme.v2.colors.textSubtle,
+  },
+  pausedComputer: {
+    flex: 1,
+    gap: theme.v2.space[4],
+  },
+  pausedComputerRegion: {
+    ...theme.v2.text.captionMedium,
+    color: theme.v2.colors.textDefault,
+  },
+  pausedComputerSize: {
+    ...theme.v2.text.caption,
     color: theme.v2.colors.textSubtle,
   },
   regionChange: {

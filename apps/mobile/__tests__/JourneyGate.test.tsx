@@ -329,6 +329,22 @@ describe("JourneyGate", () => {
       expect(actions.onRetry).not.toHaveBeenCalled();
     });
 
+    it("says an App Store plan ended, in place of 'No active plan', with the same ways on", () => {
+      const actions = handlers();
+      const onOpenPlans = jest.fn();
+      const endedPlan = { title: "Your Builder plan has ended", body: "The subscription ended. Your computer is paused until you subscribe again." };
+      render(<JourneyGate result={ok({ phase: "plan_required" })} {...actions} endedPlan={endedPlan} onOpenPlans={onOpenPlans} />);
+
+      expect(screen.getByRole("header", { name: endedPlan.title })).toBeTruthy();
+      expect(screen.getByText(endedPlan.body)).toBeTruthy();
+      expect(screen.queryByText("No active plan")).toBeNull();
+      const actionArea = screen.getByTestId(/-actions$/);
+      expect(within(actionArea).getAllByRole("button").map((button) => button.props.accessibilityLabel))
+        .toEqual(["Choose a plan", "Check again", "Use another account"]);
+      fireEvent.press(screen.getByLabelText("Choose a plan"));
+      expect(onOpenPlans).toHaveBeenCalledTimes(1);
+    });
+
     it("offers no plan where purchases are off, as on Android", () => {
       render(<JourneyGate result={freeStart} {...handlers()} />);
       expect(screen.queryByLabelText("See paid plans")).toBeNull();

@@ -6,6 +6,7 @@ import type { MatrixBillingStatusV2, MatrixHostedBillingRegionSlug } from "@matr
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
 import { JourneyGate, type JourneyGateProps } from "@/components/JourneyGate";
+import { appStoreBillingView, endedPlanCopy } from "@/lib/app-store/billing";
 import { appStorePlanState } from "@/lib/app-store/paywall";
 import { isAppStoreRuntime, type AppStoreSession } from "@/lib/app-store/storekit";
 import type { JourneyFetchResult } from "@/lib/journey";
@@ -27,7 +28,7 @@ const STATUS_SCREENS: ReadonlySet<JourneyScreen["kind"]> = new Set(["set-up", "c
 /** Screens with a paid-plan button, where the App Store build sells plans (Figma 3.1, 3.4, 3.7, J2). */
 const PLAN_SCREENS: ReadonlySet<JourneyScreen["kind"]> = new Set(["set-up", "capacity", "invite-only", "no-plan"]);
 
-export interface JourneyWithPlansProps extends Omit<JourneyGateProps, "onOpenPlans" | "paidPlan"> {
+export interface JourneyWithPlansProps extends Omit<JourneyGateProps, "onOpenPlans" | "paidPlan" | "endedPlan"> {
   session: AppStoreSession;
   /** Opens 6.1 once the screen offers plans, as Billing's See plans asks (7.3b). */
   openPlansOnArrival?: boolean;
@@ -149,6 +150,7 @@ function GateWithStatus({ gate, status, openPlans, onOffersPlans, regionSlug, ti
       onRetry={onRetry}
       setupError={setupError}
       paidPlan={choice.paidPlan}
+      endedPlan={endedPlanCopy(appStoreBillingView(billing), { canSubscribe: choice.offersPlans })}
       onOpenPlans={choice.offersPlans ? openPlans : undefined}
     />
   );
@@ -208,6 +210,7 @@ function PaywallFlow({ paywall, freeAvailable, onReload, onSignOut, onContactSup
     return (
       <PlansScreen
         plans={paywall.plans}
+        pausedMachine={paywall.pausedMachine}
         freeAvailable={freeAvailable}
         freeBlocked={paywall.purchaseOutstanding}
         choice={paywall.choice}
