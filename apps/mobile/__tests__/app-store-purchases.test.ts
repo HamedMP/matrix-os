@@ -411,12 +411,12 @@ describe("Android, where expo-iap is not linked", () => {
 });
 
 describe("billing status for purchases", () => {
-  it("asks for status v2 and reads whether the app may sell", async () => {
+  it("asks for status v3 and reads whether the app may sell", async () => {
     const status = await app.requests.fetchAppStoreBillingStatus(world.getToken);
 
     expect(status.canPurchaseInApp).toBe(true);
     expect(status.appStoreOffer?.plans).toHaveLength(3);
-    expect(world.platform.statusQueries[0]!.get("entitlementSourceVersion")).toBe("2");
+    expect(world.platform.statusQueries[0]!.get("entitlementSourceVersion")).toBe("3");
     expect(world.platform.statusQueries[0]!.get("runtimeSlot")).toBe("primary");
   });
 });

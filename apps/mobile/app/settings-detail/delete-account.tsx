@@ -88,11 +88,10 @@ function Loading({ testID }: { testID: string }) {
 
 /**
  * Who bills the owner (7.7, on iOS and Android): Apple's plan, `unknown` when
- * status v2 failed, null when Apple bills nothing. `pending` until v2
+ * status v3 failed, null when Apple bills nothing. `pending` until v3
  * answers: what deletion does to billing is not said before then.
  */
-function useAppleBilling(): AppleBilling | null | "pending" {
-  const billing = useAppStoreBilling({ prices: false, android: true });
+function appleBillingOf(billing: ReturnType<typeof useAppStoreBilling>): AppleBilling | null | "pending" {
   if (!billing.enabled) return null;
   if (!billing.status) return billing.isPending ? "pending" : { kind: "unknown" };
   const view = appStoreBillingView(billing.status);
@@ -102,15 +101,24 @@ function useAppleBilling(): AppleBilling | null | "pending" {
 }
 
 function DeletionWithBilling({ status, deletion }: { status: AccountDeletionStatus; deletion: AccountDeletion }) {
-  const appleBilling = useAppleBilling();
+  const billing = useAppStoreBilling({ prices: false, android: true });
+  const appleBilling = appleBillingOf(billing);
   if (appleBilling === "pending") return <Loading testID="account-billing-loading" />;
-  return <DeletionDetails status={status} deletion={deletion} appleBilling={appleBilling} />;
+  return (
+    <DeletionDetails
+      status={status}
+      deletion={deletion}
+      appleBilling={appleBilling}
+      onManageSubscription={() => void billing.manageSubscription()}
+    />
+  );
 }
 
-function DeletionDetails({ status, deletion, appleBilling }: {
+function DeletionDetails({ status, deletion, appleBilling, onManageSubscription }: {
   status: AccountDeletionStatus;
   deletion: AccountDeletion;
   appleBilling: AppleBilling | null;
+  onManageSubscription: () => void;
 }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -156,7 +164,7 @@ function DeletionDetails({ status, deletion, appleBilling }: {
       <StatusNotice status={status} stripeBilling={appleBilling === null} />
       {appleBilling && !closed ? (
         <>
-          <AppleSubscriptionNotice billing={appleBilling} />
+          <AppleSubscriptionNotice billing={appleBilling} onManage={onManageSubscription} />
           <Spacer size="lg" />
         </>
       ) : null}

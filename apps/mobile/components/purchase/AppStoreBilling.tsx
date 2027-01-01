@@ -16,11 +16,12 @@ import {
   changePlanDetail,
   currentPlanOf,
   endedPlanCopy,
+  planLabelOf,
   purchaseAlert,
   runningMachineLine,
+  scheduledPlanOf,
   type AppStoreBillingView,
 } from "@/lib/app-store/billing";
-import { openAppStoreSubscriptions } from "@/lib/app-store/manage";
 import { afterRestore } from "@/lib/app-store/paywall";
 import { priceLabel } from "@/lib/app-store/plans";
 import { restoreAppStorePurchases } from "@/lib/app-store/restore";
@@ -36,7 +37,7 @@ type Billing = ReturnType<typeof useAppStoreBilling>;
 type SubscriberView = Extract<AppStoreBillingView, { kind: "app_store" }>;
 type ElsewhereView = Extract<AppStoreBillingView, { kind: "elsewhere" }>;
 
-/** Settings › Billing on iOS for an owner whose plan status v2 names (Figma 6.8, 7.1–7.4). */
+/** Settings › Billing on iOS for an owner whose plan status v3 names (Figma 6.8, 7.1–7.4). */
 export function AppStoreBilling({ view, billing }: { view: AppStoreBillingView; billing: Billing }) {
   if (view.kind === "app_store") return <SubscriberBilling view={view} billing={billing} />;
   if (view.kind === "free") return <FreeBilling billing={billing} />;
@@ -48,7 +49,7 @@ export function AppStoreSettingsBanner() {
   const billing = useAppStoreBilling({ prices: false });
   const view = appStoreBillingView(billing.status);
   if (view?.kind !== "app_store" || view.state !== "grace") return null;
-  const manage = () => void openAppStoreSubscriptions().then(() => billing.refetch());
+  const manage = () => void billing.manageSubscription();
   return <GraceBanner planLabel={view.planLabel} until={billingDate(view.entitlement.gracePeriodEndsAt)} onUpdate={manage} />;
 }
 
@@ -58,7 +59,7 @@ function SubscriberBilling({ view, billing }: { view: SubscriberView; billing: B
   const restore = useRestore(billing);
   const [sheet, setSheet] = useState<"change" | "credit" | null>(null);
   const { choices, packs } = subscriberOffers(view, billing);
-  const manage = () => void openAppStoreSubscriptions().then(() => billing.refetch());
+  const manage = () => void billing.manageSubscription();
 
   return (
     <SettingsPage>
@@ -97,7 +98,7 @@ function SubscriberBilling({ view, billing }: { view: SubscriberView; billing: B
           entitlement={entitlement}
           session={billing.session}
           onClose={() => setSheet(null)}
-          onChanged={() => void billing.refetch()}
+          onChanged={() => void billing.planMayHaveChanged()}
         />
       ) : null}
       {packs.length > 0 ? (
@@ -144,13 +145,20 @@ function subscriberFacts({ state, entitlement }: SubscriberView): Array<[string,
   const appStore = entitlement.appStore;
   const renewal = billingDate(appStore?.expiresAt);
   const facts: Array<[string, string]> = [];
-  if (state === "live" && renewal) facts.push([appStore?.autoRenew ? "Renews" : "Ends", renewal]);
+  if (state === "live" && renewal) facts.push([renewalLabel(entitlement), renewal]);
   const due = billingDate(entitlement.gracePeriodEndsAt);
   if (state === "grace" && due) facts.push(["Payment due", due]);
   const ended = billingDate(entitlement.effectiveUntil ?? appStore?.expiresAt);
   if (state === "ended" && ended) facts.push(["Ended", ended]);
   facts.push(["Billed by", "App Store"]);
   return facts;
+}
+
+/** What happens on the renewal date: the plan renews, changes to the plan already scheduled, or ends. */
+function renewalLabel(entitlement: SubscriberView["entitlement"]): string {
+  if (!entitlement.appStore?.autoRenew) return "Ends";
+  const scheduled = scheduledPlanOf(entitlement);
+  return scheduled ? `Changes to ${planLabelOf(scheduled)}` : "Renews";
 }
 
 /** 7.4: the free plan. Paid plans stay hidden until free-to-paid upgrade exists (ENG-606). */

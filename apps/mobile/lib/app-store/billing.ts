@@ -1,11 +1,11 @@
 // What Settings › Billing shows an owner on iOS (Figma 6.8 and 7.1–7.7,
-// spec 2796 J8–J12 and J14), from billing status v2 and StoreKit's prices. Pure.
+// spec 2796 J8–J12 and J14), from billing status v3 and StoreKit's prices. Pure.
 import {
   MATRIX_APP_STORE_CREDIT_PRODUCTS,
   MATRIX_APP_STORE_PLAN_PRODUCTS,
   MATRIX_HOSTED_BILLING_PLANS,
   type MatrixAppStoreCreditPack,
-  type MatrixBillingStatusV2,
+  type MatrixBillingStatusV3,
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 
@@ -27,7 +27,7 @@ import type { AppStoreProducts } from "./products";
 import type { AppStorePurchaseOutcome } from "./purchase";
 import { isAppStoreRuntime } from "./storekit";
 
-type Entitlement = NonNullable<MatrixBillingStatusV2["entitlement"]>;
+type Entitlement = NonNullable<MatrixBillingStatusV3["entitlement"]>;
 type Machine = { vcpus: number; memoryGb: number; diskGb: number };
 type RunningComputer = { regionSlug: MatrixHostedBillingRegionSlug; machine: Machine };
 
@@ -54,7 +54,7 @@ const MONTHS = [
 ] as const;
 
 /** The owner's Billing, or null when status does not name a plan (the v1 screen stays). */
-export function appStoreBillingView(status: MatrixBillingStatusV2 | null): AppStoreBillingView | null {
+export function appStoreBillingView(status: MatrixBillingStatusV3 | null): AppStoreBillingView | null {
   const entitlement = status?.entitlement;
   if (!entitlement) return null;
   if (entitlement.source === "free") return { kind: "free" };
@@ -116,25 +116,45 @@ export interface ChangePlanChoice {
   plan: PaywallPlan;
   machine: string;
   current: boolean;
+  /** The next renewal already moves to this plan, so it can't be bought again. */
+  scheduled: boolean;
   /** Apple applies a larger plan now and a smaller one at the next renewal. */
   direction: "upgrade" | "downgrade" | "current";
 }
 
 /**
  * The plans the computer can move to, in the catalog's order, with the
- * current one. Empty when the region or the computer is unknown, or nothing
- * else fits.
+ * current one and the one already scheduled. Empty when the region or the
+ * computer is unknown, or no other plan is left to choose.
  */
 export function changePlanChoices(entitlement: Entitlement, products: AppStoreProducts | null): ChangePlanChoice[] {
   const computer = runningComputer(entitlement);
   if (!computer || !products) return [];
   const currentLevel = groupLevelOf(entitlement.planSlug);
+  const scheduledSlug = scheduledPlanOf(entitlement);
   const choices = plansThatFit(computer, products, entitlement.planSlug).map((plan): ChangePlanChoice => {
     const level = groupLevelOf(plan.planSlug);
     const direction = level === currentLevel ? "current" : level < currentLevel ? "upgrade" : "downgrade";
-    return { plan, machine: machineSpec(plan.machines[0]!), current: direction === "current", direction };
+    return {
+      plan,
+      machine: machineSpec(plan.machines[0]!),
+      current: direction === "current",
+      scheduled: plan.planSlug === scheduledSlug,
+      direction,
+    };
   });
-  return choices.some((choice) => !choice.current) ? choices : [];
+  return choices.some(canChoose) ? choices : [];
+}
+
+/** The plan the next renewal moves to; null when the plan stays, or renewal is off. */
+export function scheduledPlanOf(entitlement: Entitlement): string | null {
+  const appStore = entitlement.appStore;
+  return appStore?.autoRenew ? appStore.renewalPlanSlug : null;
+}
+
+/** A plan the owner neither has nor already moves to. */
+export function canChoose(choice: ChangePlanChoice): boolean {
+  return !choice.current && !choice.scheduled;
 }
 
 /**
@@ -145,7 +165,7 @@ export function changePlanChoices(entitlement: Entitlement, products: AppStorePr
  * plan, or the computer was deleted), who picks a new computer.
  */
 export function pausedComputerOffer(
-  status: MatrixBillingStatusV2,
+  status: MatrixBillingStatusV3,
   products: AppStoreProducts,
 ): { machine: string | null; plans: PaywallPlan[] } | null {
   const view = appStoreBillingView(status);
@@ -182,18 +202,19 @@ function fitsIn(machine: Machine, computer: Machine): boolean {
   return machine.vcpus <= computer.vcpus && machine.memoryGb <= computer.memoryGb && machine.diskGb <= computer.diskGb;
 }
 
-/** The choice 7.2 opens on: the next larger plan, else the next smaller one. */
+/** The choice 7.2 opens on: the next larger plan, else the next smaller one that is not already scheduled. */
 export function firstChangeChoice(choices: ChangePlanChoice[]): ChangePlanChoice | null {
   const currentIndex = choices.findIndex((choice) => choice.current);
-  return choices.slice(currentIndex + 1).find((choice) => choice.direction === "upgrade")
-    ?? choices.find((choice) => choice.direction === "upgrade")
-    ?? choices.find((choice) => !choice.current)
+  const isUpgrade = (choice: ChangePlanChoice) => choice.direction === "upgrade" && canChoose(choice);
+  return choices.slice(currentIndex + 1).find(isUpgrade)
+    ?? choices.find(isUpgrade)
+    ?? choices.find(canChoose)
     ?? null;
 }
 
 /** "Move to Builder or Max" */
 export function changePlanDetail(choices: ChangePlanChoice[]): string {
-  const others = choices.filter((choice) => !choice.current).map((choice) => choice.plan.label);
+  const others = choices.filter(canChoose).map((choice) => choice.plan.label);
   if (others.length <= 1) return `Move to ${others[0] ?? "another plan"}`;
   return `Move to ${others.slice(0, -1).join(", ")} or ${others.at(-1)}`;
 }
@@ -206,7 +227,7 @@ function groupLevelOf(planSlug: string): number {
 /**
  * Who bills the owner, as Delete account knows it (7.7, iOS):
  * - `apple`: an App Store plan; `endsOn` once its renewal is off.
- * - `unknown`: billing status v2 could not be read.
+ * - `unknown`: billing status v3 could not be read.
  */
 export type AppleBilling =
   | { kind: "apple"; planLabel: string; endsOn: string | null }

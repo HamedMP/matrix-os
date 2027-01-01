@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
-import type { MatrixBillingStatusV2, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
+import type { MatrixBillingStatusV3, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
@@ -36,7 +36,7 @@ export interface JourneyWithPlansProps extends Omit<JourneyGateProps, "onOpenPla
 
 /**
  * The journey gate with Native Mobile's paid plans (spec 2796): reads billing
- * status v2 where it changes a screen, offers 6.1 from 3.1, 3.4, 3.7 and "No
+ * status v3 where it changes a screen, offers 6.1 from 3.1, 3.4, 3.7 and "No
  * active plan" while this build may sell in the app, and asks for a region
  * when an App Store plan has none. After a purchase it starts the build.
  */
@@ -162,8 +162,8 @@ function GateWithStatus({ gate, status, openPlans, onOffersPlans, regionSlug, ti
  * stand in for (Apple retries a failed renewal and payment is fixed with
  * Apple); or the journey screen, with paid plans offered where this build sells.
  */
-function gateChoice(result: JourneyFetchResult | null, setupError: string | null, billing: MatrixBillingStatusV2 | null):
-  | { kind: "region"; entitlement: NonNullable<MatrixBillingStatusV2["entitlement"]> }
+function gateChoice(result: JourneyFetchResult | null, setupError: string | null, billing: MatrixBillingStatusV3 | null):
+  | { kind: "region"; entitlement: NonNullable<MatrixBillingStatusV3["entitlement"]> }
   | { kind: "payment-paused" }
   | { kind: "journey"; paidPlan: boolean; offersPlans: boolean } {
   const planState = appStorePlanState(billing);
@@ -230,10 +230,10 @@ function PaywallFlow({ paywall, freeAvailable, onReload, onSignOut, onContactSup
   return <AuthStatusScreen testID="paywall-loading" busy title="Loading plans" body="This only takes a moment." menu={menu} />;
 }
 
-type BillingStatusState = { kind: "none" } | { kind: "loading" } | { kind: "loaded"; value: MatrixBillingStatusV2 | null };
+type BillingStatusState = { kind: "none" } | { kind: "loading" } | { kind: "loaded"; value: MatrixBillingStatusV3 | null };
 
 /**
- * Billing status v2 for the journey answer on screen, read again with each
+ * Billing status v3 for the journey answer on screen, read again with each
  * answer that needs it; the last answer stands meanwhile, so the screen does
  * not flash. A failed read is `null`: no paid plan is offered and the free
  * screens stay as they are. `forget` drops the last answer.
@@ -246,7 +246,7 @@ function useBillingStatus(
   const kind = result ? journeyScreen(result, { setupError, planLinks: false }).kind : null;
   const needed = kind !== null && Platform.OS !== "web"
     && (STATUS_SCREENS.has(kind) || (isAppStoreRuntime() && PLAN_SCREENS.has(kind)));
-  const [loaded, setLoaded] = useState<{ value: MatrixBillingStatusV2 | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ value: MatrixBillingStatusV3 | null } | null>(null);
 
   useEffect(() => {
     if (!needed || !result) return;

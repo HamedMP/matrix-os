@@ -4,7 +4,6 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Icon } from "@/components/ui/Icon";
 import { ExternalLinkIcon } from "@/components/ui/icons";
 import { appleCancelPlace, type AppleBilling } from "@/lib/app-store/billing";
-import { openAppStoreSubscriptions } from "@/lib/app-store/manage";
 import { isAppStoreRuntime } from "@/lib/app-store/storekit";
 
 /**
@@ -13,25 +12,25 @@ import { isAppStoreRuntime } from "@/lib/app-store/storekit";
  * goes ahead either way. Apple's subscription sheet opens on iOS only; on
  * Android the notice says where to cancel.
  */
-export function AppleSubscriptionNotice({ billing }: { billing: AppleBilling }) {
+export function AppleSubscriptionNotice({ billing, onManage }: { billing: AppleBilling; onManage: () => void }) {
   const { title, body } = noticeCopy(billing);
   return (
     <View testID="apple-subscription-notice" style={styles.notice}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.body}>{body}</Text>
-      {isAppStoreRuntime() ? <ManageSubscriptionLink /> : null}
+      {isAppStoreRuntime() ? <ManageSubscriptionLink onPress={onManage} /> : null}
     </View>
   );
 }
 
-function ManageSubscriptionLink() {
+function ManageSubscriptionLink({ onPress }: { onPress: () => void }) {
   const { theme } = useUnistyles();
   return (
     <Pressable
         accessibilityRole="button"
         accessibilityLabel="Manage subscription"
         hitSlop={8}
-        onPress={() => void openAppStoreSubscriptions()}
+        onPress={onPress}
         style={({ pressed }) => [styles.link, pressed && styles.pressed]}
       >
         <Text style={styles.linkText}>Manage subscription</Text>

@@ -54,7 +54,7 @@ jest.mock("@/lib/queries/use-matrix-credit-balance", () => ({
     refetch: () => mockCredit.refetch(),
   }),
 }));
-// The v1 screen's hook (the fallback); this suite covers what status v2 shows.
+// The v1 screen's hook (the fallback); this suite covers what status v3 shows.
 jest.mock("@/lib/queries/use-settings-billing", () => ({
   useSettingsBilling: () => ({
     billing: {
@@ -289,7 +289,7 @@ describe("7.5 says only what happened to the credit", () => {
 });
 
 describe("Billing's other states", () => {
-  it("shows Loading until status v2 answers", async () => {
+  it("shows Loading until status v3 answers", async () => {
     ownsPlan("matrix_starter");
     let answer = () => {};
     world.account.statusHeld = new Promise<void>((resolve) => { answer = resolve; });
@@ -426,7 +426,7 @@ describe("Delete account says what deletion does to billing only once it knows (
     mockAccountDeletion.status = { status: "none", erasesAfter: null, completesBy: null, billingStopped: false };
   });
 
-  it("holds the consequences and Delete until status v2 answers, then says Apple keeps billing", async () => {
+  it("holds the consequences and Delete until status v3 answers, then says Apple keeps billing", async () => {
     ownsPlan("matrix_starter");
     let answer = () => {};
     world.account.statusHeld = new Promise<void>((resolve) => { answer = resolve; });
@@ -441,7 +441,7 @@ describe("Delete account says what deletion does to billing only once it knows (
     expect(lastAlert()).toEqual(["Delete your account?", APPLE]);
   });
 
-  it("says Apple may keep billing, and offers Manage subscription, when status v2 cannot be read", async () => {
+  it("says Apple may keep billing, and offers Manage subscription, when status v3 cannot be read", async () => {
     ownsPlan("matrix_starter");
     world.account.statusDown = true;
     await show(<DeleteAccountScreen />);

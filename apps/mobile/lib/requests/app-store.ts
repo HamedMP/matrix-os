@@ -7,7 +7,7 @@ import {
   MatrixAppStoreReleaseAnswerSchema,
   MatrixAppStoreRestoreAnswerSchema,
   MatrixAppStoreTransactionAnswerSchema,
-  MatrixBillingStatusV2Schema,
+  MatrixBillingStatusV3Schema,
   type MatrixAppStoreErrorCode,
   type MatrixAppStoreIntent,
   type MatrixAppStoreIntentRequest,
@@ -15,13 +15,13 @@ import {
   type MatrixAppStoreRestoreResult,
   type MatrixAppStoreTransactionRequest,
   type MatrixAppStoreTransactionStatus,
-  type MatrixBillingStatusV2,
+  type MatrixBillingStatusV3,
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 
 import { HOSTED_GATEWAY_URL } from "@/lib/storage";
-import { fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
+import { AuthenticatedRequestError, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "./http";
 
 /** A refusal code the app knows, or `unknown` for one it does not (the generic 6.5 message). */
 export type AppStoreFailureCode = MatrixAppStoreErrorCode | "unknown";
@@ -37,16 +37,29 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_ERROR_CODES);
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(MATRIX_APP_STORE_TRANSACTION_STATUSES);
 const RegionAnswerSchema = z.looseObject({ regionSlug: z.string().min(1).max(64) });
 
-/** Status v2: the `app_store` source, `canPurchaseInApp` and what the app may sell. */
-export function fetchAppStoreBillingStatus(token: RequestToken): Promise<MatrixBillingStatusV2> {
+/**
+ * Status v3: the `app_store` source, `canPurchaseInApp`, what the app may sell
+ * and the plan the next renewal moves to. A platform from before v3 refuses
+ * the version, so it is asked for v2, which names no such plan.
+ */
+export async function fetchAppStoreBillingStatus(token: RequestToken): Promise<MatrixBillingStatusV3> {
+  try {
+    return await readBillingStatus(token, "3");
+  } catch (error: unknown) {
+    if (!(error instanceof AuthenticatedRequestError) || error.status !== 400) throw error;
+    return readBillingStatus(token, "2");
+  }
+}
+
+function readBillingStatus(token: RequestToken, version: "2" | "3"): Promise<MatrixBillingStatusV3> {
   const url = new URL(`${HOSTED_GATEWAY_URL}/billing/status`);
   url.searchParams.set("runtimeSlot", MATRIX_APP_STORE_RUNTIME_SLOT);
   url.searchParams.set("trialOfferVersion", "2");
-  url.searchParams.set("entitlementSourceVersion", "2");
+  url.searchParams.set("entitlementSourceVersion", version);
   return fetchAuthenticatedJson({
     url: url.toString(),
     token,
-    schema: MatrixBillingStatusV2Schema,
+    schema: MatrixBillingStatusV3Schema,
     errorMessage: "Billing information unavailable. Try again.",
   });
 }

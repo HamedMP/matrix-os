@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import type { MatrixBillingStatusV2, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
+import type { MatrixBillingStatusV3, MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 
 import { AuthStatusScreen } from "@/components/auth/AuthStatusScreen";
 import { Button } from "@/components/ui/Button";
@@ -18,7 +18,7 @@ const REGION_NOT_SAVED = "We couldn’t save your region. Check your connection,
  * is sold in, the closest picked. Continue saves the choice, then builds.
  */
 export function ChooseRegion({ entitlement, session, preferred = null, timeZone, onChosen, onContactSupport, menu }: {
-  entitlement: NonNullable<MatrixBillingStatusV2["entitlement"]>;
+  entitlement: NonNullable<MatrixBillingStatusV3["entitlement"]>;
   session: AppStoreSession;
   /** Picked first when the plan is sold there: the region chosen on 6.1 before a Restore. */
   preferred?: MatrixHostedBillingRegionSlug | null;

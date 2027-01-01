@@ -211,7 +211,7 @@ export function usePaywall({ session, onPlanActive, onStartFree }: {
 type LoadedPlans = { kind: "plans"; plans: PaywallPlan[]; pausedMachine: string | null } | { kind: "screen"; screen: PaywallScreen };
 
 /**
- * The offer from status v2, priced by StoreKit: 6.7b when the server sells
+ * The offer from status v3, priced by StoreKit: 6.7b when the server sells
  * nothing, 6.7a when nothing loads. An owner whose paused computer still
  * exists gets only the plans it can deliver, in its region.
  */
