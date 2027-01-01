@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppState, Platform } from "react-native";
 
+import { accountToken } from "@/lib/app-store/account-token";
 import { nextCatchUpCheck } from "@/lib/app-store/catch-up";
 import { openAppStoreSubscriptions } from "@/lib/app-store/manage";
 import { loadAppStoreProducts } from "@/lib/app-store/products";
@@ -39,7 +40,7 @@ export function useAppStoreBilling({ prices = true, android = false }: { prices?
   const status = useQuery({
     queryKey: mobileQueryKeys.appStoreBilling(owner),
     enabled,
-    queryFn: () => fetchAppStoreBillingStatus(session.getToken),
+    queryFn: () => fetchAppStoreBillingStatus(accountToken(session.getToken, owner)),
     refetchOnMount: "always",
     refetchInterval: () => nextCatchUpCheck(client.getQueryData<number>(changedAtKey), Date.now()),
     refetchIntervalInBackground: false,

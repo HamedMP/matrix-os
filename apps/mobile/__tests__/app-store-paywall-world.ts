@@ -10,7 +10,7 @@ import {
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 
-import { createAppStoreWorld } from "./app-store-test-world";
+import { createAppStoreWorld, sessionToken } from "./app-store-test-world";
 
 type PlanRegions = Record<MatrixHostedBillingPlanSlug, Array<{ regionSlug: MatrixHostedBillingRegionSlug; vcpus: number; memoryGb: number; diskGb: number }>>;
 
@@ -269,6 +269,8 @@ export class FakeMatrixAccount {
 export function createPaywallWorld() {
   const world = createAppStoreWorld();
   const account = new FakeMatrixAccount();
+  /** Other Matrix accounts by user ID; billing status answers for the one the session token names. */
+  const otherAccounts = new Map<string, FakeMatrixAccount>();
   const platformFetch = world.platform.fetch;
 
   world.fetchMock.mockImplementation(async (input, init) => {
@@ -284,15 +286,18 @@ export function createPaywallWorld() {
         account.starts.push(account.livePlan ? "paid" : "free");
         account.building = true;
         return json(202, { status: "provisioning" });
-      case "/billing/status":
-        account.statusChecks += 1;
+      case "/billing/status": {
+        const authorization = new Headers(init?.headers).get("Authorization");
+        const asked = [...otherAccounts].find(([userId]) => authorization === `Bearer ${sessionToken(userId)}`)?.[1] ?? account;
+        asked.statusChecks += 1;
         world.platform.statusQueries.push(url.searchParams);
-        if (account.statusHeld) await account.statusHeld;
-        if (account.statusDown) return json(503, { error: "Billing unavailable", code: "billing_unavailable" });
-        if (account.beforeStatusV3 && url.searchParams.get("entitlementSourceVersion") === "3") {
+        if (asked.statusHeld) await asked.statusHeld;
+        if (asked.statusDown) return json(503, { error: "Billing unavailable", code: "billing_unavailable" });
+        if (asked.beforeStatusV3 && url.searchParams.get("entitlementSourceVersion") === "3") {
           return json(400, { error: "Invalid billing status request", code: "invalid_request" });
         }
-        return json(200, account.status(world.platform.canPurchaseInApp, url.searchParams.get("entitlementSourceVersion")));
+        return json(200, asked.status(world.platform.canPurchaseInApp, url.searchParams.get("entitlementSourceVersion")));
+      }
       case "/billing/app-store/region":
         account.regionChoices.push(String(body.regionSlug));
         if (account.regionHeld) await account.regionHeld;
@@ -323,7 +328,14 @@ export function createPaywallWorld() {
     }
   });
 
-  return { ...world, account };
+  /** Adds another account, signed in once the screen's session token names it. */
+  function addAccount(userId: string): FakeMatrixAccount {
+    const added = new FakeMatrixAccount();
+    otherAccounts.set(userId, added);
+    return added;
+  }
+
+  return { ...world, account, addAccount };
 }
 
 export type PaywallWorld = ReturnType<typeof createPaywallWorld>;

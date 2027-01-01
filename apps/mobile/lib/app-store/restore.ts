@@ -7,6 +7,7 @@ import {
 import { MATRIX_APP_STORE_MAX_RESTORED_TRANSACTIONS, MATRIX_APP_STORE_MAX_SIGNED_TRANSACTION_LENGTH } from "@matrix-os/contracts";
 
 import { restoreAppStoreTransactions, type AppStoreFailureCode } from "@/lib/requests/app-store";
+import { sessionTokenUserId } from "./account-token";
 import { confirmAppStoreTransaction } from "./confirm";
 import {
   connectToAppStore,
@@ -141,21 +142,6 @@ async function claimTokenFor(session: AppStoreSession, account: AppStoreAccount)
   if (token && stillSignedIn() && sessionTokenUserId(token) === account.userId) return token;
   logAppStore("claim_account_changed");
   return null;
-}
-
-/** The Clerk user a session token names (its `sub`), or null when it can't be read. Not verified: the platform does that. */
-function sessionTokenUserId(token: string): string | null {
-  const payload = token.split(".")[1];
-  if (!payload) return null;
-  // base64url without padding; atob may want both put back.
-  const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    const claims = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))) as { sub?: unknown };
-    return typeof claims.sub === "string" ? claims.sub : null;
-  } catch (error: unknown) {
-    logAppStore("claim_token_unreadable", error);
-    return null;
-  }
 }
 
 /** Runs `work` over `items`, at most `limit` at a time. */

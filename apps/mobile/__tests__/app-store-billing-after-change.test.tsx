@@ -16,9 +16,17 @@ jest.mock("expo-router", () => ({
   useNavigationContainerRef: () => ({}),
 }));
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: jest.fn() }));
+/** The signed-in account, as the screens know it. */
 let mockOwner = "user_a";
+/** The account the session token names, when Clerk has switched and the screens have not heard yet. */
+let mockTokenUser: string | null = null;
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: mockOwner, getToken: async () => "clerk-token" }),
+  useAuth: () => ({
+    isLoaded: true,
+    isSignedIn: true,
+    userId: mockOwner,
+    getToken: async () => (require("./app-store-test-world") as typeof import("./app-store-test-world")).sessionToken(mockTokenUser ?? mockOwner),
+  }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
@@ -78,6 +86,7 @@ let appStateListeners: Array<(state: AppStateStatus) => void>;
 beforeEach(() => {
   jest.useFakeTimers({ now: new Date("2026-12-15T10:00:00.000Z") });
   mockOwner = "user_a";
+  mockTokenUser = null;
   world = createPaywallWorld();
   // The cache times the app runs with: a page opened again within 30 s would not read again by itself.
   client = new QueryClient({ defaultOptions: mobileQueryClient.getDefaultOptions() });
@@ -316,5 +325,51 @@ describe("when nothing was changed here", () => {
     await pass(30 * MINUTE);
 
     expect(world.account.statusChecks).toBe(1);
+  });
+});
+
+describe("when another account signs in", () => {
+  /** user_a owns Starter; user_b, on the same phone, owns Max. */
+  function twoOwners() {
+    ownsPlan("matrix_starter");
+    const other = world.addAccount("user_b");
+    other.plan = { planSlug: "matrix_max", regionSlug: "region_fsn1" };
+    other.computer = true;
+    return other;
+  }
+
+  const shownPlan = () => within(screen.getByTestId("billing-plan-card"));
+
+  it("never keeps its plan for the first account, whose read an older platform made ask twice", async () => {
+    twoOwners();
+    (await show(<BillingSettingsScreen />)).unmount();
+    world.account.beforeStatusV3 = true;
+    let answer = () => {};
+    world.account.statusHeld = new Promise<void>((resolve) => { answer = resolve; });
+    (await show(<BillingSettingsScreen />)).unmount();
+    mockOwner = "user_b";
+    await act(async () => { answer(); });
+    await pass(10 * SECOND);
+
+    // Back on the first account, while billing can't be read: the page shows what it last knew.
+    mockOwner = "user_a";
+    world.account.statusDown = true;
+    await show(<BillingSettingsScreen />);
+    await pass(10 * SECOND);
+
+    expect(shownPlan().getByText("Starter")).toBeTruthy();
+    expect(shownPlan().queryByText("Max")).toBeNull();
+  });
+
+  it("never shows its plan on a page still open for the first account", async () => {
+    const other = twoOwners();
+    await show(<BillingSettingsScreen />);
+    mockTokenUser = "user_b";
+    await appTurns("active");
+    await pass(10 * SECOND);
+
+    expect(other.statusChecks).toBe(0);
+    expect(shownPlan().getByText("Starter")).toBeTruthy();
+    expect(shownPlan().queryByText("Max")).toBeNull();
   });
 });

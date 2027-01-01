@@ -18,7 +18,7 @@ jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationCont
 const mockShowGate = jest.fn();
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token" }),
+  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => (require("./app-store-test-world") as typeof import("./app-store-test-world")).sessionToken("user_a") }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
