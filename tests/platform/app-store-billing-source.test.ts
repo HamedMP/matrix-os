@@ -7,6 +7,7 @@ import {
   MATRIX_APP_STORE_PLAN_PRODUCTS,
   MatrixBillingStatusSchema,
   MatrixBillingStatusV2Schema,
+  MatrixBillingStatusV3Schema,
   resolveMatrixAppStoreProduct,
 } from '@matrix-os/contracts';
 import { migrateAppStore } from '../../packages/platform/src/app-store/migration.js';
@@ -398,7 +399,59 @@ describe('App Store billing source', () => {
     });
 
     it('refuses an unknown status version', async () => {
-      expect((await status('/billing/status?entitlementSourceVersion=3')).status).toBe(400);
+      expect((await status('/billing/status?entitlementSourceVersion=4')).status).toBe(400);
+    });
+  });
+
+  describe('status v3', () => {
+    const V2 = '/billing/status?runtimeSlot=primary&trialOfferVersion=2&entitlementSourceVersion=2';
+    const V3 = '/billing/status?runtimeSlot=primary&trialOfferVersion=2&entitlementSourceVersion=3';
+    const MOVES_TO_STARTER = { renewal_product_id: 'com.matrixos.mobile.plan.starter.monthly' };
+
+    it('names the plan the next renewal moves to, beside the plan that runs until then', async () => {
+      await upsertBillingEntitlement(db, appStoreEntitlement());
+      await insertAppStoreSubscription(MOVES_TO_STARTER);
+      const parsed = MatrixBillingStatusV3Schema.parse((await status(V3)).body);
+      expect(parsed.entitlement).toMatchObject({
+        source: 'app_store',
+        planSlug: 'matrix_builder',
+        appStore: { productId: 'com.matrixos.mobile.plan.builder.monthly', autoRenew: true, renewalPlanSlug: 'matrix_starter' },
+      });
+    });
+
+    it.each([
+      ['the plan renews as it is', {}],
+      ['Apple names the plan the owner already has', { renewal_product_id: 'com.matrixos.mobile.plan.builder.monthly' }],
+      ['renewal is off', { ...MOVES_TO_STARTER, auto_renew: false }],
+      ['the subscription expired', { ...MOVES_TO_STARTER, status: 'expired' }],
+      ['the subscription was refunded', { ...MOVES_TO_STARTER, status: 'revoked' }],
+      ['the product is not one Matrix sells', { renewal_product_id: 'com.matrixos.mobile.plan.retired.monthly' }],
+    ])('names no next plan when %s', async (_reason, subscription) => {
+      await upsertBillingEntitlement(db, appStoreEntitlement());
+      await insertAppStoreSubscription(subscription);
+      const parsed = MatrixBillingStatusV3Schema.parse((await status(V3)).body);
+      expect(parsed.entitlement?.appStore).toMatchObject({ renewalPlanSlug: null });
+    });
+
+    it('keeps the next plan out of version 2, which installed apps parse strictly', async () => {
+      await upsertBillingEntitlement(db, appStoreEntitlement());
+      await insertAppStoreSubscription(MOVES_TO_STARTER);
+      const { body } = await status(V2);
+      expect(MatrixBillingStatusV2Schema.safeParse(body).success).toBe(true);
+      expect(JSON.stringify(body)).not.toContain('renewalPlanSlug');
+    });
+
+    it('answers an owner Apple does not bill as version 2 does', async () => {
+      await upsertBillingCustomer(db, { clerkUserId: OWNER, stripeCustomerId: 'cus_owner', createdAt: at(-DAY), updatedAt: at(-DAY) });
+      await upsertBillingSubscription(db, {
+        clerkUserId: OWNER, stripeCustomerId: 'cus_owner', stripeSubscriptionId: 'sub_owner', runtimeSlot: 'primary', planSlug: 'matrix_starter',
+        stripePriceId: 'price_starter_monthly', billingInterval: 'monthly', status: 'active', currentPeriodEnd: at(30 * DAY),
+        gracePeriodEndsAt: null, latestEventCreatedAt: at(-DAY), latestEventId: 'evt_owner', updatedAt: at(-DAY),
+      });
+      await upsertBillingEntitlement(db, stripeEntitlement());
+      const v3 = await status(V3);
+      expect(MatrixBillingStatusV3Schema.parse(v3.body).entitlement).toMatchObject({ source: 'stripe', appStore: null });
+      expect(v3.body).toEqual((await status(V2)).body);
     });
   });
 

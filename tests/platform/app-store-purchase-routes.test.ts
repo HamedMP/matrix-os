@@ -321,6 +321,27 @@ describe('App Store purchase routes', () => {
       expect((await getBillingEntitlement(db, OWNER))?.effectiveUntil).toBe(iso(60 * DAY));
     });
 
+    it('forgets a scheduled plan once the app posts the upgrade that replaced it, and keeps it for a redelivery', async () => {
+      const appAccountToken = await tokenOf(OWNER);
+      const builder = await signAppStoreJws(transactionPayload({ appAccountToken }));
+      expect((await post('/app-store/transactions', { signedTransaction: builder })).body.status).toBe('active');
+      // Apple's DID_CHANGE_RENEWAL_PREF recorded a move to Starter.
+      const starter = 'com.matrixos.mobile.plan.starter.monthly';
+      await db.executor.updateTable('app_store_subscriptions').set({ renewal_product_id: starter }).execute();
+
+      // StoreKit redelivers the current transaction, signed again: the move still stands.
+      const again = await signAppStoreJws(transactionPayload({ appAccountToken, signedDate: NOW.getTime() + 1000 }));
+      await post('/app-store/transactions', { signedTransaction: again });
+      expect(await subscription()).toMatchObject({ plan_slug: 'matrix_builder', renewal_product_id: starter });
+
+      const upgrade = await signAppStoreJws(transactionPayload({
+        appAccountToken, transactionId: '2000000900000002', productId: 'com.matrixos.mobile.plan.max.monthly',
+        purchaseDate: NOW.getTime(), expiresDate: NOW.getTime() + 60 * DAY,
+      }));
+      expect((await post('/app-store/transactions', { signedTransaction: upgrade })).body.status).toBe('active');
+      expect(await subscription()).toMatchObject({ plan_slug: 'matrix_max', renewal_product_id: null });
+    });
+
     it('never lets an old renewal that Apple signed again lower the period or end access', async () => {
       const appAccountToken = await tokenOf(OWNER);
       const current = await signAppStoreJws(transactionPayload({

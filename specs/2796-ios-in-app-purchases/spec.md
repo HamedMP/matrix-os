@@ -130,7 +130,7 @@ New tables (`packages/platform/src/database/migrations/app-store.ts`):
 | --- | --- | --- |
 | `app_store_accounts` | `clerk_user_id` PK, `app_account_token` UUID UNIQUE | The per-owner UUID sent as `appAccountToken`. Generated once on the server (Clerk IDs are not UUIDs) |
 | `app_store_purchase_intents` | `intent_id` UUID PK | Owner, product, plan or pack, region, runtime slot (`primary`), status (`open`, `fulfilled`, `expired`, `replaced`, `released`, `refused`), `replaces_intent_id` (the intent it replaced), `expires_at` (24 h). A partial unique index allows one `open` plan intent per owner |
-| `app_store_subscriptions` | `original_transaction_id` PK | Owner, product, plan, status, `expires_at`, `grace_expires_at`, `auto_renew`, `environment`, `last_signed_at`, `revision` |
+| `app_store_subscriptions` | `original_transaction_id` PK | Owner, product, plan, status, `expires_at`, `grace_expires_at`, `auto_renew`, `renewal_product_id` (the product the next renewal moves to, when it differs), `environment`, `last_signed_at`, `revision` |
 | `app_store_transactions` | `transaction_id` PK | `original_transaction_id`, owner, product, type, purchase and revocation dates, `environment`, outcome |
 | `app_store_notifications` | `notification_uuid` PK | Type, subtype, `original_transaction_id`, `environment`, `signed_date`, `received_at`, `processed_at`, outcome (`applied`, `unclaimed`, `refused`, `recorded`) |
 
@@ -142,6 +142,8 @@ Changes to existing tables:
 - Credit grants reuse `ai_funded_credit_ledger` with `kind = 'addon_grant'`, `entry_id = 'appstore:<transactionId>'`, `source_reference = <transactionId>`, no expiry.
 
 **Status response versioning**: released app builds parse `MatrixBillingPublicEntitlementSchema` strictly, so `GET /billing/status` adds `entitlementSourceVersion=2`, the same pattern as `trialOfferVersion`. Without it, an `app_store` entitlement is projected as `override` with `portalAvailable: false`. With it, the response adds `source: 'app_store'`, an `appStore` block (product, `autoRenew`, `expiresAt`, `inGracePeriod`, and `machine`: the size of the computer as it runs, from its server type in the same runtime catalog the offer is sized from, null before it is built) and `canPurchaseInApp`.
+
+Builds that ask for version 2 parse it strictly too, so the scheduled plan change has its own version: `entitlementSourceVersion=3` is version 2 plus `appStore.renewalPlanSlug`, the plan the next renewal moves to. It is null when the plan renews as it is, when renewal is off, when the subscription ended, and for a product Matrix does not sell. Version 2 answers stay exactly as they were. A platform that does not know version 3 answers 400, so the platform ships before the app that asks for it. The web and Electron still ask for version 2.
 
 ## Endpoints
 
@@ -200,7 +202,7 @@ Each verified notification is a trigger. Before opening the database transaction
 | --- | --- |
 | `SUBSCRIBED` | Activate the entitlement if the transactions route has not already; start provisioning |
 | `DID_RENEW` (including `BILLING_RECOVERY`) | Extend the period; clear grace |
-| `DID_CHANGE_RENEWAL_PREF` | Upgrade: new plan now. Downgrade: recorded, applied at renewal; the computer keeps its size (Decisions) |
+| `DID_CHANGE_RENEWAL_PREF` | Upgrade: new plan now. Downgrade: recorded in `renewal_product_id`, sent as status v3's `renewalPlanSlug`, applied at renewal; the computer keeps its size (Decisions). A newer transaction the app posts (an upgrade, or the renewal itself) clears the recorded change until Apple names the next one |
 | `DID_CHANGE_RENEWAL_STATUS` | Store `autoRenew`; Billing shows "Ends on <date>" |
 | `DID_FAIL_TO_RENEW` | `past_due`; access continues through grace |
 | `GRACE_PERIOD_EXPIRED`, `EXPIRED` | Entitlement ends; in the same transaction a suspend is queued in `billing_runtime_actions`, linked to the `original_transaction_id`, so the computer pauses as 7.3b shows. When access returns, a queued suspend is canceled and a stopped computer is resumed. Files are kept as the web keeps them for a lapsed plan |
@@ -393,7 +395,7 @@ This spec merges first as a docs-only PR. The code ships as one GitHub native st
 6. Grace, expiry, refund and refund-reversed notifications move access as specified, using App Store Connect's sandbox test notifications. `CONSUMPTION_REQUEST` is recorded and gets no reply.
 7. With the credit flag on for a test account, credit packs add credit visible on Web Desktop, and a refunded pack removes only the unspent part. `verify-funded-ai-ledger` passes.
 8. With the flag off or unreadable, iOS shows no purchase entry points, and renewals still extend access. 6.7b covers StoreKit being unavailable or the flag turning off between loading 6.1 and tapping Subscribe. With only the credit flag off or unreadable, plans stay on sale, Billing shows no credit section, a credit intent is refused, and credit already paid for is still granted, restored and refunded.
-9. Released app builds (no `entitlementSourceVersion`) still parse the status of an App Store subscriber.
+9. Released app builds (no `entitlementSourceVersion`, or version 2) still parse the status of an App Store subscriber, also while a plan change is scheduled.
 10. Android shows no price, purchase button or purchase link (Jest on the real screens).
 11. Account deletion with an active subscription shows 7.7 and completes.
 12. The first build, submitted with the three plans and credit off, passes App Review.
