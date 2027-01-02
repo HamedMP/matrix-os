@@ -62,7 +62,7 @@ const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECTION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const GOOGLE_WORKSPACE_AUTHORIZE_PATH = "/api/integrations/google-workspace/oauth/authorize";
-export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets"] as const;
+export const GOOGLE_WORKSPACE_SERVICES = ["google_drive", "google_calendar", "google_docs", "google_sheets", "google_contacts"] as const;
 export type GoogleWorkspaceService = (typeof GOOGLE_WORKSPACE_SERVICES)[number];
 
 export function isGoogleWorkspaceService(service: string): service is GoogleWorkspaceService {

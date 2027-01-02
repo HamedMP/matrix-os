@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { nativeMobileTargetPolicy, type NativeMobileTarget } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import type { ConnectedServicesTable } from "../../platform-db.js";
@@ -59,7 +60,7 @@ export function createGoogleWorkspaceRuntime(options: {
     const row = await activeGrant(owner, service, id);
     const key = `grant:${id}`;
     const credential = WorkspaceCredentialsSchema.parse(decrypt(row.encrypted, owner, key));
-    if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, provider };
+    if (!refresh && credential.expiresAt > now() + 30_000) return { credential, revision: row.revision, subject: row.subject, provider };
     const updated = await provider.oauth.refresh(credential, signal).catch(async (error: unknown) => {
       if (error instanceof GoogleWorkspaceOAuthError && error.code === "invalid_grant") {
         await store.markExpired(owner, id, row.revision);
@@ -76,7 +77,20 @@ export function createGoogleWorkspaceRuntime(options: {
       || currentCredential.expiresAt <= now())) {
       throw new GoogleWorkspaceOAuthError("unavailable");
     }
-    return { credential: currentCredential, revision: current.revision, provider };
+    return { credential: currentCredential, revision: current.revision, subject: current.subject, provider };
+  }
+
+  async function claimContactCreate(subject: string, signal?: AbortSignal) {
+    // Only retry admission, never the People API write. All runtimes share the verified Google subject.
+    const key = hash(subject);
+    const deadline = performance.now() + 12_000;
+    for (let wait = 50; performance.now() < deadline; wait = Math.min(wait * 2, 500)) {
+      signal?.throwIfAborted();
+      const release = await store.tryClaimContactCreate(key);
+      if (release) return { release, deadline };
+      await delay(wait, undefined, { signal });
+    }
+    throw new GoogleWorkspaceOAuthError("unavailable");
   }
 
   return {
@@ -132,11 +146,22 @@ export function createGoogleWorkspaceRuntime(options: {
         || connection.pipedream_account_id !== googleWorkspaceAccountId(connection.id)) throw new GoogleWorkspaceOAuthError("consent_required");
       const service = connection.service;
       const current = await readGrant(owner, service, connection.id, false, input.signal);
-      return current.provider.action(current.credential, { ...input, beforeSend: async () => {
-        await input.beforeSend?.();
-        await requireEnabled(owner, service);
-        if ((await activeGrant(owner, service, connection.id)).revision !== current.revision) throw new GoogleWorkspaceOAuthError("consent_required");
-      } });
+      const claim = service === "google_contacts" && input.actionId === "create_contact"
+        ? await claimContactCreate(current.subject, input.signal) : undefined;
+      try {
+        // A slow DB response can outlive the lease. Reserve the full provider deadline before dispatch.
+        if (claim && performance.now() >= claim.deadline) throw new GoogleWorkspaceOAuthError("unavailable");
+        return await current.provider.action(current.credential, { ...input, beforeSend: async () => {
+          await input.beforeSend?.();
+          await requireEnabled(owner, service);
+          if ((await activeGrant(owner, service, connection.id)).revision !== current.revision) throw new GoogleWorkspaceOAuthError("consent_required");
+        } });
+      } finally {
+        // A failed release must not turn a successful create into an ambiguous result. The lease will expire.
+        await claim?.release().catch((error: unknown) => {
+          console.warn("[google-workspace] Contact lease cleanup failed", error instanceof Error ? error.name : "UnknownError");
+        });
+      }
     },
     async refresh(owner: string, service: GoogleWorkspaceService, id: string, signal?: AbortSignal) {
       await readGrant(owner, service, id, true, signal);
