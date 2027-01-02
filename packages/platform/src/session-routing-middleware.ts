@@ -1,3 +1,4 @@
+import { isOutlookOAuthCallback, outlookOAuthSignInReturn } from './outlook-integration.js';
 import { isSharedAppOpenPath } from "@matrix-os/contracts";
 import { isGmailOAuthCallback, isGmailPipedreamCallback, postHogRestSignInReturn } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
@@ -535,7 +536,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     const isPublicIntegrationPath =
       isGmailOAuthCallback(c.req.method, reqPath) || isGmailPipedreamCallback(c.req.method, reqPath) ||
       reqPath === '/api/integrations/available' ||
-      reqPath.startsWith('/api/integrations/webhook/');
+      reqPath.startsWith('/api/integrations/webhook/') || isOutlookOAuthCallback(c.req.method, reqPath);
     const isIntegrationPath =
       reqPath === '/auth/gmail' ||
       reqPath === '/api/integrations' || reqPath.startsWith('/api/integrations/');
@@ -736,6 +737,12 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     // No session/JWT -- serve Clerk auth directly from the platform.
     if (!identity) {
       console.log(`[${isCodeDomain ? 'code' : 'app'}] no token path=${path}`);
+      const outlookTarget = isAppDomain ? outlookOAuthSignInReturn(c.req.method, c.req.url) : null;
+      if (outlookTarget && publishableKey && clerkAuth) {
+        const scriptNonce = randomBytes(16).toString('base64');
+        applyAuthPageHeaders(c, scriptNonce, applyNoStoreHeaders);
+        return c.html(getAuthPage(publishableKey, authMode, scriptNonce, outlookTarget, appOrigin(appEnv)));
+      }
       const routineChatTarget = isAppDomain && (c.req.method === 'GET' || c.req.method === 'HEAD')
         ? routineChatAuthReturnPath(c.req.url) : null;
       const postHogConsent = isAppDomain ? postHogRestSignInReturn(c.req.method, c.req.url) : null;

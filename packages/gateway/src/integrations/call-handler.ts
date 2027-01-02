@@ -1,3 +1,6 @@
+import { isOutlookService } from "./outlook/oauth.js";
+import { isNativeOutlookConnection } from "./outlook/store.js";
+import { OutlookError } from "./outlook/http.js";
 import { selectedOutlookCall } from "./outlook/selected-call.js";
 import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import type { Context } from "hono";
@@ -19,7 +22,7 @@ const CallBodySchema = z.object({
   connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 });
-export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "pipedream" | "mcpPresetBroker" | "outlookGraph"> {
+export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "pipedream" | "mcpPresetBroker" | "outlookGraph" | "outlook" | "pipedreamAvailable"> {
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
@@ -139,7 +142,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (!pipedream) return c.json({ error: "Integration service unavailable" }, 503);
+    if (!pipedream && !(deps.outlookGraph && isOutlookService(service))) return c.json({ error: "Integration service unavailable" }, 503);
 
     // Find the user's active connection for this service. On cache miss
     // (no row in local DB), pull the authoritative list from Pipedream and
@@ -156,14 +159,14 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // row, because the same label may now belong to a different account.
     if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
 
-    if (!connection) {
+    if (!connection && pipedream && !(deps.outlook && isOutlookService(service)) && deps.pipedreamAvailable !== false) {
       try {
         const extId = await getOrCreateExternalId(uid);
         const pdAccounts = await pipedream.listAccounts(extId);
         const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
         const newAccounts = pdAccounts.flatMap(acc => {
           const matchedService = getServiceByPipedreamApp(acc.app);
-          return !existingPdIds.has(acc.id) && matchedService ? [{ ...acc, serviceId: matchedService.id }] : [];
+          return !existingPdIds.has(acc.id) && matchedService && !(deps.outlook && isOutlookService(matchedService.id)) ? [{ ...acc, serviceId: matchedService.id }] : [];
         });
         if (newAccounts.length > 0) {
           await Promise.all(
@@ -227,12 +230,16 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     let lease: Awaited<ReturnType<typeof admitGoogleCollection>>;
 
     try {
+      if (deps.outlook?.legacyRetired && isOutlookService(service) && !isNativeOutlookConnection(connection)) {
+        throw new OutlookError("consent_required");
+      }
       const native = selectedOutlookCall({ outlook: deps.outlookGraph, userId: uid, connection, action, params,
         signal: actionDef.risk === "read" ? c.req.raw.signal : undefined });
       if (native) {
         const { data } = await native;
         return await integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, risk: actionDef.risk });
       }
+      if (!pipedream) return c.json({ error: "Integration service unavailable" }, 503);
       const externalId = await getOrCreateExternalId(uid);
       lease = await admitGoogleCollection(deps.googleCollection, c, uid, connection, "/call");
       const { data, summary } = await executeIntegrationAction({

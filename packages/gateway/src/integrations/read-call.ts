@@ -1,3 +1,5 @@
+import { isOutlookService } from "./outlook/oauth.js";
+import { OutlookError } from "./outlook/http.js";
 import type { OutlookGraph } from "./outlook/graph.js";
 import { selectedOutlookCall } from "./outlook/selected-call.js";
 import { Hono, type Context } from "hono";
@@ -41,6 +43,7 @@ export function createIntegrationReadCallRoutes(options: {
   googleCollection?: GoogleCollectionAdmission;
   pipedream?: PipedreamConnectClient;
   outlookGraph?: OutlookGraph;
+  outlookLegacyRetired?: boolean;
   resolveUserId: (c: Context) => Promise<string | null>;
   presetBroker?: PostHogRestAccountLookup & {
     listConnections(userId: string): Promise<Array<{
@@ -138,7 +141,7 @@ export function createIntegrationReadCallRoutes(options: {
     }
 
     const pipedream = options.pipedream;
-    if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
+    if (!pipedream && !(options.outlookGraph && isOutlookService(service))) return c.json({ error: "Integration unavailable" }, 503);
     const selected = resolveIntegrationConnection(await options.db.listConnectedServices(uid), service, label);
     if (selected.kind === "ambiguous") return c.json({ error: "Integration account label is ambiguous" }, 409);
     if (selected.kind === "missing") return c.json({ error: "Integration account unavailable" }, 400);
@@ -156,6 +159,8 @@ export function createIntegrationReadCallRoutes(options: {
         const { data } = await native;
         return integrationActionSuccess(c, { db: options.db, connectionId: selected.connection.id, service, action, data, risk: actionDef.risk });
       }
+      if (options.outlookLegacyRetired && isOutlookService(service)) throw new OutlookError("consent_required");
+      if (!pipedream) return c.json({ error: "Integration unavailable" }, 503);
       const user = await options.db.getUserById(uid);
       if (!user?.pipedream_external_id) return c.json({ error: "Integration unavailable" }, 503);
       // This request gate does not qualify Jev onward processing.
