@@ -4,6 +4,8 @@ export const SYNC_JWT_ISSUER = "matrix-os-platform";
 export const SYNC_JWT_AUDIENCE = "matrix-os-sync";
 
 export interface SyncJwtClaims extends JWTPayload {
+  sid?: string;
+  session_token_exp?: number;
   sub: string;
   handle: string;
   gateway_url: string;
@@ -79,6 +81,14 @@ export async function validateSyncJwt(
     typeof payload.exp !== "number"
   ) {
     throw new Error("Invalid sync JWT: missing required claims");
+  }
+
+  if (payload.sid !== undefined || payload.session_token_exp !== undefined) {
+    const now = opts.now ?? Math.floor(Date.now() / 1000);
+    if (typeof payload.sid !== "string" || typeof payload.session_token_exp !== "number" ||
+        payload.session_token_exp < payload.exp || payload.exp <= now || payload.session_token_exp > payload.iat + 3600) {
+      throw new Error("Invalid session lifetime");
+    }
   }
 
   if (opts.expectedHandle && payload.handle !== opts.expectedHandle) {

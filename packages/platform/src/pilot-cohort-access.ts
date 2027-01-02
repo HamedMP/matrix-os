@@ -3,7 +3,7 @@ import type { MiddlewareHandler } from 'hono';
 import type { ClerkAuth, VerifyResult } from './clerk-auth.js';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { APP_SESSION_COOKIE, CODE_SESSION_COOKIE, readCookie } from './session-cookies.js';
-import { verifySyncJwt } from './sync-jwt.js';
+import { isSyncJwtRefusal, verifySyncJwt } from './sync-jwt.js';
 
 export class PilotCohortDenied extends Error {
   constructor() { super('Access unavailable'); this.name = 'PilotCohortDenied'; }
@@ -65,6 +65,7 @@ export function parseBearerAuthorization(header: string | undefined): string | u
  * Internal machine/operator tokens are not user JWTs and retain their guards.
  */
 export function createPilotCohortAccessGuard(opts: {
+  db?: import('./db.js').PlatformDB;
   policy: PilotCohortPolicy;
   clerkAuth?: ClerkAuth;
   jwtSecret: string;
@@ -94,13 +95,12 @@ export function createPilotCohortAccessGuard(opts: {
       }
       if (!opts.jwtSecret) continue;
       try {
-        const claims = await verifySyncJwt(token, { secret: opts.jwtSecret });
+        const claims = await verifySyncJwt(token, { db: opts.db, secret: opts.jwtSecret });
         if (!isPilotCohortMember(opts.policy, claims.sub)) return deny(403);
       } catch (error: unknown) {
         // Signature/claim refusal is ordinary; configuration failures must not
         // look like an absent user and permit downstream fallback.
-        if (!(error instanceof Error) || !(error.name.startsWith('JWT') || error.name.startsWith('JWS')
-          || error.name.startsWith('JOSE') || error.message === 'Invalid sync JWT claims')) throw error;
+        if (!isSyncJwtRefusal(error)) throw error;
       }
     }
     await next();

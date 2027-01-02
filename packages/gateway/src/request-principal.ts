@@ -86,6 +86,10 @@ export function isAuthContextReady(c: PrincipalContextReader): boolean {
   return typeof c.get === "function" && c.get(AUTH_CONTEXT_READY_CONTEXT_KEY as never) === true;
 }
 
+export function sessionDeadline(c: PrincipalContextReader): number | undefined {
+  return readClaims(c)?.session_token_exp;
+}
+
 function readClaims(c: PrincipalContextReader): SyncJwtClaims | undefined {
   if (typeof c.get !== "function") return undefined;
   return c.get(JWT_CLAIMS_CONTEXT_KEY as never) as SyncJwtClaims | undefined;

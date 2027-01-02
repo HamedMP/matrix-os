@@ -24,6 +24,11 @@ export interface PresignedUrl {
 export interface GatewayClient {
   gatewayUrl: string;
   token: string;
+  getToken?: () => Promise<string>;
+}
+
+export async function gatewayToken(client: GatewayClient): Promise<string> {
+  return client.getToken ? client.getToken() : client.token;
 }
 
 export interface DownloadFileOptions {
@@ -89,7 +94,7 @@ export async function requestPresignedUrls(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      authorization: `Bearer ${client.token}`,
+      authorization: `Bearer ${await gatewayToken(client)}`,
     },
     body: JSON.stringify({ protocolVersion: 3, files }),
   });
@@ -118,7 +123,7 @@ export async function completeMultipartUpload(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      authorization: `Bearer ${client.token}`,
+      authorization: `Bearer ${await gatewayToken(client)}`,
     },
     body: JSON.stringify({ protocolVersion: 3, path, stagingId, uploadId, parts }),
   }, MULTIPART_COMPLETE_TIMEOUT_MS);
@@ -143,7 +148,7 @@ export async function abortMultipartUpload(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      authorization: `Bearer ${client.token}`,
+      authorization: `Bearer ${await gatewayToken(client)}`,
     },
     body: JSON.stringify({ protocolVersion: 3, path, stagingId, uploadId }),
   });
@@ -435,7 +440,7 @@ export async function commitFiles(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      authorization: `Bearer ${client.token}`,
+      authorization: `Bearer ${await gatewayToken(client)}`,
     },
     body: JSON.stringify({ protocolVersion: 3, files, expectedVersion }),
     // Server publication has a four-minute batch budget plus bounded cleanup.
@@ -464,7 +469,7 @@ export async function fetchManifest(client: GatewayClient): Promise<{
 }> {
   const res = await fetchWithWakeRetry(fetch, `${client.gatewayUrl}/api/sync/manifest`, {
     headers: {
-      authorization: `Bearer ${client.token}`,
+      authorization: `Bearer ${await gatewayToken(client)}`,
     },
   });
 

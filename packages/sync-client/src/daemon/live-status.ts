@@ -1,3 +1,4 @@
+import { gatewayToken, type GatewayClient } from "./r2-client.js";
 import { z } from "zod/v4";
 
 const Peer = z.object({
@@ -8,7 +9,7 @@ const Snapshot = z.object({ connectedPeers: z.array(Peer).max(1000) });
 
 /** Short-lived, bounded peer snapshot. Null means unavailable, not no peers. */
 export function createLiveStatus(
-  config: { gatewayUrl: string; token: string },
+  config: GatewayClient,
   warn: (error: unknown) => void,
 ) {
   let cached: z.infer<typeof Peer>[] | null = null;
@@ -17,7 +18,7 @@ export function createLiveStatus(
   async function refresh() {
     try {
       const response = await fetch(`${config.gatewayUrl.replace(/\/$/, "")}/api/sync/status`, {
-        headers: { authorization: `Bearer ${config.token}` },
+        headers: { authorization: `Bearer ${await gatewayToken(config)}` },
         signal: AbortSignal.timeout(2_000), redirect: "error",
       });
       if (!response.ok || !response.body) {

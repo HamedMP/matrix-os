@@ -1,3 +1,5 @@
+import type { PlatformDB } from './db.js';
+import { liveSessions } from './client-sessions.js';
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 
 export const SYNC_JWT_ISSUER = 'matrix-os-platform';
@@ -11,6 +13,8 @@ export function isUserSessionProvenance(value: unknown): value is UserSessionPro
 }
 
 export interface SyncJwtClaims extends JWTPayload {
+  sid?: string;
+  session_token_exp?: number;
   sub: string; // clerkUserId
   handle: string;
   gateway_url: string;
@@ -25,6 +29,8 @@ export interface SyncJwtClaims extends JWTPayload {
 }
 
 export interface IssueOpts {
+  sessionId?: string;
+  sessionTokenExp?: number;
   secret: string;
   clerkUserId: string;
   handle: string;
@@ -43,6 +49,7 @@ export interface IssuedJwt {
 }
 
 export interface VerifyOpts {
+  db?: PlatformDB;
   secret?: string; // HS256
   publicKey?: CryptoKey | Uint8Array; // RS256 (future use)
   expectedHandle?: string;
@@ -75,6 +82,7 @@ export async function issueSyncJwt(opts: IssueOpts): Promise<IssuedJwt> {
   }
 
   const claims: SyncJwtClaims = {
+    ...(opts.sessionId ? { sid: opts.sessionId, session_token_exp: opts.sessionTokenExp } : {}),
     sub: opts.clerkUserId,
     handle: opts.handle,
     gateway_url: opts.gatewayUrl,
@@ -93,6 +101,23 @@ export async function issueSyncJwt(opts: IssueOpts): Promise<IssuedJwt> {
     .sign(key);
 
   return { token, expiresAt: exp * 1000, claims };
+}
+
+/** Only ordinary credential refusals may be treated as an absent user. */
+export function isSyncJwtRefusal(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const errorWithCode = err as Error & { code?: unknown };
+  const errorCode = typeof errorWithCode.code === 'string'
+    ? errorWithCode.code
+    : '';
+  return (
+    err.name.startsWith('JWT') ||
+    err.name.startsWith('JWS') ||
+    err.name.startsWith('JOSE') ||
+    errorCode.startsWith('ERR_JOSE_') ||
+    err.message === 'Invalid sync JWT claims' ||
+    err.message.startsWith('JWT handle ')
+  );
 }
 
 export function isSyncJwtConfigError(err: unknown): boolean {
@@ -134,6 +159,17 @@ export async function verifySyncJwt(
     typeof payload.exp !== 'number'
   ) {
     throw new Error('Invalid sync JWT claims');
+  }
+
+  if (payload.sid !== undefined || payload.session_token_exp !== undefined) {
+    const now = opts.now ?? Math.floor(Date.now() / 1000);
+    if (!opts.db || typeof payload.sid !== 'string' || typeof payload.session_token_exp !== 'number'
+      || !Number.isSafeInteger(payload.session_token_exp) || payload.session_token_exp > payload.iat + 3600
+      || payload.exp > payload.session_token_exp || payload.exp <= now
+      || !await liveSessions(opts.db, now * 1000).select('id')
+        .where('id', '=', payload.sid).where('clerk_user_id', '=', payload.sub).executeTakeFirst()) {
+      throw new Error('Invalid sync JWT claims');
+    }
   }
 
   if (opts.expectedHandle && payload.handle !== opts.expectedHandle) {

@@ -1,3 +1,4 @@
+import { challenge, migrateClientSessions, startSession } from '../../packages/platform/src/client-sessions.js';
 import { migrateGooglePurchases } from '../../packages/platform/src/billing/google-tracking-migration.js';
 import { Kysely, sql } from 'kysely';
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
@@ -14,6 +15,7 @@ async function fixture() {
   const instance = await createTestPGlite();
   const kysely = new Kysely<PlatformDatabase>({ dialect: instance.dialect });
   await migratePlatformSchema(kysely);
+  await migrateClientSessions(kysely);
   await migrateGooglePurchases(kysely);
   await bootstrapPlatformCollaborationDatabase(kysely as never);
   await bootstrapPlatformOrganizationDatabase(kysely as never);
@@ -32,6 +34,20 @@ describe('account deletion personal database cleanup', () => {
       await expect(eraseOwnerPlatformData(db, 'user_empty')).resolves.toBeUndefined();
       expect(await db.executor.selectFrom('billing_google_purchases').selectAll().execute()).toEqual([]);
       await expect(eraseOwnerPlatformData(db, 'user_empty')).resolves.toBeUndefined();
+    } finally { await db.destroy(); }
+  });
+  it('erases only the deleted owner’s sessions and their outstanding challenges', async () => {
+    const db = await fixture();
+    try {
+      const enroll = (owner: string) => db.transaction(tx => startSession(tx, owner, 'test-public-key', 'CLI', Date.now()));
+      const removed = await enroll('user_deleted');
+      const retained = await enroll('user_retained');
+      for (const grant of [removed, retained]) await challenge(db, grant.metadata.sessionId);
+      await eraseOwnerPlatformData(db, 'user_deleted');
+      expect(await db.executor.selectFrom('client_sessions').select('id').execute())
+        .toEqual([{ id: retained.metadata.sessionId }]);
+      expect(await db.executor.selectFrom('client_session_challenges').select('session_id').execute())
+        .toEqual([{ session_id: retained.metadata.sessionId }]);
     } finally { await db.destroy(); }
   });
   it('erases the owner upstream preference and its audit history', async () => {

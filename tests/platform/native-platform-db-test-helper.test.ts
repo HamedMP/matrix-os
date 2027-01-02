@@ -504,8 +504,12 @@ describe.skipIf(!liveUrl)('native platform fixtures against disposable PostgreSQ
     for (const fixture of [first, second]) {
       expect((await sql`SELECT policy_id,enabled,revision FROM ai_funded_global_policy`.execute(sqlDb(fixture))).rows)
         .toEqual([{ policy_id: 'default', enabled: false, revision: 0 }]);
-      expect((await sql`SELECT scope FROM platform_schema_revisions ORDER BY scope`.execute(sqlDb(fixture))).rows)
-        .toEqual([{ scope: 'billing-google-purchases' }, { scope: 'core' }, { scope: 'funded-conservative-fence' }, { scope: 'funded-pricing-review' }, { scope: 'funded-probe-cache' }, { scope: 'preview-pairs' }, { scope: 'sites' }, { scope: 'whatsapp' }]);
+      const revisions = await sql<{ scope: string }>`SELECT scope FROM platform_schema_revisions ORDER BY scope`.execute(sqlDb(fixture));
+      expect(revisions.rows.map(row => row.scope)).toEqual([
+        'app-store', 'billing-google-purchases', 'client-sessions', 'core', 'funded-conservative-fence',
+        'funded-pricing-review', 'funded-probe-cache', 'owned-machines', 'preview-pairs', 'push-devices',
+        'sites', 'sites-social', 'whatsapp',
+      ]);
       const user = (await sql`INSERT INTO users(clerk_id,handle,display_name,email,container_id)
         VALUES('same','same','Fixture','fixture@example.test','same') RETURNING id,plan,status`.execute(sqlDb(fixture))).rows[0];
       expect(user).toMatchObject({ id: expect.any(String), plan: 'free', status: 'active' });

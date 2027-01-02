@@ -12,7 +12,7 @@ import {
   type SyncConfig,
 } from "../lib/config.js";
 import type { SyncState } from "./types.js";
-import type { AuthData } from "../auth/token-store.js";
+import { ProfileIdentityChanged, type AuthData } from "../auth/token-store.js";
 
 export interface IpcHandlerLogger {
   info: (msg: string) => void;
@@ -34,6 +34,8 @@ export interface IpcHandlerDeps {
   refreshAuth?: () => Promise<AuthData | null>;
   connectionState?: () => "connecting" | "online" | "offline";
   startupFailed?: () => boolean;
+  /** A daemon pinned to another sign-in cannot be reused by an explicit sync start. */
+  sessionChanged?: () => Promise<boolean>;
   activeTransferCount?: () => number;
   pendingFailureCount?: () => number;
   peers?: () => unknown[] | null | Promise<unknown[] | null>;
@@ -70,6 +72,18 @@ const TerminalTabCreateArgsSchema = z.object({
 }).strict();
 const TerminalTabRefArgsSchema = z.object({ workspaceId: TerminalWorkspaceIdSchema, tabId: TerminalTabIdSchema }).strict();
 
+async function statusAuth(deps: IpcHandlerDeps) {
+  try {
+    const auth = await deps.loadAuth?.();
+    if (!auth) return "signed_out";
+    return auth.expiresAt <= Date.now() ? "needs_sign_in" : "ready";
+  } catch (error) {
+    // The new approval must never be returned through the old daemon's IPC.
+    if (error instanceof ProfileIdentityChanged) return "restart_required";
+    throw error;
+  }
+}
+
 export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
   const ensureDir =
     deps.ensureDir ?? ((path: string) => mkdir(path, { recursive: true }).then(() => undefined));
@@ -81,12 +95,8 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
       case "sync.status": {
         const conflicts = Object.values(deps.syncState.conflicts ?? {})
           .filter((conflict) => !conflict.resolved);
-        const auth = await deps.loadAuth?.();
-        const authState = !auth
-          ? "signed_out"
-          : auth.expiresAt <= Date.now()
-            ? "needs_sign_in"
-            : "ready";
+        const authState = await statusAuth(deps);
+        const restartRequired = authState === "restart_required";
         const connection = deps.connectionState?.() ?? "offline";
         const activeTransferCount = Math.max(0, deps.activeTransferCount?.() ?? 0);
         const pendingFailureCount = Math.max(0, deps.pendingFailureCount?.() ?? 0);
@@ -107,7 +117,8 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
           service: "running",
           auth: authState,
           connection,
-          status,
+          status: restartRequired ? "error" : status,
+          ...(restartRequired ? { restartRequired: true } : {}),
           enabled: true,
           paused: deps.config.pauseSync,
           syncing: activeTransferCount > 0,
@@ -123,7 +134,7 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
           platformUrl: deps.config.platformUrl,
           profile: deps.config.profile,
           peerId: deps.config.peerId,
-          peers: deps.peers ? await deps.peers() : null,
+          peers: !restartRequired && deps.peers ? await deps.peers() : null,
           activity: deps.activity?.() ?? [],
           conflicts,
           // The current gateway has active shares, but no pending-invite API.
@@ -174,6 +185,7 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
         return {
           syncDaemonRuntime: deps.config.syncDaemonRuntime ?? "source",
           ...(deps.startupFailed?.() ? { startupFailed: true } : {}),
+          ...(await deps.sessionChanged?.() ? { restartRequired: true } : {}),
           syncPath: deps.config.syncPath,
           gatewayFolder: deps.config.gatewayFolder ?? "",
           gatewayUrl: deps.config.gatewayUrl,

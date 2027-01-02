@@ -1,3 +1,4 @@
+import { cleanupSessions } from './client-sessions.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -60,7 +61,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { createOwnerTelemetryRuntime } from './owner-telemetry-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
@@ -294,6 +295,7 @@ interface GatewayR2ClientModule {
 }
 
 type CreatePlatformApp = (deps: {
+  featureFlags?: ServerFeatureFlags;
   expoPush?: ExpoPushClient;
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
   db: PlatformDB;
@@ -649,7 +651,7 @@ async function startPlatformServerWithCleanup(
   });
   // Spec 2691 layer 5: org governance of Matrix Core MCP (call-time policy + Organization → Connections routes).
   const platformOrganizations = 'organizations' in collaboration ? collaboration.organizations : undefined;
-  const resolveSessionActor = createJourneyUserResolver({ clerkAuth, syncJwtSecret: platformJwtSecret });
+  const resolveSessionActor = createJourneyUserResolver({ db, clerkAuth, syncJwtSecret: platformJwtSecret });
   const orgMcp = await createPlatformOrgMcp({ db: db.kysely as never,
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
@@ -808,6 +810,9 @@ async function startPlatformServerWithCleanup(
   // keeps the control-plane table bounded even after a Preview disappears.
   const previewDriveStore = createPreviewDriveStore(db);
   previewDriveSweepInterval = setInterval(() => {
+    void cleanupSessions(db).catch(error => {
+      console.warn('[client-sessions] Cleanup failed', error instanceof Error ? error.name : typeof error);
+    });
     void previewDriveStore.sweep().catch(error => {
       console.warn('[preview-drive] Grant cleanup failed', error instanceof Error ? error.name : typeof error);
     });
@@ -1408,6 +1413,7 @@ async function startPlatformServerWithCleanup(
   const appStore = await createAppStoreRuntime({ db, env: process.env, featureFlags: serverFlags, backgroundWorkersEnabled, ...(fundedAiRepository ? { credit: fundedAiRepository } : {}), ...(customerVpsService ? { customerVps: customerVpsService } : {}) });
   registerCustomMcpStartupCleanup(appStore.shutdown);
   const app = createPlatformApp({
+    featureFlags: serverFlags,
     accountDeletion,
     db,
     expoPush,

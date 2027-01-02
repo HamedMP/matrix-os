@@ -97,7 +97,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   const collaboration = options.collaboration && "organizations" in options.collaboration ? options.collaboration : undefined;
   const organizations = (dev ? options.devOrganizations : undefined) ?? collaboration?.organizations;
   if (!config || !organizations || !options.platformSecret) return unavailable();
-  const resolveActor = createJourneyUserResolver({ clerkAuth: options.clerkAuth, syncJwtSecret: dev || sharedPreview ? undefined : options.platformJwtSecret });
+  const resolveActor = createJourneyUserResolver({ db: options.db, clerkAuth: options.clerkAuth, syncJwtSecret: dev || sharedPreview ? undefined : options.platformJwtSecret });
   // An employee needs both internal Preview eligibility and membership in the separate test organization.
   async function internalMember(actorId: string, refresh = false) {
     if (!sharedPreview) return true;

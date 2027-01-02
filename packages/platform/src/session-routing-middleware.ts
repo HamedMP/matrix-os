@@ -418,6 +418,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       handle: target.handle,
       gatewayUrl: getGatewayUrlForHandle(target.handle),
       runtimeSlot: target.runtimeSlot,
+      sessionId: identity.sessionId,
+      sessionTokenExp: identity.sessionTokenExp,
       expiresInSec,
       now,
     });
@@ -442,10 +444,12 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       clerkUserId: identity.userId,
       handle: target.handle,
       gatewayUrl: 'https://code.matrix-os.com',
-      sessionProvenance: identity.sessionProvenance,
+      sessionProvenance: identity.sessionId ? undefined : identity.sessionProvenance,
       verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
         && identity.verifiedHumanBrowserExpiresAt > now ? true : undefined,
       runtimeSlot: target.runtimeSlot,
+      sessionId: identity.sessionId,
+      sessionTokenExp: identity.sessionTokenExp,
       expiresInSec,
       now,
     });

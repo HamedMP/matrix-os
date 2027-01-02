@@ -20,7 +20,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   db: PlatformDB; env: NodeJS.ProcessEnv; clerkAuth?: ClerkAuth;
 }) {
   const config = readWhatsAppConfig(deps.env);
-  const resolveOwner = createJourneyUserResolver({ clerkAuth: deps.clerkAuth, syncJwtSecret: deps.env.PLATFORM_JWT_SECRET });
+  const resolveOwner = createJourneyUserResolver({ db: deps.db, clerkAuth: deps.clerkAuth, syncJwtSecret: deps.env.PLATFORM_JWT_SECRET });
   const readRoutes = (getConnection?: Parameters<typeof createWhatsAppSettingsRoutes>[0]['getConnection']) =>
     new Hono().route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }));

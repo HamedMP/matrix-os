@@ -1,9 +1,10 @@
 import { createHmac } from 'node:crypto';
 import type { Hono } from 'hono';
 import { SupportIdentityResponseSchema } from '@matrix-os/contracts';
-import { isSyncJwtConfigError, verifySyncJwt, type SyncJwtClaims } from './sync-jwt.js';
+import { isSyncJwtRefusal, verifySyncJwt, type SyncJwtClaims } from './sync-jwt.js';
 
 export function registerSupportIdentityRoute(app: Hono, config: {
+  db?: import('./db.js').PlatformDB;
   jwtSecret: string;
   supportIdentitySecret?: string;
 }): void {
@@ -16,9 +17,9 @@ export function registerSupportIdentityRoute(app: Hono, config: {
 
     let claims: SyncJwtClaims;
     try {
-      claims = await verifySyncJwt(auth.slice(7), { secret: config.jwtSecret });
+      claims = await verifySyncJwt(auth.slice(7), { db: config.db, secret: config.jwtSecret });
     } catch (err: unknown) {
-      if (isSyncJwtConfigError(err)) throw err;
+      if (!isSyncJwtRefusal(err)) throw err;
       return c.json({ error: 'unauthorized' }, 401);
     }
 

@@ -6,6 +6,7 @@ import type { SyncEvent } from "./types.js";
 export interface WsClientOptions {
   gatewayUrl: string;
   token: string;
+  getToken?: () => Promise<string>;
   peerId: string;
   hostname?: string;
   platform?: "darwin" | "linux" | "win32";
@@ -129,11 +130,22 @@ export class SyncWsClient {
   }
 
   private doConnect(): void {
+    if (!this.options.getToken) return this.open(this.options.token);
+    void this.options.getToken().then(token => {
+      if (!this.closed) this.open(token);
+    }).catch((err: unknown) => {
+      if (this.closed) return;
+      this.options.onError?.(err instanceof Error ? err : new Error("Unable to load credentials"));
+      this.scheduleReconnect();
+    });
+  }
+
+  private open(token: string): void {
     const wsUrl = this.options.gatewayUrl
       .replace(/^http/, "ws")
       .replace(/\/$/, "");
 
-    this.ws = new WebSocket(`${wsUrl}/ws`, buildWebSocketOptions(this.options.token));
+    this.ws = new WebSocket(`${wsUrl}/ws`, buildWebSocketOptions(token));
 
     this.ws.on("open", () => {
       this.reconnectAttempt = 0;

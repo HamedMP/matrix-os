@@ -8,7 +8,7 @@ import {
   getRunningUserMachineByHandle,
 } from './db.js';
 import { canClerkUserAccessMachine } from './customer-vps-preview.js';
-import { verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
+import { isSyncJwtRefusal, verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import {
   APP_ROUTE_COOKIE,
@@ -42,6 +42,8 @@ export interface AppDomainIdentity {
   /** True only after the bearer itself has passed Matrix sync-JWT verification. */
   verifiedSyncBearer?: boolean;
   /** Verified signed session origin, independent of bearer/cookie transport. */
+  sessionId?: string;
+  sessionTokenExp?: number;
   sessionProvenance?: UserSessionProvenance;
   /** Epoch seconds of the verified source JWT; absent for fresh Clerk authentication. */
   sessionExpiresAt?: number;
@@ -54,6 +56,8 @@ export interface SyncBearerIdentity {
   userId: string;
   runtimeSlot?: string;
   expiresAt: number;
+  sessionId?: string;
+  sessionTokenExp?: number;
   sessionProvenance?: UserSessionProvenance;
 }
 
@@ -205,22 +209,6 @@ export function readAppDomainRouteCookie(path: string, cookieHeader: string | un
   return readShellRouteCookie(path, cookieHeader);
 }
 
-function isSyncJwtAuthError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const errorWithCode = err as Error & { code?: unknown };
-  const errorCode = typeof errorWithCode.code === 'string'
-    ? errorWithCode.code
-    : '';
-  return (
-    err.name.startsWith('JWT') ||
-    err.name.startsWith('JWS') ||
-    err.name.startsWith('JOSE') ||
-    errorCode.startsWith('ERR_JOSE_') ||
-    err.message === 'Invalid sync JWT claims' ||
-    err.message.startsWith('JWT handle ')
-  );
-}
-
 export async function resolveSyncBearerIdentity(opts: {
   authorization: string | undefined;
   db: PlatformDB;
@@ -233,9 +221,9 @@ export async function resolveSyncBearerIdentity(opts: {
 
   let claims: Awaited<ReturnType<typeof verifySyncJwt>>;
   try {
-    claims = await verifySyncJwt(token, { secret: opts.platformJwtSecret });
+    claims = await verifySyncJwt(token, { db: opts.db, secret: opts.platformJwtSecret });
   } catch (err: unknown) {
-    if (isSyncJwtAuthError(err)) return null;
+    if (isSyncJwtRefusal(err)) return null;
     throw err;
   }
 
@@ -251,6 +239,7 @@ export async function resolveSyncBearerIdentity(opts: {
       userId: record.clerkUserId,
       runtimeSlot,
       expiresAt: claims.exp,
+      sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
       sessionProvenance: claims.session_provenance,
     };
   }
@@ -262,6 +251,7 @@ export async function resolveSyncBearerIdentity(opts: {
     userId: claims.sub,
     runtimeSlot: machine.runtimeSlot,
     expiresAt: claims.exp,
+    sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
     sessionProvenance: claims.session_provenance,
   };
 }
@@ -288,7 +278,7 @@ export async function resolveAppDomainIdentity(opts: {
 
   if (bearerToken && opts.platformJwtSecret) {
     try {
-      const claims = await verifySyncJwt(bearerToken, { secret: opts.platformJwtSecret });
+      const claims = await verifySyncJwt(bearerToken, { db: opts.db, secret: opts.platformJwtSecret });
       // Ordinary auth retains its clock tolerance; expired sessions gain no new personal authority.
       const sessionProvenance = claims.exp > Math.floor(Date.now() / 1000) ? claims.session_provenance : undefined;
       const verifiedHumanBrowser = claims.verified_human_browser === true && sessionProvenance === 'clerk-browser'
@@ -325,7 +315,7 @@ export async function resolveAppDomainIdentity(opts: {
             source: 'auth',
             verifiedSyncBearer,
             sessionProvenance,
-            sessionExpiresAt: claims.exp,
+            sessionExpiresAt: claims.exp, sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
             ...verifiedHumanBrowser,
           };
         }
@@ -338,7 +328,7 @@ export async function resolveAppDomainIdentity(opts: {
           source: 'auth',
           verifiedSyncBearer,
           sessionProvenance,
-          sessionExpiresAt: claims.exp,
+          sessionExpiresAt: claims.exp, sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
           ...verifiedHumanBrowser,
         };
       }
@@ -352,7 +342,7 @@ export async function resolveAppDomainIdentity(opts: {
           source: 'auth',
           verifiedSyncBearer,
           sessionProvenance,
-          sessionExpiresAt: claims.exp,
+          sessionExpiresAt: claims.exp, sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
           ...verifiedHumanBrowser,
         };
       }
@@ -365,7 +355,7 @@ export async function resolveAppDomainIdentity(opts: {
           source: 'auth',
           verifiedSyncBearer,
           sessionProvenance,
-          sessionExpiresAt: claims.exp,
+          sessionExpiresAt: claims.exp, sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
           ...verifiedHumanBrowser,
         };
       }
@@ -380,11 +370,11 @@ export async function resolveAppDomainIdentity(opts: {
         source: 'auth',
         verifiedSyncBearer,
         sessionProvenance,
-        sessionExpiresAt: claims.exp,
+        sessionExpiresAt: claims.exp, sessionId: claims.sid, sessionTokenExp: claims.session_token_exp,
         ...verifiedHumanBrowser,
       };
     } catch (err: unknown) {
-      if (!isSyncJwtAuthError(err)) {
+      if (!isSyncJwtRefusal(err)) {
         throw err;
       }
       // Fall through to Clerk session auth.

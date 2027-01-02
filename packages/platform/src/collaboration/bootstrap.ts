@@ -62,7 +62,7 @@ export async function bootstrapPlatformCollaboration(
   if (!relayOrigin) return createFailClosedPlatformCollaboration({ reason: "origin_configuration_missing" });
   const resolveActor = createJourneyUserResolver({
     clerkAuth: options.clerkAuth,
-    syncJwtSecret: options.platformJwtSecret,
+    db: options.db, syncJwtSecret: options.platformJwtSecret,
   });
   const authenticateRuntime = async ({ runtimeId, bearerToken }: { runtimeId: string; bearerToken: string }) => {
     const machineId = parseVpsRuntimeId(runtimeId);

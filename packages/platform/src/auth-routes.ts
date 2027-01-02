@@ -1,3 +1,5 @@
+import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
+import { registerClientSessions, registration } from './client-session-routes.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -15,7 +17,7 @@ import {
 } from './device-flow.js';
 import {
   issueSyncJwt,
-  isSyncJwtConfigError,
+  isSyncJwtRefusal,
   verifySyncJwt,
   type SyncJwtClaims,
 } from './sync-jwt.js';
@@ -40,6 +42,8 @@ const RATE_LIMIT_MAX = 100;
 const RATE_LIMIT_MAX_KEYS = 10_000;
 
 export interface AuthRoutesConfig {
+  sessionClerkSecret?: string;
+  featureFlags?: ServerFeatureFlags;
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   pilotCohortPolicy?: PilotCohortPolicy;
@@ -214,6 +218,9 @@ function logDeviceApprovalAuthFailure(
 export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   const app = new Hono();
   const rateLimit = createRateLimiter();
+  if (config.sessionClerkSecret) {
+    registerClientSessions(app, config, config.sessionClerkSecret, clientIp, createRateLimiter());
+  }
 
   function captureAuthEvent(
     event: string,
@@ -226,9 +233,19 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     });
   }
 
+  // Device code issuance is anonymous. Check the same local, global switch
+  // again on consumption in case enrollment was paused during approval.
+  const canEnroll = () => resolveRuntimeSwitch(config.featureFlags, {
+    flag: PLATFORM_FEATURE_FLAGS.cliDeviceSessions, whenUnconfigured: false, whenUnknown: false,
+  }, { distinctId: 'platform' });
+
   const flow: DeviceFlow = createDeviceFlow({
     db: config.db,
     verificationBase: config.platformUrl,
+    allowSession: config.sessionClerkSecret ? owner => {
+      assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, owner);
+      return canEnroll();
+    } : undefined,
     expiresInSec: DEVICE_EXPIRES_IN_SEC,
     now: config.now,
     resolveApprovalTarget: async (transactionDb, { clerkUserId, runtimeSlot }) => {
@@ -245,7 +262,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
       return { handle: machine.handle, runtimeSlot: machine.runtimeSlot };
     },
-    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle }) => {
+    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle, session }) => {
       assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, clerkUserId);
       const container = config.ignoreLegacyContainers || runtimeSlot
         ? undefined
@@ -264,6 +281,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
         handle,
         gatewayUrl,
         sessionProvenance: 'clerk-device',
+        ...session?.claims,
         runtimeSlot: runtimeSlot ?? machine?.runtimeSlot,
       });
       // Best-effort display profile; never let it break sign-in.
@@ -298,22 +316,25 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       // Read body to engage bodyLimit and validate the clientId. RFC 8628
       // doesn't require a clientId, but we keep one for usage analytics
       // and to lay the groundwork for per-client policy.
-      let body: { clientId?: unknown; redirectUri?: unknown };
+      let body: { clientId?: unknown; redirectUri?: unknown; renewable?: unknown };
       try {
         body = await c.req.json();
       } catch (err: unknown) {
         console.error(
           '[device/code] JSON parse failed:',
-          err instanceof Error ? err.message : String(err),
+          err instanceof Error ? err.name : typeof err,
         );
         return c.json({ error: 'invalid_request' }, 400);
       }
-      if (typeof body.clientId !== 'string' || body.clientId.length > 256) {
+      if (!body || typeof body.clientId !== 'string' || body.clientId.length > 256) {
         return c.json({ error: 'invalid_client' }, 400);
       }
 
       try {
-        const issued = await flow.createDeviceCode();
+        const client = body.renewable !== undefined && config.sessionClerkSecret && await canEnroll()
+          ? registration.safeParse(body) : null;
+        if (client && !client.success) return c.json({ error: 'invalid_request' }, 400);
+        const issued = await flow.createDeviceCode(client?.data);
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
         if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
@@ -334,7 +355,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
           interval: issued.interval,
         });
       } catch (err) {
-        console.error('[device/code] failed:', err instanceof Error ? err.message : String(err));
+        console.error('[device/code] failed:', err instanceof Error ? err.name : typeof err);
         return c.json({ error: 'server_error' }, 500);
       }
     },
@@ -354,11 +375,11 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       } catch (err: unknown) {
         console.error(
           '[device/token] JSON parse failed:',
-          err instanceof Error ? err.message : String(err),
+          err instanceof Error ? err.name : typeof err,
         );
         return c.json({ error: 'invalid_request' }, 400);
       }
-      if (!body.deviceCode || typeof body.deviceCode !== 'string') {
+      if (!body?.deviceCode || typeof body.deviceCode !== 'string') {
         return c.json({ error: 'invalid_request' }, 400);
       }
 
@@ -373,8 +394,10 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
             captureAuthEvent("cli_device_token_expired");
             return c.json({ error: 'expired_token' }, 410);
           case 'approved':
+            c.header('Cache-Control', 'no-store');
             captureAuthEvent("cli_device_token_issued");
             return c.json({
+              ...result.session,
               accessToken: result.token,
               expiresAt: result.expiresAt,
               userId: result.clerkUserId,
@@ -390,14 +413,14 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
           c.header('Cache-Control', 'no-store');
           return c.json({ error: 'Access unavailable' }, 403);
         }
-        console.error('[device/token] failed:', err instanceof Error ? err.message : String(err));
+        console.error('[device/token] failed:', err instanceof Error ? err.name : typeof err);
         return c.json({ error: 'server_error' }, 500);
       }
     },
   );
 
   // GET /auth/device?user_code=ABCD-EFGH -- public; renders approval HTML.
-  app.get('/auth/device', (c) => {
+  app.get('/auth/device', async (c) => {
     const userCodeRaw = c.req.query('user_code') ?? '';
     const nativeRedirectUri = verifiedNativeRedirectUri(
       config.jwtSecret,
@@ -408,6 +431,17 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     const nativeRedirectSig = nativeRedirectUri ? c.req.query('redirect_sig') ?? null : null;
     if (!userCodeRaw) {
       return c.text('Missing user_code', 400);
+    }
+    let renewable = false;
+    if (config.sessionClerkSecret) {
+      if (!rateLimit.check(clientIp(c))) return c.text('Too many requests', 429);
+      const code = normalizeUserCode(userCodeRaw);
+      if (/^[A-Z]{8}$/.test(code)) {
+        const pending = await config.db.executor.selectFrom('device_codes').select('client_label')
+          .where('user_code', '=', code).where('client_public_key', 'is not', null)
+          .where('expires_at', '>', config.now?.() ?? Date.now()).executeTakeFirst();
+        renewable = Boolean(pending);
+      }
     }
     const csrf = csrfToken();
     const scriptNonce = randomBytes(16).toString('base64');
@@ -428,6 +462,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       scriptNonce,
       nativeRedirectUri,
       nativeRedirectSig,
+      renewable,
     ));
   });
 
@@ -542,9 +577,9 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     const token = auth.slice(7);
     let claims: SyncJwtClaims;
     try {
-      claims = await verifySyncJwt(token, { secret: config.jwtSecret });
+      claims = await verifySyncJwt(token, { db: config.db, secret: config.jwtSecret });
     } catch (err: unknown) {
-      if (isSyncJwtConfigError(err)) {
+      if (!isSyncJwtRefusal(err)) {
         throw err;
       }
       return c.json({ error: 'unauthorized' }, 401);
