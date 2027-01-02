@@ -79,6 +79,13 @@ export async function terminateEmailClerkSessionForMatrixSignOut(
   return terminateKey(db, siteClerkSessionKey(clerkSessionId, secret));
 }
 
+/** Matrix signed this session out itself. Clerk reports that as revoked too, like a session ended from another device. */
+export async function isClerkSessionTerminated(db: PlatformDB, clerkSessionId: string, secret: string): Promise<boolean> {
+  await db.ready;
+  return Boolean(await db.executor.selectFrom('public_site_clerk_session_terminations').select('clerk_session_key')
+    .where('clerk_session_key', '=', siteClerkSessionKey(clerkSessionId, secret)).executeTakeFirst());
+}
+
 async function terminateKey(
   db: PlatformDB, clerkSessionKey: string, siteId?: string, cookieHeader?: string,
 ): Promise<void> {

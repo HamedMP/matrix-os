@@ -10,7 +10,7 @@ import { createPreviewDriveRoutes, type PreviewDriveIntegration } from './previe
 import { createPreviewPairRoutes, type PreviewPairRoutesDeps } from './preview-pair/routes.js';
 import { createAccountDeletionRoutes } from './account-deletion/routes.js';
 import { recordSiteRecipientLifecycle } from './sites/account-lifecycle.js';
-import { terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
+import { isClerkSessionTerminated, terminateEmailClerkSessionForMatrixSignOut } from './sites/email-viewer-sessions.js';
 import type { AccountDeletionRuntime } from './account-deletion/wiring.js';
 import { createGmailOwnerSessionVerifier, registerInternalIntegrationRoutes } from './internal-integration-route-registration.js';
 import { registerGetStartedBotNameRoutes } from './get-started-bot-names.js';
@@ -457,6 +457,14 @@ export function createApp(deps: {
         return recordSiteRecipientLifecycle(db, { ...event, secret: appEnv.ACCOUNT_DELETION_SECRET });
       }
       : undefined,
+    // Only sign-outs Matrix made itself are recorded, so without the secret the two cannot be told apart.
+    onSessionRevoked: appEnv.ACCOUNT_DELETION_SECRET
+      ? async ({ userId, sessionId, at }) => {
+        if (await isClerkSessionTerminated(db, sessionId, appEnv.ACCOUNT_DELETION_SECRET!)) return;
+        await endDeviceAppsOfAccount(db, userId, at);
+      }
+      : undefined,
+    onPasswordChanged: (userId, at) => endDeviceAppsOfAccount(db, userId, at),
     recordSessionTermination: appEnv.ACCOUNT_DELETION_SECRET
       ? sessionId => terminateEmailClerkSessionForMatrixSignOut(db, sessionId,
         appEnv.ACCOUNT_DELETION_SECRET!) : undefined,

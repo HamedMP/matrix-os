@@ -49,6 +49,23 @@ All share the device sign-in's limit of 100 requests a minute per address. Bodie
 - The app names its next renewal token and keeps both until the answer arrives. If the answer got lost, it asks again with the same pair. Any other use of a replaced token ends the sign-in.
 - The identity has no session provenance, so nothing that needs a person in the browser accepts it.
 
+## When the account changes
+
+Somebody who signs out their other devices or changes their password expects this sign-in to end too. Clerk reports both to the existing webhook `POST /webhooks/clerk/users`:
+
+| What the person does | What Clerk sends | Matrix Make's sign-in |
+| --- | --- | --- |
+| Signs out another device in the account, or support does | `session.revoked` | Ends, whichever session said yes |
+| Changes, resets or first sets the password | `user.updated` with a newer `password_last_updated_at` | Ends if it is older than the change |
+| Signs out of Matrix OS on this device | `session.ended`, and `session.revoked` because the platform revokes the session itself | Goes on |
+| Does nothing, and the browser session runs out | Nothing the platform acts on | Goes on, until its 30 days are over |
+
+`session.revoked` alone does not say who ended the session. The platform records every session it signs out itself before it asks Clerk to revoke it (`public_site_clerk_session_terminations`), so a revoked session that is not recorded was ended elsewhere. An approval Matrix Make has not picked up yet is taken back too. A sign-in newer than the event stays, so a late event does no harm.
+
+**What does not end it**: signing out of Matrix OS, a browser session that runs out, a new email address or second factor, and signing out other devices when there are none. Connected apps says what ends it, and ends it directly.
+
+Without `ACCOUNT_DELETION_SECRET` the platform keeps no record of its own sign-outs, so it does not act on `session.revoked`. Without the webhook's signing secret or the account deletion service, none of these events is taken.
+
 ## Failure cases
 
 | Case | Result |
@@ -61,7 +78,7 @@ All share the device sign-in's limit of 100 requests a minute per address. Bodie
 
 ## Acceptance
 
-`tests/platform/device-app-sign-in.test.ts` covers the journey on the real routes and database, every allowed route, refused ones, renewal, sign-out, ending by the person, account end, and the open connection. `tests/gateway/auth.test.ts` covers the check on the computer.
+`tests/platform/device-app-sign-in.test.ts` covers the journey on the real routes and database, every allowed route, refused ones, renewal, sign-out, ending by the person, account end, and the open connection. `tests/platform/device-app-account-safety.test.ts` sends signed, made-up Clerk events through the real webhook. `tests/gateway/auth.test.ts` covers the check on the computer.
 
 ## Not in this change
 

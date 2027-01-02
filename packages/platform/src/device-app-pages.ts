@@ -174,6 +174,7 @@ export function connectedAppsPage(publishableKey: string | null, nonce: string):
   return page('Connected apps | Matrix OS', `
 <h1>Connected apps</h1>
 <p>Apps that reach your Matrix computers and chats. Ending access signs the app out at once.</p>
+<p>Access also ends when you change your password or sign out another device in your account. Signing out of Matrix OS does not end it.</p>
 <div id="sign-in"></div>
 <div id="signed-in" hidden><ul id="apps" class="apps"></ul><p id="none" hidden>No app is signed in.</p></div>
 <p id="status" role="status" aria-live="polite">${publishableKey ? '' : 'Sign-in is unavailable. Refresh and try again.'}</p>`,

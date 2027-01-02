@@ -14,7 +14,9 @@ const Confirm = z.object({ confirm: z.literal(true) }).strict();
 const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:Owner,deleted:z.literal(true)})});
 const UpdatedEvent = z.object({type:z.literal('user.updated'),data:z.object({
   id:Owner,banned:z.boolean().optional(),locked:z.boolean().optional(),deprovisioned:z.boolean().optional(),
+  password_last_updated_at:z.number().int().positive().max(8.64e15).nullish().catch(undefined),
 })});
+const Occurred = z.object({timestamp:z.number().int().positive().max(8.64e15)});
 const CreatedEvent = z.object({type:z.literal('user.created'),data:z.object({id:Owner,
   created_at:z.number().int().positive().max(8.64e15).optional().catch(undefined)})});
 const SessionEvent = z.object({ type:z.enum(['session.ended','session.revoked']),
@@ -34,6 +36,9 @@ export function createAccountDeletionRoutes(options: {
   exportPlatformData?(owner:string): Promise<unknown>;
   registerAppleAuthorization?(owner:string,code:string):Promise<void>;
   recordRecipientLifecycle?(event:{userId:string;state:'active'|'inactive'|'deleted';eventId:string;eventAt:Date}):Promise<void>;
+  /** Before recordSessionTermination, which also records the sessions Matrix signs out itself. */
+  onSessionRevoked?(event:{userId:string;sessionId:string;at:number}):Promise<void>;
+  onPasswordChanged?(userId:string,at:number):Promise<void>;
   recordSessionTermination?(sessionId:string):Promise<void>;
   onUserCreated?(owner:string,now:Date):Promise<void>;
   newRequestsEnabled:boolean;
@@ -124,7 +129,12 @@ export function createAccountDeletionRoutes(options: {
     if (kind.data.type==='session.ended' || kind.data.type==='session.revoked') {
       const session=SessionEvent.safeParse(payload);
       if (!session.success) return c.json({error:'Invalid webhook'},422);
-      try { await options.recordSessionTermination?.(session.data.data.id); return c.json({received:true}); }
+      const occurred=Occurred.safeParse(payload);
+      try {
+        if (session.data.type==='session.revoked') await options.onSessionRevoked?.({userId:session.data.data.user_id,
+          sessionId:session.data.data.id,at:occurred.success?occurred.data.timestamp:Date.now()});
+        await options.recordSessionTermination?.(session.data.data.id); return c.json({received:true});
+      }
       catch(error:unknown) { logEvent('ERROR','clerk.session_webhook_failed',{clerkUserId:session.data.data.user_id,
         errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
     }
@@ -144,7 +154,7 @@ export function createAccountDeletionRoutes(options: {
     const eventId=z.string().min(1).max(255).safeParse(c.req.header('svix-id'));
     const timestamp=z.coerce.number().int().positive().safeParse(c.req.header('svix-timestamp'));
     if (!eventId.success || !timestamp.success) return c.json({error:'Invalid webhook'},422);
-    const occurred=z.object({timestamp:z.number().int().positive().max(8.64e15)}).safeParse(payload);
+    const occurred=Occurred.safeParse(payload);
     const inactive=kind.data.type==='user.updated'
       && (('banned' in event.data.data && event.data.data.banned === true)
         || ('locked' in event.data.data && event.data.data.locked === true)
@@ -155,6 +165,8 @@ export function createAccountDeletionRoutes(options: {
         userId:event.data.data.id,state,eventId:eventId.data,
         eventAt:new Date(occurred.success ? occurred.data.timestamp : timestamp.data*1000),
       });
+      if (event.data.type==='user.updated' && event.data.data.password_last_updated_at)
+        await options.onPasswordChanged?.(event.data.data.id,event.data.data.password_last_updated_at);
       if (kind.data.type==='user.deleted') await service.schedule(event.data.data.id,true);
       return c.json({received:true});
     }

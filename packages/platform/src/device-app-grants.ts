@@ -190,8 +190,15 @@ export function createDeviceAppGrants(config: DeviceAppGrantsConfig) {
   };
 }
 
-/** A closed, locked or banned account keeps no app signed in. */
-export async function endDeviceAppsOfAccount(db: PlatformDB, clerkUserId: string): Promise<void> {
-  await db.ready;
-  await db.executor.deleteFrom('device_app_grants').where('clerk_user_id', '=', clerkUserId).execute();
+/**
+ * Ends every app of an account that was signed in up to `upTo`, with the approvals
+ * no app has picked up yet. An event that arrives late leaves newer sign-ins alone.
+ */
+export async function endDeviceAppsOfAccount(db: PlatformDB, clerkUserId: string, upTo: number = Date.now()): Promise<void> {
+  await db.transaction(async (trx) => {
+    await trx.executor.deleteFrom('device_codes').where('clerk_user_id', '=', clerkUserId)
+      .where('app_client', 'is not', null).where('created_at', '<=', upTo).execute();
+    await trx.executor.deleteFrom('device_app_grants').where('clerk_user_id', '=', clerkUserId)
+      .where('created_at', '<=', upTo).execute();
+  });
 }
