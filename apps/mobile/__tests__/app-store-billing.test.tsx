@@ -18,7 +18,7 @@ jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigationCont
 const mockShowGate = jest.fn();
 jest.mock("@/lib/root-navigation", () => ({ showGateFromRoot: (...args: unknown[]) => mockShowGate(...args) }));
 jest.mock("@clerk/clerk-expo", () => ({
-  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => "clerk-token" }),
+  useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_a", getToken: async () => (require("./app-store-test-world") as typeof import("./app-store-test-world")).sessionToken("user_a") }),
 }));
 jest.mock("@/lib/storage", () => ({ HOSTED_GATEWAY_URL: "https://app.matrix-os.com" }));
 jest.mock("@expo/ui/swift-ui", () => require("./account-menu-test-utils").swiftUiMenuMock());
@@ -50,7 +50,7 @@ jest.mock("@/lib/queries/use-matrix-credit-balance", () => ({
     refetch: () => mockCredit.refetch(),
   }),
 }));
-// The v1 screen's hook (the fallback); this suite covers what status v2 shows.
+// The v1 screen's hook (the fallback); this suite covers what status v3 shows.
 jest.mock("@/lib/queries/use-settings-billing", () => ({
   useSettingsBilling: () => ({
     billing: {
@@ -201,6 +201,39 @@ describe("7.1 Billing for an App Store subscriber (J8)", () => {
     expect(screen.queryByText("Renews")).toBeNull();
   });
 
+  it("says which plan the next renewal moves to, in place of Renews", async () => {
+    ownsPlan("matrix_max");
+    world.account.renewalPlan = "matrix_starter";
+    await show(<BillingSettingsScreen />);
+
+    expect(screen.getByText("Changes to Starter")).toBeTruthy();
+    expect(screen.getByText("15 January 2027")).toBeTruthy();
+    expect(screen.queryByText("Renews")).toBeNull();
+    // Max still runs, at its own price, until then.
+    expect(screen.getByText("Max")).toBeTruthy();
+    expect(screen.getByText("$99.99/month")).toBeTruthy();
+  });
+
+  it("says the plan ends, not that it changes, once renewal is off", async () => {
+    ownsPlan("matrix_max");
+    world.account.renewalPlan = "matrix_starter";
+    world.account.autoRenew = false;
+    await show(<BillingSettingsScreen />);
+
+    expect(screen.getByText("Ends")).toBeTruthy();
+    expect(screen.queryByText(/^Changes to/)).toBeNull();
+  });
+
+  it("still shows the plan on a platform that knows no scheduled change", async () => {
+    ownsPlan("matrix_max");
+    world.account.beforeStatusV3 = true;
+    await show(<BillingSettingsScreen />);
+
+    expect(screen.getByText("Renews")).toBeTruthy();
+    expect(screen.getByLabelText("Manage subscription")).toBeTruthy();
+    expect(screen.getByText("Move to Starter or Builder")).toBeTruthy();
+  });
+
   it("offers only plans sold where the computer runs", async () => {
     ownsPlan("matrix_starter", "region_ash");
     await show(<BillingSettingsScreen />);
@@ -220,7 +253,7 @@ describe("7.1 Billing for an App Store subscriber (J8)", () => {
     expect(Alert.alert).toHaveBeenCalledWith("Purchases restored", "Your App Store purchases are on this account.");
   });
 
-  it("falls back to the plan as the web knows it when status v2 cannot be read", async () => {
+  it("falls back to the plan as the web knows it when status v3 cannot be read", async () => {
     ownsPlan("matrix_starter");
     world.account.statusDown = true;
     await show(<BillingSettingsScreen />);
@@ -276,6 +309,58 @@ describe("7.2 Change plan (J8)", () => {
     expect(Alert.alert).toHaveBeenCalledWith("Plan change scheduled", "You move to Starter on 15 January 2027.");
     expect(screen.queryByTestId("change-plan-sheet")).toBeNull();
     expect(screen.getByText("Max")).toBeTruthy();
+  });
+
+  it("marks the scheduled plan, which can't be bought again, and opens on one that can", async () => {
+    ownsPlan("matrix_max");
+    world.account.renewalPlan = "matrix_starter";
+    await show(<BillingSettingsScreen />);
+    expect(screen.getByText("Move to Builder")).toBeTruthy();
+    await press("Change plan");
+    const sheet = within(screen.getByTestId("change-plan-sheet"));
+
+    expect(options(sheet)).toEqual([
+      ["Starter, scheduled plan, $19.99/month, 2 vCPU · 4 GB RAM · 80 GB disk", false],
+      ["Builder, $49.99/month, 8 vCPU · 16 GB RAM · 320 GB disk", true],
+      ["Max, current plan, $99.99/month, 12 vCPU · 24 GB RAM · 480 GB disk", false],
+    ]);
+    expect(sheet.getByText("Scheduled")).toBeTruthy();
+    // One change waits at a time: picking Builder gives up the move to Starter.
+    expect(sheet.getByText(
+      "Smaller plans start at your next renewal, on 15 January 2027. You keep Max until then. This replaces your move to Starter.",
+    )).toBeTruthy();
+    expect(sheet.getByLabelText("Switch on 15 January 2027").props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+
+    fireEvent.press(sheet.getByLabelText(/^Starter/));
+    expect(sheet.getByText("You move to Starter on 15 January 2027. You keep Max until then.")).toBeTruthy();
+    expect(sheet.getByLabelText("Already scheduled").props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(sheet.queryByText(/Renews automatically/)).toBeNull();
+    await press("Already scheduled");
+    expect(world.platform.intents).toEqual([]);
+  });
+
+  it("says an upgrade gives up the scheduled plan, and where to keep the current one", async () => {
+    ownsPlan("matrix_builder");
+    world.account.computerSize = MAX_COMPUTER;
+    world.account.renewalPlan = "matrix_starter";
+    await show(<BillingSettingsScreen />);
+    await press("Change plan");
+    const sheet = within(screen.getByTestId("change-plan-sheet"));
+
+    expect(sheet.getByText(
+      "Upgrades take effect now. Apple refunds the unused part of Builder. This replaces your move to Starter.",
+    )).toBeTruthy();
+    fireEvent.press(sheet.getByLabelText(/^Builder/));
+    expect(sheet.getByText("You move to Starter on 15 January 2027. To stay on Builder, use Manage subscription.")).toBeTruthy();
+  });
+
+  it("offers no change when the scheduled plan is the only other one", async () => {
+    ownsPlan("matrix_builder");
+    world.account.renewalPlan = "matrix_starter";
+    await show(<BillingSettingsScreen />);
+
+    expect(screen.getByText("Changes to Starter")).toBeTruthy();
+    expect(screen.queryByLabelText("Change plan")).toBeNull();
   });
 
   it("cannot buy the plan the owner already has", async () => {
@@ -527,7 +612,7 @@ describe("other owners on iOS", () => {
     expect(openUrl).not.toHaveBeenCalled();
   });
 
-  it("leaves Android's Billing as it was, asking nothing of status v2", async () => {
+  it("leaves Android's Billing as it was, asking nothing of status v3", async () => {
     jest.replaceProperty(Platform, "OS", "android");
     ownsPlan("matrix_starter");
     await show(<BillingSettingsScreen />);

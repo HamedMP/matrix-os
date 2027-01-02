@@ -1,5 +1,5 @@
 // What the paywall does after a purchase or a Restore (Figma section 6). Pure.
-import type { MatrixBillingStatusV2 } from "@matrix-os/contracts";
+import type { MatrixBillingStatusV3 } from "@matrix-os/contracts";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 
 import type { AppStorePurchaseOutcome } from "./purchase";
@@ -215,7 +215,7 @@ function checkPlan(otherwise: CheckPlanStep["otherwise"]): CheckPlanStep {
  * `access` alone cannot tell: the free-plan fallback grants access whatever
  * the paid plan says.
  */
-export function appStorePlanState(status: MatrixBillingStatusV2 | null): "live" | "payment-paused" | "none" {
+export function appStorePlanState(status: MatrixBillingStatusV3 | null): "live" | "payment-paused" | "none" {
   const entitlement = status?.entitlement;
   if (entitlement?.source !== "app_store") return "none";
   if (entitlement.status === "active" || entitlement.status === "trialing") return "live";
@@ -223,6 +223,6 @@ export function appStorePlanState(status: MatrixBillingStatusV2 | null): "live" 
   return "none";
 }
 
-export function hasLiveAppStorePlan(status: MatrixBillingStatusV2 | null): boolean {
+export function hasLiveAppStorePlan(status: MatrixBillingStatusV3 | null): boolean {
   return appStorePlanState(status) === "live";
 }

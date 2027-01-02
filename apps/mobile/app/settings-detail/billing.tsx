@@ -27,8 +27,8 @@ export default function BillingSettingsScreen() {
 }
 
 /**
- * iOS (spec 2796): billing status v2 names who bills the plan, so App Store
- * owners can manage it here. Until v2 answers, or when it cannot, the plan
+ * iOS (spec 2796): billing status v3 names who bills the plan, so App Store
+ * owners can manage it here. Until v3 answers, or when it cannot, the plan
  * shows as below.
  */
 function AppStoreBillingScreen() {
@@ -49,7 +49,7 @@ function BillingLoading() {
   );
 }
 
-/** The plan as billing status v1 reads it: Android, and iOS without status v2. */
+/** The plan as billing status v1 reads it: Android, and iOS without status v3. */
 function PlanBilling() {
   const { theme } = useUnistyles();
   const { billing, isPending, isError, openPortal, isOpeningPortal } = useSettingsBilling();

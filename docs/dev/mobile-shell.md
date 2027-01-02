@@ -650,7 +650,8 @@ build. Gate any external purchase link on it instead of checking
 iOS sells plans and Matrix AI credit through Apple's In-App Purchase (spec
 `specs/2796-ios-in-app-purchases/`). That code lives in `apps/mobile/lib/app-store/`
 and `apps/mobile/components/purchase/`, runs only where `isAppStoreRuntime()`
-is true, and needs billing status v2 (`entitlementSourceVersion=2`):
+is true, and needs billing status v3 (`entitlementSourceVersion=3`; against a
+platform that refuses it, the app asks for v2 and shows no scheduled plan):
 
 - The journey gate offers plans (6.1) when the platform's `canPurchaseInApp`
   and `appStoreOffer` say so; Settings › Billing manages an App Store plan

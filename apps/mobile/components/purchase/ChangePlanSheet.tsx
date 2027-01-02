@@ -2,11 +2,11 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
-import type { MatrixBillingStatusV2 } from "@matrix-os/contracts";
+import type { MatrixBillingStatusV3 } from "@matrix-os/contracts";
 
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
-import { billingDate, billingPurchaseResult, firstChangeChoice, planLabelOf, type ChangePlanChoice } from "@/lib/app-store/billing";
+import { billingDate, billingPurchaseResult, canChoose, firstChangeChoice, planLabelOf, scheduledPlanOf, type ChangePlanChoice } from "@/lib/app-store/billing";
 import { priceLabel, purchaseDisclosure } from "@/lib/app-store/plans";
 import { purchaseFromAppStore } from "@/lib/app-store/purchase";
 import type { AppStoreSession } from "@/lib/app-store/storekit";
@@ -14,12 +14,13 @@ import { ChoiceCard } from "./ChoiceCard";
 import { PurchaseDisclosure } from "./PurchaseDisclosure";
 import { purchaseOutcomeFor, showPurchaseResult } from "./show-purchase-result";
 
-type Entitlement = NonNullable<MatrixBillingStatusV2["entitlement"]>;
+type Entitlement = NonNullable<MatrixBillingStatusV3["entitlement"]>;
 
 /**
  * 7.2 Change plan: Apple changes the subscription StoreKit holds in place. A
- * larger plan applies now; a smaller one at the next renewal. The computer
- * stays in its region.
+ * larger plan applies now; a smaller one at the next renewal. One change waits
+ * at a time: the scheduled plan is marked and can't be bought again, and
+ * another choice replaces it. The computer stays in its region.
  */
 export function ChangePlanSheet({ visible, choices, entitlement, session, onClose, onChanged }: {
   visible: boolean;
@@ -52,11 +53,14 @@ function ChangePlan({ choices, entitlement, session, onClose, onChanged }: {
   const [sheet] = useState(() => ({}));
   const choice = choices.find((candidate) => candidate.plan.planSlug === picked) ?? null;
   const currentLabel = planLabelOf(entitlement.planSlug);
+  const scheduledSlug = scheduledPlanOf(entitlement);
   const renewal = billingDate(entitlement.appStore?.expiresAt);
+  const note = choice ? changeNote(choice, { currentLabel, scheduledLabel: scheduledSlug && planLabelOf(scheduledSlug), renewal }) : null;
+  const canBuy = choice !== null && canChoose(choice);
 
   async function buy() {
     const regionSlug = entitlement.runtimePlacement?.regionSlug;
-    if (buying || !choice || choice.current || !regionSlug) return;
+    if (buying || !choice || !canChoose(choice) || !regionSlug) return;
     setBuying(true);
     const outcome = await purchaseOutcomeFor(purchaseFromAppStore({ kind: "plan", planSlug: choice.plan.planSlug, regionSlug }, session), sheet);
     setBuying(false);
@@ -78,12 +82,12 @@ function ChangePlan({ choices, entitlement, session, onClose, onChanged }: {
           <ChoiceCard
             key={candidate.plan.planSlug}
             title={candidate.plan.label}
-            tag={candidate.current ? "Current" : undefined}
+            tag={candidate.current ? "Current" : candidate.scheduled ? "Scheduled" : undefined}
             trailing={priceLabel(candidate.plan.displayPrice)}
             detail={candidate.machine}
             accessibilityLabel={[
               candidate.plan.label,
-              candidate.current ? "current plan" : null,
+              candidate.current ? "current plan" : candidate.scheduled ? "scheduled plan" : null,
               priceLabel(candidate.plan.displayPrice),
               candidate.machine,
             ].filter(Boolean).join(", ")}
@@ -93,29 +97,39 @@ function ChangePlan({ choices, entitlement, session, onClose, onChanged }: {
           />
         ))}
       </View>
-      {choice && !choice.current ? <Text style={styles.note}>{changeNote(choice, currentLabel, renewal)}</Text> : null}
+      {note ? <Text style={styles.note}>{note}</Text> : null}
       <Button
         label={buttonLabel(choice, renewal)}
         size="large"
         fullWidth
         loading={buying}
-        disabled={buying || !choice || choice.current}
+        disabled={buying || !canBuy}
         onPress={() => void buy()}
       />
-      {choice && !choice.current ? <PurchaseDisclosure text={purchaseDisclosure(choice.plan.label, choice.plan.displayPrice)} /> : null}
+      {canBuy ? <PurchaseDisclosure text={purchaseDisclosure(choice.plan.label, choice.plan.displayPrice)} /> : null}
     </>
   );
 }
 
-function changeNote(choice: ChangePlanChoice, currentLabel: string, renewal: string | null): string {
-  if (choice.direction === "upgrade") return `Upgrades take effect now. Apple refunds the unused part of ${currentLabel}.`;
-  return renewal
-    ? `Smaller plans start at your next renewal, on ${renewal}. You keep ${currentLabel} until then.`
-    : `Smaller plans start at your next renewal. You keep ${currentLabel} until then.`;
+/** When the picked plan starts and what it does to a change already scheduled; null for the current plan with none. */
+function changeNote(choice: ChangePlanChoice, { currentLabel, scheduledLabel, renewal }: {
+  currentLabel: string;
+  scheduledLabel: string | null;
+  renewal: string | null;
+}): string | null {
+  const keep = `You keep ${currentLabel} until then.`;
+  const scheduled = scheduledLabel && (renewal ? `You move to ${scheduledLabel} on ${renewal}.` : `You move to ${scheduledLabel} at your next renewal.`);
+  // Only Apple's sheet takes a scheduled change back: the plan the owner has can't be bought again.
+  if (choice.current) return scheduled && `${scheduled} To stay on ${currentLabel}, use Manage subscription.`;
+  if (choice.scheduled) return `${scheduled} ${keep}`;
+  const replaces = scheduledLabel ? ` This replaces your move to ${scheduledLabel}.` : "";
+  if (choice.direction === "upgrade") return `Upgrades take effect now. Apple refunds the unused part of ${currentLabel}.${replaces}`;
+  return `Smaller plans start at your next renewal${renewal ? `, on ${renewal}` : ""}. ${keep}${replaces}`;
 }
 
 function buttonLabel(choice: ChangePlanChoice | null, renewal: string | null): string {
   if (!choice || choice.current) return "Current plan";
+  if (choice.scheduled) return "Already scheduled";
   if (choice.direction === "upgrade") return `Upgrade for ${priceLabel(choice.plan.displayPrice)}`;
   return renewal ? `Switch on ${renewal}` : "Switch at next renewal";
 }

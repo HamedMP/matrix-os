@@ -4,7 +4,7 @@ const mockOpenPortal = jest.fn();
 jest.mock("@/lib/queries/use-settings-billing", () => ({
   useSettingsBilling: () => mockUseSettingsBilling(),
 }));
-// Without billing status v2, iOS shows the plan as v1 reads it; App Store owners are in app-store-billing.test.tsx.
+// Without billing status v3, iOS shows the plan as v1 reads it; App Store owners are in app-store-billing.test.tsx.
 jest.mock("@/lib/queries/use-app-store-billing", () => ({
   useAppStoreBilling: () => ({ status: null, isPending: false }),
 }));

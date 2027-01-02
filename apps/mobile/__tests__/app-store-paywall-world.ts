@@ -10,7 +10,7 @@ import {
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 
-import { createAppStoreWorld } from "./app-store-test-world";
+import { createAppStoreWorld, sessionToken } from "./app-store-test-world";
 
 type PlanRegions = Record<MatrixHostedBillingPlanSlug, Array<{ regionSlug: MatrixHostedBillingRegionSlug; vcpus: number; memoryGb: number; diskGb: number }>>;
 
@@ -69,6 +69,10 @@ export class FakeMatrixAccount {
    * sheet. Apple leaves it on for a plan that ended because a payment failed.
    */
   autoRenew = true;
+  /** The plan the next renewal moves to, once Apple told the platform (status v3). */
+  renewalPlan: MatrixHostedBillingPlanSlug | null = null;
+  /** A platform from before status v3, which refuses to be asked for it. */
+  beforeStatusV3 = false;
   /**
    * The size of the computer as it runs, when it differs from the plan's in
    * its region: a plan change does not resize it. `unknown` for a machine the
@@ -134,7 +138,7 @@ export class FakeMatrixAccount {
     };
   }
 
-  /** The entitlement billing status v2 names: the App Store plan, a plan billed on the web, or a free computer. */
+  /** The entitlement billing status v3 names: the App Store plan, a plan billed on the web, or a free computer. */
   entitlement() {
     const common = {
       maxRuntimeSlots: 1,
@@ -232,10 +236,13 @@ export class FakeMatrixAccount {
     return machine ? { vcpus: machine.vcpus, memoryGb: machine.memoryGb, diskGb: machine.diskGb } : null;
   }
 
-  status(canPurchaseInApp: boolean) {
+  status(canPurchaseInApp: boolean, version: string | null) {
     const paid = this.livePlan !== null || (this.webPlan !== null && this.webPlanStatus === "active") || this.grantedPlan !== null;
+    const entitlement = this.entitlement();
     return {
-      entitlement: this.entitlement(),
+      entitlement: version === "3" && entitlement?.appStore
+        ? { ...entitlement, appStore: { ...entitlement.appStore, renewalPlanSlug: this.renewalPlan } }
+        : entitlement,
       // An owner who can take the free plan has access whatever their paid plan says (billing-status-route.ts).
       access: paid || this.free === "eligible"
         ? { runtimeProxyAllowed: true, reason: "active" }
@@ -262,6 +269,8 @@ export class FakeMatrixAccount {
 export function createPaywallWorld() {
   const world = createAppStoreWorld();
   const account = new FakeMatrixAccount();
+  /** Other Matrix accounts by user ID; billing status answers for the one the session token names. */
+  const otherAccounts = new Map<string, FakeMatrixAccount>();
   const platformFetch = world.platform.fetch;
 
   world.fetchMock.mockImplementation(async (input, init) => {
@@ -277,12 +286,18 @@ export function createPaywallWorld() {
         account.starts.push(account.livePlan ? "paid" : "free");
         account.building = true;
         return json(202, { status: "provisioning" });
-      case "/billing/status":
-        account.statusChecks += 1;
+      case "/billing/status": {
+        const authorization = new Headers(init?.headers).get("Authorization");
+        const asked = [...otherAccounts].find(([userId]) => authorization === `Bearer ${sessionToken(userId)}`)?.[1] ?? account;
+        asked.statusChecks += 1;
         world.platform.statusQueries.push(url.searchParams);
-        if (account.statusHeld) await account.statusHeld;
-        if (account.statusDown) return json(503, { error: "Billing unavailable", code: "billing_unavailable" });
-        return json(200, account.status(world.platform.canPurchaseInApp));
+        if (asked.statusHeld) await asked.statusHeld;
+        if (asked.statusDown) return json(503, { error: "Billing unavailable", code: "billing_unavailable" });
+        if (asked.beforeStatusV3 && url.searchParams.get("entitlementSourceVersion") === "3") {
+          return json(400, { error: "Invalid billing status request", code: "invalid_request" });
+        }
+        return json(200, asked.status(world.platform.canPurchaseInApp, url.searchParams.get("entitlementSourceVersion")));
+      }
       case "/billing/app-store/region":
         account.regionChoices.push(String(body.regionSlug));
         if (account.regionHeld) await account.regionHeld;
@@ -313,7 +328,14 @@ export function createPaywallWorld() {
     }
   });
 
-  return { ...world, account };
+  /** Adds another account, signed in once the screen's session token names it. */
+  function addAccount(userId: string): FakeMatrixAccount {
+    const added = new FakeMatrixAccount();
+    otherAccounts.set(userId, added);
+    return added;
+  }
+
+  return { ...world, account, addAccount };
 }
 
 export type PaywallWorld = ReturnType<typeof createPaywallWorld>;

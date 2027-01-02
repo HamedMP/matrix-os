@@ -135,8 +135,8 @@ describe("J1: paid plans from 3.1 Set up your free computer", () => {
     expect(screen.getByRole("link", { name: "Terms of Use" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Privacy Policy" })).toBeTruthy();
     expect(screen.getByLabelText("Restore purchases")).toBeTruthy();
-    // Status v2 is what tells the app it may sell.
-    expect(world.platform.statusQueries.at(-1)?.get("entitlementSourceVersion")).toBe("2");
+    // Status v3 is what tells the app it may sell.
+    expect(world.platform.statusQueries.at(-1)?.get("entitlementSourceVersion")).toBe("3");
   });
 
   it("never shows the free set-up while a new plan's billing status is on its way", async () => {
