@@ -66,6 +66,8 @@ Somebody who signs out their other devices or changes their password expects thi
 
 Without `ACCOUNT_DELETION_SECRET` the platform keeps no record of its own sign-outs, so it does not act on `session.revoked`. Without the webhook's signing secret or the account deletion service, none of these events is taken.
 
+**Before a release**, somebody with access to Clerk checks that the endpoint `/webhooks/clerk/users` has `session.revoked` and `user.updated` switched on, and with a test account that a password change arrives with `password_last_updated_at`. The field is in Clerk's SDK types; no real event was looked at for this change. Until then, Connected apps is the only way that is sure to work, and the sentence there about passwords and other devices must not go out.
+
 ## Failure cases
 
 | Case | Result |
