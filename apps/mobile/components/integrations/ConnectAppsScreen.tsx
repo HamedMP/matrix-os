@@ -10,7 +10,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import { useFocusEffect, useRouter } from "expo-router";
 
-import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
+import { hasCompletedIntegrationConnection, isCompletedIntegrationAttempt, isGoogleWorkspaceAuthorizeUrl, type IntegrationConnectionSnapshot } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_MESSAGE, FIGMA_DISCONNECT_REQUIRED, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
@@ -24,6 +24,7 @@ import { noteConnectAppsSignIn, type ConnectAppsOrigin } from "@/lib/connect-app
 import { useComputerIntegrations } from "@/lib/queries/use-computer-integrations";
 import type { IntegrationService } from "@/lib/requests";
 import { usePullToRefresh } from "@/lib/use-pull-to-refresh";
+import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 
 interface ConnectAppsScreenProps {
   /** Settings' header names the screen there; the Apps tab has none, so the screen carries its own heading. */
@@ -44,6 +45,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     gmailConnectionOptions,
     readConnectionAttempt,
     syncConnections,
+    refreshConnectedInventory,
     connectingServiceId: startingServiceId,
     refresh,
   } = useComputerIntegrations();
@@ -53,6 +55,8 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
   const previousConnections = useRef<IntegrationConnectionSnapshot[]>([]);
   const syncConnectionsRef = useRef(syncConnections);
   const syncServiceRef = useRef<string | null>(null);
+  const refreshConnectedInventoryRef = useRef(refreshConnectedInventory);
+  const workspaceConsent = useRef(false);
   const syncInFlight = useRef(false);
   const connectInFlight = useRef(false);
   const [gmailChoice, setGmailChoice] = useState<GmailChoiceState | null>(null);
@@ -65,17 +69,19 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     receiptReader.current = readConnectionAttempt;
     refreshRef.current = refresh;
     connectedRef.current = connected;
-  }, [readConnectionAttempt, refresh, connected]);
+    syncConnectionsRef.current = syncConnections;
+    refreshConnectedInventoryRef.current = refreshConnectedInventory;
+  }, [readConnectionAttempt, refresh, connected, syncConnections, refreshConnectedInventory]);
   useEffect(() => {
     gmailAttempt.current += 1;
     receiptId.current = null;
+    workspaceConsent.current = false;
     connectInFlight.current = false;
     setGmailChoice(null);
     setConnectingServiceId(null);
     return () => { gmailAttempt.current += 1; };
   }, [connectionContextKey]);
   useEffect(() => { syncServiceRef.current = connectingServiceId; }, [connectingServiceId]);
-  syncConnectionsRef.current = syncConnections;
   const servicesById = new Map(available.map((service) => [service.id, service]));
   const connectedLabel = isPending
     ? "Loading connected accounts…"
@@ -89,16 +95,19 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     previousConnections.current = connected.map(connection => ({ ...connection }));
     try {
       receiptId.current = null;
+      workspaceConsent.current = false;
       const url = await (service.id === "gmail" ? startConnection(service.id, { ...(connectionMethod ? { connectionMethod } : {}),
         onAttempt: id => { if (gmailAttempt.current === attempt) receiptId.current = id; },
       }) : startConnection(service.id));
       if (gmailAttempt.current !== attempt) return;
+      workspaceConsent.current = isGoogleWorkspaceAuthorizeUrl(url, service.id, HOSTED_GATEWAY_URL);
       setConnectingServiceId(service.id);
       noteConnectAppsSignIn(openedFrom);
       await Linking.openURL(url);
     } catch (error: unknown) {
       console.warn("[integrations] Connection unavailable:", error instanceof Error ? error.name : "UnknownError");
       if (gmailAttempt.current !== attempt) return;
+      workspaceConsent.current = false;
       setConnectingServiceId(null);
       setConnectionError(error instanceof FigmaConnectionError && error.code === FIGMA_DISCONNECT_REQUIRED
         ? FIGMA_DISCONNECT_MESSAGE : "Could not start connection. Try again.");
@@ -137,7 +146,8 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
 
   useFocusEffect(
     useCallback(() => {
-      void Promise.resolve().then(() => syncConnectionsRef.current(syncServiceRef.current ?? undefined)).catch((error: unknown) => {
+      void Promise.resolve().then(() => workspaceConsent.current
+        ? refreshConnectedInventoryRef.current() : syncConnectionsRef.current(syncServiceRef.current ?? undefined)).catch((error: unknown) => {
         // Best-effort reconciliation also covers a remount caused by the deep link.
         console.warn("[mobile] integrations focus sync failed", error instanceof Error ? error.name : "unknown");
       });
@@ -149,7 +159,10 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     const connectedAfterStart = hasCompletedIntegrationConnection(
       previousConnections.current, connectingServiceId, connected,
     );
-    if (connectedAfterStart) setConnectingServiceId(null);
+    if (connectedAfterStart) {
+      workspaceConsent.current = false;
+      setConnectingServiceId(null);
+    }
   }, [connected, connectingServiceId]);
 
   useEffect(() => {
@@ -170,7 +183,8 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
             await refreshRef.current();
             if (!cancelled && gmailAttempt.current === attempt && isCompletedIntegrationAttempt(receipt, connectingServiceId, connectedRef.current)) setConnectingServiceId(null);
           }
-        } else await syncConnectionsRef.current(connectingServiceId);
+        } else if (workspaceConsent.current) await refreshConnectedInventoryRef.current();
+        else await syncConnectionsRef.current(connectingServiceId);
       } catch (error: unknown) {
         // The next poll retries; a delayed provider account is expected during OAuth.
         console.warn("[mobile] integrations poll sync failed", error instanceof Error ? error.name : "unknown");
@@ -193,6 +207,7 @@ export function ConnectAppsScreen({ openedFrom }: ConnectAppsScreenProps) {
     const timeout = setTimeout(() => {
       if (cancelled || gmailAttempt.current !== attempt) return;
       if (receiptId.current) setConnectionError("Could not confirm connection. Try connecting again.");
+      workspaceConsent.current = false;
       setConnectingServiceId(null);
     }, 120_000);
     schedulePoll();

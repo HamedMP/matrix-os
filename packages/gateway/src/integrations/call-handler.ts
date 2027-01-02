@@ -12,6 +12,8 @@ import type { IntegrationBroadcast, IntegrationRoutesOpts } from "./routes.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { selectIntegrationActionTransport, type IntegrationActionTransports } from "./action-transport.js";
 import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNECT, type LegacyGmailRetirement } from "./legacy-gmail-retirement.js";
+import { filterRetiredWorkspaceConnections, retiredWorkspaceServices, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
+import { isGoogleWorkspaceService, isWorkspaceAccountId } from "./google-workspace/types.js";
 
 const CallBodySchema = z.object({
   service: z.string().min(1),
@@ -20,7 +22,7 @@ const CallBodySchema = z.object({
   connectionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
 });
-export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker">, IntegrationActionTransports, LegacyGmailRetirement {
+export interface IntegrationCallHandlerDependencies extends Pick<IntegrationRoutesOpts, "db" | "mcpPresetBroker" | "googleWorkspace">, IntegrationActionTransports, LegacyGmailRetirement {
   googleCollection?: GoogleCollectionAdmission;
   requireUser(c: Context): Promise<string | null>;
   getOrCreateExternalId(uid: string): Promise<string>;
@@ -140,7 +142,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (!pipedream && service !== "gmail") return c.json({ error: "Integration service unavailable" }, 503);
+    if (!pipedream && service !== "gmail" && !isGoogleWorkspaceService(service)) return c.json({ error: "Integration service unavailable" }, 503);
 
     // Find the user's active connection for this service. On cache miss
     // (no row in local DB), pull the authoritative list from Pipedream and
@@ -149,10 +151,12 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     // Pipedream but the webhook never reaches the gateway. Without this
     // retry, the agent saw "not connected" forever and looped on new connect
     // links.
-    const listConnections = () => service === "gmail" && label && !connectionId
+    const listConnections = () => label && !connectionId && RECONNECT_SERVICES.includes(service)
       ? db.listConnectedServices(uid, { includeExpiredFor: [service] }) : db.listConnectedServices(uid);
     const connections = await listConnections();
-    let selection = resolveIntegrationConnection(connections, service, label);
+    const workspace = await filterRetiredWorkspaceConnections(deps.googleWorkspace, uid, service, connections, label, connectionId);
+    if (workspace.reconnect) return c.json(WORKSPACE_RECONNECT, 409);
+    let selection = resolveIntegrationConnection(workspace.rows, service, label);
     if (selection.kind === "ambiguous") return c.json({ error: AMBIGUOUS_CONNECTION_ERROR }, 409);
     let connection = selection.kind === "found" ? selection.connection : undefined;
     // A bot's saved grant names a specific row. Never sync/reselect a missing
@@ -160,15 +164,17 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     if (connectionId && connection?.id !== connectionId) return c.json({ error: "Action not permitted" }, 403);
 
     const retiredGmail = service === "gmail" && (!connection || isLegacyGmailConnection(connection)) && await deps.isLegacyGmailRetired?.(uid);
-    if (!connection && pipedream && !retiredGmail) {
+    if (!connection && pipedream && !retiredGmail && !workspace.retired) {
       try {
         const skipLegacyGmail = service === "gmail" ? retiredGmail : await deps.isLegacyGmailRetired?.(uid);
         const extId = await getOrCreateExternalId(uid);
         const pdAccounts = await pipedream.listAccounts(extId);
         const existingPdIds = new Set(connections.map((s) => s.pipedream_account_id));
+        const retired = await retiredWorkspaceServices(deps.googleWorkspace, uid);
         const newAccounts = pdAccounts.flatMap(acc => {
           const matchedService = getServiceByPipedreamApp(acc.app);
           return !existingPdIds.has(acc.id) && matchedService && !(skipLegacyGmail && matchedService.id === "gmail")
+            && !retired.includes(matchedService.id)
             ? [{ ...acc, serviceId: matchedService.id }] : [];
         });
         if (newAccounts.length > 0) {
@@ -211,7 +217,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       }
     }
 
-    if (connection?.status === "expired") return c.json({ error: "Reconnect this account in Matrix to continue." }, 409);
+    if (connection?.status === "expired") return c.json(WORKSPACE_RECONNECT, 409);
     if (!connection) {
       if (label) {
         const available = connections
@@ -232,6 +238,13 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
     }
 
     if (retiredGmail && isLegacyGmailConnection(connection)) return c.json(LEGACY_GMAIL_RECONNECT, 409);
+    if (isWorkspaceAccountId(connection.pipedream_account_id)) {
+      if (!deps.googleWorkspace) return c.json({ error: "Integration service unavailable" }, 503);
+      try {
+        const { data, summary } = await deps.googleWorkspace.execute(uid, connection, { actionId: action, params, signal: c.req.raw.signal });
+        return await integrationActionSuccess(c, { db, connectionId: connection.id, service, action, data, summary, risk: actionDef.risk });
+      } catch (error: unknown) { return integrationActionFailure(c, error, service, action); }
+    }
     const transport = selectIntegrationActionTransport(deps, connection);
     if (!transport) return c.json({ error: "Integration service unavailable" }, 503);
     const externalId = isNativeGmailConnection(connection)

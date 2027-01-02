@@ -8,6 +8,7 @@ import { createBoundedPipedreamGet } from "./pipedream-bounded-get.js";
 import { createBoundedPipedreamLabels } from "./pipedream-bounded-labels.js";
 import { createDriveContentReader } from "./drive-content.js";
 import { createReadCoalescer, proxyReadKey } from "./read-coalescer.js";
+import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
 export interface PipedreamConfig {
   clientId: string;
@@ -126,7 +127,7 @@ const executionOptions = (seconds: number, parentSignal?: AbortSignal) => ({ tim
 
 /** Native Gmail account markers must never enter the paid legacy transport, even during rollback. */
 function assertLegacyAccountId(accountId: unknown): void {
-  if (typeof accountId === "string" && accountId.startsWith("gmail_")) throw new Error("Integration unavailable");
+  if (typeof accountId === "string" && (accountId.startsWith("gmail_") || isWorkspaceAccountId(accountId))) throw new Error("Integration unavailable");
 }
 function assertLegacyInput(input: unknown): void {
   if (typeof input === "object" && input !== null && "accountId" in input) assertLegacyAccountId(input.accountId);

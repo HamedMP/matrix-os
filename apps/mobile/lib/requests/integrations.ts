@@ -1,4 +1,4 @@
-import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { isGoogleWorkspaceAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
@@ -73,7 +73,7 @@ const ConnectIntegrationResponseSchema = z.object({
   url: z.string().max(4096).url(),
   service: z.string().regex(SERVICE_ID),
   attemptId: z.uuid().optional(),
-});
+}).refine(({ url, service }) => isTrustedConnectUrl(url, service));
 
 function isTrustedConnectUrl(value: string, serviceId: string): boolean {
   try {
@@ -85,7 +85,8 @@ function isTrustedConnectUrl(value: string, serviceId: string): boolean {
     }
     if (serviceId === "figma") return url.origin === "https://www.figma.com" && url.pathname === "/oauth";
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
-    return url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
+    if (isGoogleWorkspaceAuthorizeUrl(value, serviceId, HOSTED_GATEWAY_URL)) return true;
+    return serviceId === "gmail" && url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1
       && /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get("state") ?? "");
   } catch {
@@ -207,6 +208,7 @@ export async function createIntegrationConnectUrl(
       response.service === serviceId && isTrustedConnectUrl(response.url, serviceId)).parse(data);
   });
   if (response === FIGMA_DISCONNECT_REQUIRED) throw new FigmaConnectionError(FIGMA_DISCONNECT_REQUIRED);
+  if (response.service !== serviceId) throw new Error(INTEGRATION_CONNECT_ERROR);
   if (response.attemptId) options.onAttempt?.(response.attemptId);
   return response.url;
 }
