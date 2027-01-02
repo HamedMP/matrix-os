@@ -1,5 +1,6 @@
 import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import { NativeGmailHistoryExpiredError } from "./native-gmail/request.js";
+import { OutlookError } from "./outlook/http.js";
 import type { Context } from "hono";
 import type { PlatformDb } from "../platform-db.js";
 import { IntegrationActionNotImplementedError } from "./action-execution.js";
@@ -91,6 +92,14 @@ export function integrationActionFailure(c: Context, err: unknown, service: stri
   if (err instanceof GoogleCollectionRefusedError) return c.json({ error: "Integration service unavailable" }, 503);
   if (err instanceof NativeGmailHistoryExpiredError) {
     return c.json({ error: "Mailbox history expired. Run a bounded resync before continuing.", code: err.code, resync_required: true }, 409);
+  }
+  if (err instanceof OutlookError) {
+    if (err.code === "throttled") {
+      const retry = err.retryAfter ?? 60;
+      return c.json({ error: err.message, retry_after: retry }, { status: 429, headers: { "Retry-After": String(retry) } });
+    }
+    const status = err.code === "unavailable" ? 503 : 409;
+    return c.json({ error: err.message, code: err.code }, status);
   }
   if (err instanceof DriveContentError) {
     const messages = {
