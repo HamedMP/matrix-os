@@ -237,6 +237,18 @@ export const MatrixAppStoreEntitlementSchema = z.strictObject({
 });
 
 /**
+ * Status v3 adds the scheduled plan change. It has its own version because
+ * installed apps parse the v2 shape strictly.
+ */
+export const MatrixAppStoreEntitlementV3Schema = MatrixAppStoreEntitlementSchema.extend({
+  /**
+   * The plan the next renewal moves to (Apple applies a smaller plan then).
+   * Null when the plan renews as it is, or renewal is off.
+   */
+  renewalPlanSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS).nullable().default(null),
+});
+
+/**
  * What the platform sells in the app right now (status v2, only when
  * `canPurchaseInApp`). Plans and their machine sizes come from the server's
  * catalog, so a plan that stops being sold disappears without an app update.
@@ -261,4 +273,5 @@ export const MatrixAppStoreOfferSchema = z.strictObject({
 });
 
 export type MatrixAppStoreEntitlement = z.infer<typeof MatrixAppStoreEntitlementSchema>;
+export type MatrixAppStoreEntitlementV3 = z.infer<typeof MatrixAppStoreEntitlementV3Schema>;
 export type MatrixAppStoreOffer = z.infer<typeof MatrixAppStoreOfferSchema>;

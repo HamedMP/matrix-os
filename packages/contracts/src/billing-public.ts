@@ -6,7 +6,7 @@ import {
   type MatrixHostedBillingPlanSlug,
 } from "#billing-catalog";
 import { IsoTimestampSchema } from "#contract-primitives";
-import { MatrixAppStoreEntitlementSchema, MatrixAppStoreOfferSchema } from "#app-store-catalog";
+import { MatrixAppStoreEntitlementSchema, MatrixAppStoreEntitlementV3Schema, MatrixAppStoreOfferSchema } from "#app-store-catalog";
 
 export const MatrixBillingPublicEntitlementSchema = z.object({
   source: z.enum(["stripe", "override", "free"]),
@@ -138,8 +138,21 @@ export const MatrixBillingStatusV2Schema = MatrixBillingStatusSchema.extend({
   appStoreOffer: MatrixAppStoreOfferSchema.nullable(),
 }).strict();
 
+/**
+ * Status v3 (`entitlementSourceVersion=3`): v2 plus `appStore.renewalPlanSlug`.
+ * It also reads a v2 body, with no scheduled plan.
+ */
+export const MatrixBillingPublicEntitlementV3Schema = MatrixBillingPublicEntitlementV2Schema.extend({
+  appStore: MatrixAppStoreEntitlementV3Schema.nullable().default(null),
+}).strict();
+
+export const MatrixBillingStatusV3Schema = MatrixBillingStatusV2Schema.extend({
+  entitlement: MatrixBillingPublicEntitlementV3Schema.nullable(),
+}).strict();
+
 export type MatrixBillingPublicEntitlement = z.infer<typeof MatrixBillingPublicEntitlementSchema>;
 export type MatrixBillingPublicEntitlementV2 = z.infer<typeof MatrixBillingPublicEntitlementV2Schema>;
 export type MatrixBillingStatusV2 = z.infer<typeof MatrixBillingStatusV2Schema>;
+export type MatrixBillingStatusV3 = z.infer<typeof MatrixBillingStatusV3Schema>;
 export type MatrixBillingStatus = z.infer<typeof MatrixBillingStatusSchema>;
 export type MatrixBillingActiveCheckout = z.infer<typeof MatrixBillingActiveCheckoutSchema>;

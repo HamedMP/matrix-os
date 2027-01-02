@@ -114,7 +114,9 @@ async function markIntentFulfilled(trx: PlatformDB, input: {
  *   access (expiry, grace, billing retry, refund and its reversal).
  *
  * The plan follows the latest transaction (an upgrade applies at once), and a
- * downgrade waits in `renewal_product_id`.
+ * downgrade waits in `renewal_product_id`. A newer transaction the app posts
+ * uses up that wait (an upgrade replaces it, a renewal applied it), so it is
+ * cleared until Apple names the next plan again.
  */
 export async function storeAppStoreSubscription(trx: PlatformDB, input: {
   clerkUserId: string;
@@ -166,8 +168,8 @@ export async function storeAppStoreSubscription(trx: PlatformDB, input: {
       : eb.ref('excluded.grace_expires_at'),
     ...(renewalKnown ? {
       auto_renew: eb.ref('excluded.auto_renew'),
-      renewal_product_id: eb.ref('excluded.renewal_product_id'),
     } : {}),
+    renewal_product_id: eb.ref('excluded.renewal_product_id'),
     environment: eb.ref('excluded.environment'),
     region_slug: sql<string | null>`coalesce(app_store_subscriptions.region_slug, excluded.region_slug)`,
     last_signed_at: sql<Date>`greatest(app_store_subscriptions.last_signed_at, excluded.last_signed_at)`,

@@ -24,7 +24,7 @@ import { parseVersionedBillingStatus, type AppStoreStatusOptions } from './app-s
 const BillingStatusQuerySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
   trialOfferVersion: z.enum(['1', '2']).optional(),
-  entitlementSourceVersion: z.enum(['2']).optional(), // spec 2796: v2 clients can parse `app_store`
+  entitlementSourceVersion: z.enum(['2', '3']).optional(), // spec 2796: v2 clients can parse `app_store`, v3 its next plan
 }).strict();
 const BILLING_UNAVAILABLE_RESPONSE = { error: 'Billing unavailable', code: 'billing_unavailable' } as const;
 

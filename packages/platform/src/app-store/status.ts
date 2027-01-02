@@ -2,7 +2,9 @@ import {
   MatrixAppStorePlanProductIdSchema,
   MatrixBillingStatusSchema,
   MatrixBillingStatusV2Schema,
-  type MatrixAppStoreEntitlement,
+  MatrixBillingStatusV3Schema,
+  resolveMatrixAppStoreProduct,
+  type MatrixAppStoreEntitlementV3,
   type MatrixAppStoreOffer,
   type MatrixBillingPublicEntitlementV2,
 } from '@matrix-os/contracts';
@@ -11,6 +13,7 @@ import type { PlatformDB } from '../db.js';
 import { errorNameOf, logEvent } from '../structured-log.js';
 import { projectLegacyEntitlementSource } from './entitlement-source.js';
 import { appStoreCreditPacksForSale, appStoreMachineSize, appStorePlansForSale } from './plans-for-sale.js';
+import type { AppStoreSubscriptionStatus } from './tables.js';
 
 /** What `/billing/status` needs from the App Store integration (spec 2796). */
 export interface AppStoreStatusOptions {
@@ -27,7 +30,7 @@ export interface AppStoreStatusOptions {
 }
 
 export interface AppStoreStatusFields {
-  appStore: MatrixAppStoreEntitlement | null;
+  appStore: MatrixAppStoreEntitlementV3 | null;
   canPurchaseInApp: boolean;
   appStoreOffer: MatrixAppStoreOffer | null;
 }
@@ -46,13 +49,14 @@ interface AppStoreStatusInput {
 /**
  * Validates a `/billing/status` body for the version the client asked for.
  * Released builds (no `entitlementSourceVersion`) get the legacy shape, where
- * an App Store plan reads as support-managed. v2 adds the App Store fields.
+ * an App Store plan reads as support-managed. v2 adds the App Store fields,
+ * and v3 the plan the next renewal moves to, which installed v2 apps would refuse.
  */
 export async function parseVersionedBillingStatus(
-  input: AppStoreStatusInput & { version: '2' | undefined },
+  input: AppStoreStatusInput & { version: '2' | '3' | undefined },
   body: { entitlement: Omit<MatrixBillingPublicEntitlementV2, 'appStore'> | null } & Record<string, unknown>,
 ) {
-  if (input.version !== '2') {
+  if (!input.version) {
     return MatrixBillingStatusSchema.safeParse({
       ...body,
       entitlement: body.entitlement ? projectLegacyEntitlementSource(body.entitlement) : null,
@@ -60,14 +64,21 @@ export async function parseVersionedBillingStatus(
   }
   const { appStore, ...fields } = await resolveAppStoreStatusFields(input);
   const entitlement = body.entitlement;
-  return MatrixBillingStatusV2Schema.safeParse({
+  const answer = (appStoreBlock: object | null) => ({
     ...body,
     // The Stripe portal answers billed_by_app_store for an App Store subscriber.
     entitlement: entitlement
-      ? { ...entitlement, portalAvailable: entitlement.portalAvailable && entitlement.source !== 'app_store', appStore }
+      ? { ...entitlement, portalAvailable: entitlement.portalAvailable && entitlement.source !== 'app_store', appStore: appStoreBlock }
       : null,
     ...fields,
   });
+  return input.version === '3'
+    ? MatrixBillingStatusV3Schema.safeParse(answer(appStore))
+    : MatrixBillingStatusV2Schema.safeParse(answer(appStore && withoutRenewalPlan(appStore)));
+}
+
+function withoutRenewalPlan({ renewalPlanSlug: _renewalPlanSlug, ...released }: MatrixAppStoreEntitlementV3) {
+  return released;
 }
 
 /** A rollout flag decides new purchases only: a failed lookup hides what it sells, never the status. */
@@ -85,7 +96,7 @@ async function rolloutFlagIsOn(
   }
 }
 
-/** The App Store fields of a v2 status response. */
+/** The App Store fields of a v2 or v3 status response. */
 export async function resolveAppStoreStatusFields(input: AppStoreStatusInput): Promise<AppStoreStatusFields> {
   const appStore = await readAppStoreEntitlement(input, input.runtimeServerType);
   const canPurchaseInApp = await rolloutFlagIsOn(
@@ -110,12 +121,12 @@ export async function resolveAppStoreStatusFields(input: AppStoreStatusInput): P
 async function readAppStoreEntitlement(
   { db, entitlement, now, runtimeCatalog }: AppStoreStatusInput,
   runtimeServerType: string | null | undefined,
-): Promise<MatrixAppStoreEntitlement | null> {
+): Promise<MatrixAppStoreEntitlementV3 | null> {
   if (entitlement?.source !== 'app_store' || !entitlement.appStoreOriginalTransactionId) return null;
   await db.ready;
   const row = await db.executor
     .selectFrom('app_store_subscriptions')
-    .select(['product_id', 'auto_renew', 'expires_at'])
+    .select(['product_id', 'renewal_product_id', 'status', 'auto_renew', 'expires_at'])
     .where('original_transaction_id', '=', entitlement.appStoreOriginalTransactionId)
     .where('clerk_user_id', '=', entitlement.clerkUserId)
     .executeTakeFirst();
@@ -130,5 +141,16 @@ async function readAppStoreEntitlement(
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
     inGracePeriod: getRuntimeAccessDecision(entitlement, now).reason === 'grace_period',
     machine: appStoreMachineSize(runtimeCatalog, runtimeServerType),
+    renewalPlanSlug: renewalPlanSlugOf(row),
   };
+}
+
+/** The other plan Apple charges for at the next renewal; null when the plan stays, or nothing renews. */
+function renewalPlanSlugOf(row: {
+  product_id: string; renewal_product_id: string | null; status: AppStoreSubscriptionStatus; auto_renew: boolean;
+}): MatrixAppStoreEntitlementV3['renewalPlanSlug'] {
+  const renews = row.auto_renew && row.status !== 'expired' && row.status !== 'revoked';
+  if (!renews || !row.renewal_product_id || row.renewal_product_id === row.product_id) return null;
+  const product = resolveMatrixAppStoreProduct(row.renewal_product_id);
+  return product?.kind === 'plan' ? product.planSlug : null;
 }
