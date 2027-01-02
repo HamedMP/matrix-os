@@ -182,9 +182,8 @@ export function createCoreConnectedApps(options: {
         return execute({ pipedream: options.pipedream, externalUserId: user.pipedream_external_id, connection, def, actionDef,
           serviceId: def.id, actionId: input.action, params: input.arguments ?? {} });
       })();
-      // A dispatched write is never abandoned: the provider helpers take no signal, so a
-      // cancelled caller would otherwise be told "cancelled" while the write still lands.
-      // It runs to its own provider timeouts and reports the real outcome. Reads may be abandoned.
+      // Dispatched writes run to their provider deadline. Workspace adapters apply
+      // caller cancellation during write admission. Reads can stop waiting after cancellation.
       const { data } = actionDef.risk === "read" ? await abortable(running, input.signal) : await running;
       try { await options.db.touchServiceUsage(connection.id); }
       catch (error: unknown) {
