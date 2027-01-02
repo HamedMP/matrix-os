@@ -52,7 +52,7 @@ describe("Web Chat Agents page", () => {
     expect(props.onNewChat).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
     view.rerender(<ChatApp {...props} sessionId={botChatId} />);
-    const consent = await screen.findByRole("checkbox", { name: /Allow Full access/ });
+    const consent = await screen.findByRole("button", { name: "Allow once" });
     const input = await screen.findByRole("textbox", { name: "Message chat" });
     await waitFor(() => expect((input as HTMLTextAreaElement).disabled).toBe(false));
     expect(document.querySelector("[data-slot='chat-session-header']")).toBeNull();
@@ -66,15 +66,15 @@ describe("Web Chat Agents page", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledWith("Summarize these synthetic notes", undefined,
       expect.objectContaining({ instanceId: saved.selection.instanceId, model: saved.selection.model,
         permissionMode: "full_access", resources: [{ kind: "agent", id: saved.id, label: saved.name, revision: String(saved.revision) }] })));
-    await waitFor(() => expect(consent).toHaveProperty("checked", false));
+    const nextConsent = await screen.findByRole("button", { name: "Allow once" });
     fireEvent.change(input, { target: { value: "A separate Bot request" } });
     expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
-    fireEvent.click(consent);
+    fireEvent.click(nextConsent);
     view.rerender(<ChatApp {...props} />);
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message chat" })).toHaveProperty("value", "Keep the ordinary Chat draft"));
-    expect(screen.queryByRole("checkbox", { name: /Allow Full access/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
     view.rerender(<ChatApp {...props} sessionId={botChatId} />);
-    expect(await screen.findByRole("checkbox", { name: /Allow Full access/ })).toHaveProperty("checked", false);
+    await screen.findByRole("button", { name: "Allow once" });
     expect(screen.getByRole("textbox", { name: "Message chat" })).toHaveProperty("value", "A separate Bot request");
     expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
     expect(submit).toHaveBeenCalledTimes(1);

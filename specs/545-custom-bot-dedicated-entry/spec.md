@@ -6,7 +6,24 @@ Every enabled, active saved definition has its own Bot conversation, whether it 
 
 Custom definitions retain their exact saved executor, model/options, instructions, recipe configuration, revisions, grants and history. First opening adds a canonical Chat and binding; it does not edit definition files, migrate grants, execute a request or enroll the Bot in a recipe. A missing saved model remains visible as unavailable, with sending disabled. Editing unchanged unavailable selections is allowed for identity text. Selecting a different ready model is explicit and subject to existing admission rules, including Jev qualification.
 
-Recipe Bots continue through `matrix_bot` admission. Custom Bots use the existing canonical saved-Agent resolver, durable context, harness admission, queue/retry revalidation and history. The server chooses the exact bound active definition; alternate Agent or Chat references cannot redirect it. Custom executors requiring Full access need explicit consent for each request, bound to the authenticated client, Chat and exact Bot revision. Accepted sends reset consent. Custom controls do not read recipe-only tasks, authority or memory; they explain unavailable recipe capabilities. Unknown identity or failed definition loading disables sending and ordinary-model controls.
+Recipe Bots continue through `matrix_bot` admission. Custom Bots use the existing canonical saved-Agent resolver, durable context, harness admission, queue/retry revalidation and history. The server chooses the exact bound active definition; alternate Agent or Chat references cannot redirect it. Custom executors requiring Full access need explicit consent for each request, bound to the authenticated client, Chat and exact Bot revision. Dispatch consumes one-time consent. Custom controls do not read recipe-only tasks, authority or memory; they explain unavailable recipe capabilities. Unknown identity or failed definition loading disables sending and ordinary-model controls.
+
+## Single-request Full access ([ENG-209](https://linear.app/matrix-os/issue/ENG-209))
+
+Web Canvas, Web Desktop, Web Mobile and Electron Desktop use the shared Chat prompt. In a Chat without standing Full access, the owner can choose **Allow once** or **Not now**. Neither choice sends the draft. The prompt identifies the Agent or Bot, the computer scope and the one-request limit. **Revoke** withdraws consent before sending. No decision grants future access or changes the saved executor. Existing Chat-level Full access remains visible and independent. Persistent per-Agent authorization requires separate design and review.
+
+| Starting state | Owner action | Expected result | Coverage |
+| --- | --- | --- | --- |
+| Bot requires Full access | Decline, allow and revoke | Text stays editable. Send stays blocked without consent. | Web custom Bot parity, Electron Bot Chat |
+| Supervised Agent supports optional elevation | Choose Not now and send | The request stays supervised. | Web Agent mentions |
+| Owner has allowed one request | Type, then replace the draft, switch client, Chat, permission mode or Agent revision | Typing keeps the decision. A scope change discards it even on return. | Shared mention controls, Web and Electron composers |
+| Custom Bot is allowed once | Send successfully | Only that request receives Full access. The next request needs another choice. | Web Agent rail and Electron Bot Chat |
+
+When Web keeps an unconfirmed, elevated send in the separate retry row, ask for fresh consent before each replay of that exact request ID. Each attempt consumes consent even if it fails or remains unconfirmed. Declining or revoking blocks the retry. Dismissing or completing it cannot transfer consent to the typed draft.
+
+Electron Desktop consumes **Allow once** when it dispatches a send or queue request. If admission is unconfirmed or queueing fails, the composer keeps the draft without restoring consent. A Bot that requires Full access waits for a new **Allow once**. An unchanged retry keeps its request ID. An edited draft gets a new ID.
+
+Keep all decision logic in the shared permission hook and prompt. The host workspaces supply client identity and consume one-time consent at dispatch. No endpoint or permission storage changes are required. Reverting the shared control and host wiring together restores the checkbox.
 
 ## Persistence and concurrency
 

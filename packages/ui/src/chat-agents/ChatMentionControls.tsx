@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CanonicalChatResourceReference, ChatContextSnapshot } from "@matrix-os/contracts";
+import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
 import type { ChatAgentClient } from "./client.js";
 import { chatAgentButtonClass, chatAgentMutedStyle, chatAgentSurfaceStyle } from "./theme.js";
@@ -9,19 +10,23 @@ export function useChatMentionPermission(
   resources: CanonicalChatResourceReference[],
   permissionMode: string,
   requestIdentity?: string | number,
+  client?: ChatAgentClient,
 ) {
   const agent = resources.find((resource) => resource.kind === "agent");
   const agentId = agent?.id;
   // Hosts keep requestIdentity stable while typing and rotate it when replacing a draft.
-  const key = JSON.stringify([scope, agentId, agent?.revision, requestIdentity]);
-  const [confirmation, setConfirmation] = useState<{ key: string; allowed: boolean } | null>(null);
-  // Forget consent immediately when the request, selected Agent revision, or Chat changes.
-  if (confirmation && confirmation.key !== key) setConfirmation(null);
-  const confirmed = confirmation?.key === key && confirmation.allowed;
+  const key = JSON.stringify([scope, agentId, agent?.revision, requestIdentity, permissionMode]);
+  const [confirmation, setConfirmation] = useState<{ key: string; client?: ChatAgentClient; allowed: boolean } | null>(null);
+  // A switch away and back must never restore the previous owner's choice.
+  const current = confirmation?.key === key && confirmation.client === client ? confirmation : null;
+  if (confirmation && !current) setConfirmation(null);
+  const confirmed = current?.allowed === true;
   return {
     confirmed,
-    permissionMode: agentId && (permissionMode === "full_access" || confirmed) ? "full_access" : permissionMode,
-    confirm: useCallback((allowed: boolean) => setConfirmation({ key, allowed }), [key]),
+    declined: current?.allowed === false,
+    permissionMode: agentId && confirmed ? "full_access" : permissionMode,
+    confirm: useCallback((allowed: boolean) => setConfirmation({ key, client, allowed }), [key, client]),
+    reset: useCallback(() => setConfirmation(null), []),
   };
 }
 
@@ -50,24 +55,51 @@ function ContextPreview({ client, reference, onClose }: {
   </Dialog>;
 }
 
-export function ChatMentionControls({ client, resources, permissionMode, confirmed, onConfirm, bot = false, requiresFullAccess = false }: {
-  client?: ChatAgentClient; resources: CanonicalChatResourceReference[]; permissionMode: string;
-  confirmed: boolean; onConfirm(value: boolean): void; bot?: boolean; requiresFullAccess?: boolean;
-}) {
+type MentionControlsProps = {
+  client?: ChatAgentClient;
+  resources: CanonicalChatResourceReference[];
+  permissionMode: string;
+  confirmed: boolean;
+  declined?: boolean;
+  retry?: boolean;
+  disabled?: boolean;
+  onConfirm(value: boolean): void;
+  bot?: boolean;
+  requiresFullAccess?: boolean;
+};
+
+function accessMessage({ bot, requiresFullAccess, confirmed, declined, retry }: MentionControlsProps) {
+  if (retry) return confirmed
+    ? "Full access on this computer is allowed only for this retry."
+    : "Retrying the previous message requires Full access on this computer.";
+  if (confirmed) return "Full access on this computer is allowed for this request only.";
+  if (declined) return requiresFullAccess
+    ? "Full access is off. This Bot needs it on this computer to send this request."
+    : "Full access is off for this request.";
+  if (requiresFullAccess) return "This Bot needs Full access on this computer for this request.";
+  return `Allow this ${bot ? "Bot" : "Agent"} Full access on this computer for this request?`;
+}
+
+export function ChatMentionControls(props: MentionControlsProps) {
+  const { client, resources, permissionMode, confirmed, declined, disabled, onConfirm } = props;
   const agent = resources.find((resource) => resource.kind === "agent");
   const chats = resources.filter((resource) => resource.kind === "chat");
   const [previewId, setPreviewId] = useState<string | null>(null);
   const preview = chats.find((chat) => chat.id === previewId);
   if (!agent && !chats.length) return null;
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 px-3 py-2 text-xs" style={chatAgentMutedStyle}>
-    {agent ? <div className="grid min-w-0 gap-2">
-      <span className="flex min-w-0 items-center gap-1"><strong className="min-w-0 truncate" title={agent.label}>{agent.label}</strong><span className="shrink-0">· this request only</span></span>
-      {requiresFullAccess && !confirmed ? <span>This Bot’s saved runtime requires Full access for this request.</span> : null}
-      {permissionMode === "full_access" ? <span>Full access on this computer.</span> : <label className="flex items-start gap-2">
-        <input type="checkbox" checked={confirmed} onChange={(event) => onConfirm(event.target.checked)} />
-        Allow Full access on this computer for this {bot ? "Bot" : "Agent"} request.
-      </label>}
-    </div> : null}
+    {agent ? <fieldset className="grid min-w-0 gap-2">
+      <legend className="max-w-full truncate font-semibold" title={agent.label}>{agent.label}</legend>
+      {permissionMode === "full_access" ? <span>Full access on this computer.</span> : <>
+        <span role="status">{accessMessage(props)}</span>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={disabled} variant="secondary" size="sm" className={chatAgentButtonClass}
+            onClick={() => onConfirm(!confirmed)}>{confirmed ? "Revoke" : "Allow once"}</Button>
+          {!confirmed && !declined && <Button disabled={disabled} variant="ghost" size="sm" className={chatAgentButtonClass}
+            onClick={() => onConfirm(false)}>Not now</Button>}
+        </div>
+      </>}
+    </fieldset> : null}
     {chats.length ? <div className="flex flex-wrap items-center gap-2"><span>Chat context:</span>{chats.map((chat) => (
       <button key={chat.id} type="button" className="max-w-52 truncate rounded-md border px-2 py-1.5 underline-offset-2 hover:underline" aria-label={`Preview ${chat.label}`} title={chat.label} disabled={!client} onClick={() => setPreviewId(chat.id)}>{chat.label}</button>
     ))}</div> : null}
