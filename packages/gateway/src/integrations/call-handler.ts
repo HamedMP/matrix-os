@@ -1,6 +1,7 @@
 import { FIGMA_SERVICE_ID } from "@matrix-os/contracts/figma-integration";
 import type { Context } from "hono";
 import { z } from "zod/v4";
+import { createMessageSafeCallParser } from "./slack-thread-action.js";
 import { admitGoogleCollection, type GoogleCollectionAdmission } from "./collection-hook.js";
 import { executeIntegrationAction } from "./action-execution.js";
 import { integrationActionFailure, integrationActionSuccess } from "./call-outcome.js";
@@ -15,7 +16,7 @@ import { isLegacyGmailConnection, isNativeGmailConnection, LEGACY_GMAIL_RECONNEC
 import { selectWorkspaceConnection, retiredWorkspaceServices, RECONNECT_SERVICES, WORKSPACE_RECONNECT } from "./google-workspace/legacy.js";
 import { isWorkspaceAccountId } from "./google-workspace/types.js";
 
-const CallBodySchema = z.object({
+const parseCall = createMessageSafeCallParser({
   service: z.string().min(1),
   action: z.string().min(1),
   label: z.string().trim().min(1).max(100).optional(),
@@ -46,7 +47,7 @@ export function createIntegrationCallHandler(deps: IntegrationCallHandlerDepende
       return c.json({ error: "Invalid JSON" }, 400);
     }
 
-    const parsed = CallBodySchema.safeParse(body);
+    const parsed = parseCall(body);
     if (!parsed.success) {
       return c.json({ error: "Invalid request body" }, 400);
     }

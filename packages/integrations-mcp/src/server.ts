@@ -9,6 +9,7 @@ import { CORE_MCP_INSTRUCTIONS, registerCoreMcpTools } from "./core-mcp.js";
 import { registerProjectTaskTools } from "./project-tasks.js";
 import {
   callServiceHandler,
+  hasUnexpectedSlackMessageFields,
   connectServiceHandler,
   getGmailConnectionOptionsHandler,
   getConnectionAttemptHandler,
@@ -159,13 +160,15 @@ export function createIntegrationsMcpServer(
         {
           description:
             "Call one Matrix-approved action on a connected service. Use describe_service first when the action schema is unknown.",
-          inputSchema: {
+          inputSchema: z.looseObject({
             service: previewDrive ? z.literal("google_drive") : serviceSchema,
             action: previewDrive ? z.literal("list_files") : z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/),
             params: previewDrive ? z.strictObject({ maxResults: z.number().int().min(1).max(3) }) : z.record(z.string(), z.unknown()).optional(),
             label: chat ? z.string().trim().min(1).max(100) : labelSchema,
             ...approvalSchema,
-          },
+          }).refine(input => !hasUnexpectedSlackMessageFields(input, chat), {
+            message: "Put Slack message fields inside params. Use params.thread_ts for replies.",
+          }),
           annotations: { destructiveHint: true },
         },
         async (input) => callServiceHandler(input, actionFetcher(input)),

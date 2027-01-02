@@ -24,6 +24,8 @@ import {
 } from "./core-catalog.js";
 import { customMcpArgumentsDigest } from "./approval-digest.js";
 import { CoreConnectedAppError, type CoreConnectedApp, type CoreConnectedAppSource } from "./core-connected-apps.js";
+import { validateActionParams } from "../parameter-validation.js";
+import { getAction } from "../registry.js";
 import { externalClientKey, externalLeaseExpiry, externalRunIds, type CustomMcpExternalApprovalStore } from "./external-approval-store.js";
 import { coreServerKey, type CoreEntryPoint, type CoreUsageOutcome, type CoreUsageSink } from "./core-usage.js";
 import type { McpProgressListener } from "./tool-progress.js";
@@ -330,6 +332,8 @@ export class CoreToolService {
 
   async callTool(caller: CoreCaller, input: {
     service: string; tool: string; arguments?: Record<string, unknown>; approvalReceipt?: string;
+    /** A client supplied fields outside the external call_tool envelope. */
+    hasExtraFields?: boolean;
     /** External clients retry with the approval id the owner approved; never a receipt. */
     approvalId?: string;
     signal?: AbortSignal; onProgress?: McpProgressListener; maxResultBytes?: number;
@@ -348,6 +352,14 @@ export class CoreToolService {
     }
     let execution: { caller: CoreCaller; externalApprovalId?: string } = { caller };
     if (tool.policy === "always_ask" && caller.externalClientId) {
+      // Never create or consume an approval for a reply that might become a channel post.
+      if (target.kind === "app" && target.app.serviceId === "slack" && name === "send_message") {
+        const action = getAction(target.app.serviceId, name);
+        if (input.hasExtraFields || !action || !validateActionParams(action, input.arguments).valid) {
+          record("denied");
+          throw new CoreToolsError("invalid");
+        }
+      }
       if (!input.approvalId) {
         const pending = await this.requestExternalApproval(caller, target, name, input.arguments);
         if (pending) {

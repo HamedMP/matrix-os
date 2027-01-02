@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
+import { createMessageSafeCallParser } from "./slack-thread-action.js";
 import type { PlatformDb } from "../platform-db.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { formatActionParamValidationError, validateActionParams } from "./parameter-validation.js";
@@ -13,7 +14,7 @@ import {
   IntegrationActionNotImplementedError,
 } from "./routes.js";
 
-const BridgeCallBodySchema = z.object({
+const parseBridgeCall = createMessageSafeCallParser({
   service: z.string().min(1),
   action: z.string().min(1),
   label: z.string().trim().min(1).max(100).optional(),
@@ -65,7 +66,7 @@ export function createIntegrationBridgeRoutes(options: IntegrationBridgeRoutesOp
       console.error("[bridge/service] Failed to read request body:", error);
       return context.json({ error: "Failed to read request body" }, 500);
     }
-    const parsed = BridgeCallBodySchema.safeParse(requestBody);
+    const parsed = parseBridgeCall(requestBody);
     if (!parsed.success) {
       return context.json({ error: "Invalid request body" }, 400);
     }
