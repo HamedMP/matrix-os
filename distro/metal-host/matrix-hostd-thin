@@ -1,5 +1,14 @@
 #!/usr/bin/python3 -I
-"""Reserve full thin-volume capacity under one host-wide allocation lock."""
+"""Reserve thin-volume capacity under one host-wide allocation lock.
+
+Golden images, their build volumes, the snapshot volume and paid VM disks
+reserve their full size. A free VM disk reserves FREE_GUEST_RESERVE_PERCENT of
+its size: VMs are thin clones of the golden and most of each disk stays
+unwritten, so a full reservation caps a host far below what its pool can hold.
+The tier comes from hostd's record for the VM; a disk whose record is missing
+or unreadable counts as paid. The live data and metadata usage checks still
+refuse new volumes once real usage reaches the limit.
+"""
 
 import fcntl
 import json
@@ -14,6 +23,10 @@ from decimal import Decimal
 CAPACITY_EXIT = 75
 LOCK = os.environ.get("MATRIX_HOSTD_THIN_LOCK", "/var/lib/matrix-hostd/thin-admission.lock")
 FIELDS = "lv_name,lv_size,pool_lv,segtype,data_percent,metadata_percent,chunk_size,lv_metadata_size"
+VMS_DIR = os.environ.get("MATRIX_HOSTD_VMS_DIR", "/var/lib/matrix-hostd/vms")
+GUEST_DISK = re.compile(r"mx-(vm_[0-9a-f]{24})")
+FREE_GUEST_RESERVE_PERCENT = 25
+MAX_RECORD_BYTES = 64 * 1024
 
 
 class CapacityError(Exception):
@@ -34,7 +47,31 @@ def size_bytes(size):
     return int(match[1]) * (1024 ** (3 if match[2] == "G" else 4))
 
 
-def check_space(lock_fd, vg, pool, requested, data_limit, metadata_limit):
+def is_free_guest(name):
+    match = GUEST_DISK.fullmatch(name)
+    if not match:
+        return False
+    path = os.path.join(VMS_DIR, match[1], "record.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as record_file:
+            data = record_file.read(MAX_RECORD_BYTES + 1)
+        record = json.loads(data) if len(data) <= MAX_RECORD_BYTES else None
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError) as error:
+        print(f"matrix-hostd-thin: {match[1]} record unreadable, reserving its full size: {error}", file=sys.stderr)
+        return False
+    return isinstance(record, dict) and record.get("tier") == "free"
+
+
+def reserved(name, size, chunk):
+    if is_free_guest(name):
+        size = (size * FREE_GUEST_RESERVE_PERCENT + 99) // 100
+    return (size + chunk - 1) // chunk * chunk
+
+
+def check_space(lock_fd, vg, pool, name, requested, data_limit, metadata_limit):
     reports = json.loads(run(lock_fd, "lvs", "--reportformat", "json", "--units", "b", "--nosuffix", "-o", FIELDS, vg))
     rows = reports["report"][0]["lv"]
     pools = [row for row in rows if row["lv_name"] == pool and row["segtype"] == "thin-pool"]
@@ -46,11 +83,12 @@ def check_space(lock_fd, vg, pool, requested, data_limit, metadata_limit):
         raise CapacityError("thin pool usage exceeds the admission threshold")
 
     chunk = int(capacity["chunk_size"])
-    committed = sum((size + chunk - 1) // chunk * chunk for size in [*thins.values(), requested])
+    committed = sum(reserved(lv, size, chunk) for lv, size in thins.items()) + reserved(name, requested, chunk)
     if committed * 100 > int(capacity["lv_size"]) * data_limit:
         raise CapacityError("physical data space is already reserved")
 
-    # Count every snapshot, golden image and guest at its independent maximum.
+    # Count every snapshot, golden image and paid guest at its independent
+    # maximum, and every free guest at its reserved share.
     if committed == 0:
         return thins
     devices = len(thins) + int(requested > 0)
@@ -88,7 +126,7 @@ def main():
                     raise CapacityError("another thin allocation is in progress") from error
                 time.sleep(0.05)
 
-        thins = check_space(fd, vg, pool, requested, data_limit, metadata_limit)
+        thins = check_space(fd, vg, pool, name, requested, data_limit, metadata_limit)
         if action == "create":
             run(fd, "lvcreate", "--thin", "--virtualsize", size, "--name", name, f"{vg}/{pool}")
         elif action == "clone":
