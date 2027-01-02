@@ -31,7 +31,8 @@ export async function createSlackApp(options: SlackAuthorityDependencies & Slack
   const repository = new SlackRepository(options.db, { now: options.now, linkTransaction: options.linkTransaction });
   const api = options.api ?? createSlackApi({ clientId: options.config.clientId, clientSecret: options.config.clientSecret,
     fetchImpl: options.fetchImpl, readOnlyPrivateChannel: options.privatePreview?.channelId, readOnlyDev: options.readOnlyDev,
-    sharedPreview: options.sharedPreview && { channelIds: options.sharedPreview.channelIds, origin: new URL(options.config.publicBaseUrl).origin },
+    sharedPreview: options.sharedPreview && { channelIds: options.sharedPreview.channelIds, origin: new URL(options.config.publicBaseUrl).origin,
+      replyChannelId: options.sharedPreview.mentionTarget?.channelId },
     metadataChannels: options.agentChannels?.channels.map(c => c.channelId) });
   const routes = createSlackAppRoutes({ ...options, repository, api });
   const now = options.now ?? (() => new Date());

@@ -50,6 +50,11 @@ export function isSlackDevMachineAvailable(machine: SlackMachine | undefined, ta
     && machine.clerkUserId === target.ownerId && machine.runtimeSlot === "dev" && machine.provisioningClass === "customer";
 }
 
+/** An absent/mismatched destination is a denial. Registry I/O failures must remain retryable. */
+export class SlackHomeUnavailable extends Error {
+  constructor() { super("Slack home unavailable"); }
+}
+
 export function createSlackMachineResolver(options: {
   previewHandle?: string;
   devAcceptance?: SlackDevAcceptance;
@@ -61,24 +66,24 @@ export function createSlackMachineResolver(options: {
     const dev = options.devAcceptance;
     if (dev) {
       if (actorId !== dev.ownerId || scopeId !== undefined || (organizationId !== undefined && organizationId !== dev.organizationId)) {
-        throw new Error("Slack home unavailable");
+        throw new SlackHomeUnavailable();
       }
       const machine = await options.findMachineById(dev.machineId);
-      if (!isSlackDevMachineAvailable(machine, dev)) throw new Error("Slack home unavailable");
+      if (!isSlackDevMachineAvailable(machine, dev)) throw new SlackHomeUnavailable();
       return machine;
     }
     let machine: SlackMachine | undefined;
     if (scopeId) {
       const route = await options.findDirectoryRoute(scopeId);
-      if (!route || route.kind !== "project" || route.organizationId !== organizationId) throw new Error("Slack home unavailable");
+      if (!route || route.kind !== "project" || route.organizationId !== organizationId) throw new SlackHomeUnavailable();
       const id = /^vps:([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.exec(route.runtimeId)?.[1];
       machine = id ? await options.findMachineById(id) : undefined;
-      if (!machine || machine.clerkUserId !== route.ownerId) throw new Error("Slack home unavailable");
+      if (!machine || machine.clerkUserId !== route.ownerId) throw new SlackHomeUnavailable();
     } else {
       machine = await options.findPersonalMachine(actorId, options.previewHandle);
-      if (!machine || machine.clerkUserId !== actorId) throw new Error("Slack home unavailable");
+      if (!machine || machine.clerkUserId !== actorId) throw new SlackHomeUnavailable();
     }
-    if (!isSlackMachineAvailable(machine, options.previewHandle)) throw new Error("Slack home unavailable");
+    if (!isSlackMachineAvailable(machine, options.previewHandle)) throw new SlackHomeUnavailable();
     return machine;
   };
 }

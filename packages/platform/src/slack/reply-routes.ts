@@ -16,7 +16,16 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
   app.post("/internal/slack/replies", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }), async (c) => {
     c.header("Cache-Control", "no-store");
     if (!options.authenticateRuntime || !options.authorizeReply) return c.json({ error: "Slack unavailable" }, 503);
-    const runtime = await options.authenticateRuntime(c);
+    const notSent = () => {
+      c.header("Retry-After", "30");
+      return c.json({ error: "Try again later", code: "reply_not_sent" }, 503);
+    };
+    let runtime: Awaited<ReturnType<typeof options.authenticateRuntime>>;
+    try { runtime = await options.authenticateRuntime(c); }
+    catch (error: unknown) {
+      console.warn("[slack] runtime lookup unavailable", error instanceof Error ? error.name : "UnknownError");
+      return notSent();
+    }
     if (!runtime || !ActorIdSchema.safeParse(runtime.ownerId).success) return c.json({ error: "Unauthorized" }, 401);
     let payload: unknown;
     try { payload = await c.req.json(); } catch (error: unknown) { if (error instanceof Error && error.name === "BodyLimitError") throw error; if (!(error instanceof SyntaxError)) console.warn("[slack] reply parse failed"); return c.json({ error: "Invalid request" }, 422); }
@@ -24,10 +33,6 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
     const key = { appId: options.config.appId, teamId: parsed.data.teamId, eventId: parsed.data.eventId };
     const digest = createHash("sha256").update(parsed.data.text).digest("hex");
     const publication = { textDigest: digest };
-    const notSent = () => {
-      c.header("Retry-After", "30");
-      return c.json({ error: "Try again later", code: "reply_not_sent" }, 503);
-    };
     let authorized: Awaited<ReturnType<typeof authorizeSlackDestination>>;
     try { authorized = await authorizeSlackDestination(options, key, runtime, publication); }
     catch (error: unknown) {
@@ -44,9 +49,16 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
     }
     const { installed, destination } = authorized;
     const token = decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${key.appId}:${key.teamId}`);
-    let channel: Awaited<ReturnType<typeof options.api.conversationInfo>>;
     try {
-      channel = await options.api.conversationInfo({ token, channelId: destination.channelId });
+      if (options.sharedPreview) {
+        // The Preview member check also verifies that the channel is still private, internal and active.
+        if (!await options.api.hasChannelMember?.({ token, channelId: destination.channelId, userId: destination.slackUserId })) {
+          return c.json({ error: "Forbidden" }, 403);
+        }
+      } else {
+        const channel = await options.api.conversationInfo({ token, channelId: destination.channelId });
+        if (!channel.canAccess || channel.isExternalShared) return c.json({ error: "Forbidden" }, 403);
+      }
     } catch (error: unknown) {
       // No publication has been claimed or attempted during this metadata read.
       if (error instanceof SlackApiRateLimitError) {
@@ -56,7 +68,6 @@ export function createSlackReplyRoutes(options: SlackAppRouteOptions): Hono {
       console.warn("[slack] reply metadata unavailable", error instanceof Error ? error.name : "UnknownError");
       return notSent();
     }
-    if (!channel.canAccess || channel.isExternalShared) return c.json({ error: "Forbidden" }, 403);
     const claim = await options.repository.claimReply(key, digest);
     if (claim === "sent") {
       const messageTs = await options.repository.getSentReply(key);

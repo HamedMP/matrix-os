@@ -1,5 +1,6 @@
 import type { SlackReceiptKey } from "./repository.js";
 import type { SlackAppRouteOptions } from "./routes.js";
+import { matchesMentionBinding, matchesMentionReceipt } from "./shared-preview-mentions.js";
 import type { SlackReplyDestination, SlackRuntimeIdentity } from "./types.js";
 
 export function matchesSlackRuntime(destination: SlackReplyDestination | null, runtime: SlackRuntimeIdentity): destination is SlackReplyDestination {
@@ -10,6 +11,7 @@ export function matchesSlackRuntime(destination: SlackReplyDestination | null, r
 export async function authorizeSlackDestination(options: SlackAppRouteOptions, key: SlackReceiptKey, runtime: SlackRuntimeIdentity, publication?: { textDigest: string }) {
   const destination = await options.repository.getReplyDestination(key);
   if (!matchesSlackRuntime(destination, runtime)) return null;
+  if (options.sharedPreview && !matchesMentionReceipt(options.sharedPreview, destination)) return null;
   const pinned = destination;
   async function currentMetadata() {
     if (!await options.isCurrentMember({ actorId: pinned.actorId, organizationId: pinned.organizationId })) return null;
@@ -23,6 +25,7 @@ export async function authorizeSlackDestination(options: SlackAppRouteOptions, k
     if (current.scopeId) {
       const binding = await options.repository.getChannelBinding(key.appId, key.teamId, current.channelId);
       if (!binding || !binding.approvedOutput || binding.scopeId !== current.scopeId || binding.organizationId !== current.organizationId) return null;
+      if (options.sharedPreview && !matchesMentionBinding(options.sharedPreview, binding)) return null;
     }
     return { destination: current, installed };
   }

@@ -18,7 +18,7 @@ import { loadSlackMentionSummaryRule } from "./slack/mention-summary.js";
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from "./feature-flags/server-flags.js";
 import { createSlackDevHomeDispatcher, loadSlackDevIngressCertificate } from "./slack-dev-home-tls.js";
 import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport.js";
-import { createSlackMachineResolver, isSlackDevMachineAvailable, isSlackMachineAvailable, loadSlackDevAcceptance, loadSlackPreviewHandle } from "./slack/home-resolver.js";
+import { createSlackMachineResolver, isSlackDevMachineAvailable, isSlackMachineAvailable, loadSlackDevAcceptance, loadSlackPreviewHandle, SlackHomeUnavailable } from "./slack/home-resolver.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackTeamIdSchema } from "./slack/types.js";
 
 import { buildSharedSlackPreviewToken, loadSharedSlackPreview, hasSharedSlackHome } from "./slack/shared-preview.js";
@@ -117,23 +117,43 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   } as RequestInit));
   const homeDispatcher = sharedPreview ? createCustomerVpsProxyDispatcher({ tls: {
     mode: "enforce",
-    resolvePins: async host => sharedPreview.members.flatMap(({ home }) =>
-      home?.publicIPv4 === host ? [home.tlsSpkiSha256] : []),
+    resolvePins: async host => sharedPreview.mentionTarget?.publicIPv4 === host
+      ? [sharedPreview.mentionTarget.tlsSpkiSha256]
+      : sharedPreview.members.flatMap(({ home }) => home?.publicIPv4 === host ? [home.tlsSpkiSha256] : []),
   } }) : devIngressCertificate ? createSlackDevHomeDispatcher(devIngressCertificate) : undefined;
   const rpc = createSlackHomeTransport({
     fetchImpl: homeDispatcher
       ? (input, init) => fetchImpl(input, { ...init, dispatcher: homeDispatcher } as RequestInit)
       : fetchImpl,
   });
-  const resolveMachine=createSlackMachineResolver({previewHandle, devAcceptance: dev,
+  const resolveMachine=createSlackMachineResolver({previewHandle: sharedPreview?.mentionTarget?.handle ?? previewHandle, devAcceptance: dev,
     findDirectoryRoute: async scopeId => collaboration?.repository.getDirectoryRoute(scopeId),
-    findMachineById:id=>getUserMachine(options.db,id),
+    findMachineById: async id => {
+      const machine = await getUserMachine(options.db, id);
+      if (sharedPreview && machine && machine.accessClerkUserIds.length !== 0) return;
+      return machine;
+    },
     findPersonalMachine:(actorId,slot)=>getRunningUserMachineByClerkId(options.db,actorId,slot)});
+  async function projectHome() {
+    const target = sharedPreview?.mentionTarget;
+    if (!sharedPreview || !target || !previewHandle) throw new SlackHomeUnavailable();
+    const machine = await resolveMachine(target.ownerId, target.scopeId, sharedPreview.organizationId);
+    if (machine.machineId !== target.machineId || machine.clerkUserId !== target.ownerId
+      || machine.publicIPv4 !== target.publicIPv4) throw new SlackHomeUnavailable();
+    return { runtimeId: machine.machineId, ownerId: machine.clerkUserId, origin: `https://${machine.publicIPv4}`,
+      token: buildPlatformVerificationToken(machine.handle, options.platformSecret) };
+  }
   async function homeFor(actorId:string,scopeId?:string,organizationId?:string):Promise<SlackHome & {runtimeId:string}> {
     if (sharedPreview) {
       const member = sharedPreview.members.find(m => m.actorId === actorId);
-      if (scopeId !== undefined || !member?.home || !await hasSharedSlackHome(options.db, member)
-        || (organizationId !== undefined && organizationId !== sharedPreview.organizationId)) throw new Error("Slack home unavailable");
+      if (!member || (organizationId !== undefined && organizationId !== sharedPreview.organizationId)) throw new Error("Slack home unavailable");
+      if (scopeId !== undefined) {
+        if (scopeId !== sharedPreview.mentionTarget?.scopeId || organizationId !== sharedPreview.organizationId) {
+          throw new SlackHomeUnavailable();
+        }
+        return projectHome();
+      }
+      if (!member.home || !await hasSharedSlackHome(options.db, member)) throw new Error("Slack home unavailable");
       return { runtimeId: member.machineId, ownerId: actorId, origin: `https://${member.home.publicIPv4}`,
         token: buildSharedSlackPreviewToken(member, sharedPreview.platformOrigin, options.platformSecret) };
     }
@@ -219,8 +239,19 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
         return target ? { ownerId: target.clerkUserId, runtimeId: target.machineId } : null;
       }
       if (sharedPreview) {
-        const member = sharedPreview.members.find(m => m.handle === handle);
         const token = authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+        if (c.req.path === "/internal/slack/replies") {
+          if (!sharedPreview.mentionTarget || handle !== sharedPreview.mentionTarget.handle || !token
+            || !timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, options.platformSecret))) return null;
+          try {
+            const { ownerId, runtimeId } = await projectHome();
+            return { ownerId, runtimeId };
+          } catch (error: unknown) {
+            if (error instanceof SlackHomeUnavailable) return null;
+            throw error;
+          }
+        }
+        const member = sharedPreview.members.find(m => m.handle === handle);
         if (!member || !token) return null;
         return member.home && timingSafeTokenEquals(token, buildSharedSlackPreviewToken(member, sharedPreview.platformOrigin, options.platformSecret))
           && await hasSharedSlackHome(options.db, member)
@@ -247,10 +278,15 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   if (!dev && !sharedPreview) return slack;
   const routes = new Hono();
   const host = new URL(config.publicBaseUrl).host;
+  // Slack and employee traffic stay pinned to the installation. Only the authenticated
+  // reply RPC uses the Project's own PR tag on the very same Cloud Run service.
+  const replyHost = sharedPreview?.mentionTarget
+    ? host.replace(/^pr-[0-9]+---/, sharedPreview.mentionTarget.handle + "---") : host;
   for (const path of sharedPreview ? [...slackPaths, "/slack/install"] : slackPaths) {
     routes.use(path, async (c, next) => {
       // Cloud Run terminates TLS before forwarding the request to Node.
-      if (new URL(c.req.url).host !== host) return c.json({ error: "Forbidden" }, 403);
+      const expected = c.req.path === "/internal/slack/replies" ? replyHost : host;
+      if (new URL(c.req.url).host !== expected) return c.json({ error: "Forbidden" }, 403);
       await next();
     });
   }

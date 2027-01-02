@@ -9,6 +9,7 @@ import { createSlackContextRoutes } from "./context-routes.js";
 import { createSlackThreadContext, type SlackThreadContextOptions } from "./thread-context.js";
 import { createSlackLinkPage } from "./link-page.js";
 import { hasActiveSlackUserMention } from "./owner-mention.js";
+import { matchesMentionBinding, matchesMentionReceipt, type SlackMentionTarget } from "./shared-preview-mentions.js";
 import { createSlackReplyRoutes } from "./reply-routes.js";
 import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { createSlackWorkspaceSource } from "./workspace-source.js";
@@ -38,6 +39,7 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & SlackThreadConte
     channelIds: readonly string[]; slackUserIds: readonly string[];
     members?: readonly {actorId:string; slackUserId:string; handle:string}[];
     actorIdBySlackUserId: Readonly<Record<string, string>>;
+    mentionTarget?: SlackMentionTarget;
   };
   dispatchWorkspace?(event: SlackWorkspaceEvent, signal: AbortSignal): Promise<void>;
   workspaceRuntimeCurrent?(runtime: SlackRuntimeIdentity): Promise<boolean>;
@@ -263,13 +265,14 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   });
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     if (dev) return fail(c, "Forbidden", 403);
-    if (privatePreview || sharedPreview) return c.notFound();
+    if (privatePreview || (sharedPreview && !sharedPreview.mentionTarget)) return c.notFound();
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const params = z.object({ teamId: SlackTeamIdSchema, channelId: SlackChannelIdSchema }).safeParse(c.req.param());
     const request = await parse(c, z.object({ scopeId: z.uuid(), approvedOutput: z.literal(true) }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, params.data.teamId);
     if (!installed || installed.state !== "active" || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     const binding = { appId: installed.appId, teamId: installed.teamId, channelId: params.data.channelId, organizationId: installed.organizationId, scopeId: request.scopeId, approvedOutput: request.approvedOutput, configuredBy: actorId };
+    if (sharedPreview && !matchesMentionBinding(sharedPreview, binding)) return fail(c, "Forbidden", 403);
     if (!await options.authorizeChannelBinding({ ...binding, actorId })) return fail(c, "Forbidden", 403);
     const channel = await options.api.conversationInfo({ token: decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`), channelId: binding.channelId });
     if (!channel.canAccess || channel.isExternalShared) return fail(c, "Forbidden", 403);
@@ -320,9 +323,14 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     if (preview && installed && installed.organizationId !== preview.organizationId) return fail(c, "Forbidden", 403);
     if ((!installed || installed.state !== "active") && !revocation) return fail(c, "Forbidden", 403);
     if (external) return c.json({ received: true });
-    if (sharedPreview && installed && event.text && !revocation && hasActiveSlackUserMention(
-      { ...event, text: event.text }, installed.botUserId)) return c.json({ received: true });
-    const workspaceDelivery = !privatePreview && workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())
+    // The four-scope installation receives message.groups, never a second app_mention delivery.
+    // A solicited company request must not also fan out to personal subscriptions.
+    const groupMention = !!(sharedPreview && installed && event.text && !revocation && hasActiveSlackUserMention(
+      { ...event, text: event.text }, installed.botUserId));
+    if (groupMention && (event.channel_type !== "group" || event.channel !== sharedPreview?.mentionTarget?.channelId)) {
+      return c.json({ received: true });
+    }
+    const workspaceDelivery = !groupMention && !privatePreview && workspace && options.dispatchWorkspace && installed && isWorkspaceMessage(event, installed, now())
       ? workspace.receive({ eventId, channelId: event.channel, userId: event.user, botId: event.bot_id,
         ts: event.ts, threadTs: event.thread_ts ?? event.ts, text: event.text,
         userAuthored: Boolean(event.user && !event.bot_id && event.app_id === undefined && event.bot_profile === undefined
@@ -360,11 +368,12 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         ...(Object.hasOwn(event, "blocks") ? { blocks: event.blocks } : {}) }, body, installed, signal));
     }
     if (dev && !revocation) return acknowledge();
-    const relevant = event.type === "app_mention" || (event.type === "message" && event.channel_type === "im");
+    const mention = event.type === "app_mention" || groupMention;
+    const relevant = mention || (event.type === "message" && event.channel_type === "im");
     if (event.bot_id || event.subtype || (event.user && event.user === installed?.botUserId) || (!relevant && !revocation)) return acknowledge();
     if (relevant && !event.text?.trim()) return c.json({ received: true });
     if (relevant && (!event.user || !event.channel || !event.ts
-      || (event.type === "message" && !event.channel.startsWith("D")) || (event.type === "app_mention" && event.channel.startsWith("D")))) return fail(c, "Invalid request", 422);
+      || (mention ? event.channel.startsWith("D") : !event.channel.startsWith("D")))) return fail(c, "Invalid request", 422);
     const key = { appId, teamId, eventId };
     const claim = await options.repository.claimEvent(key, digest(body));
     if (claim.outcome === "conflict") return fail(c, "Conflicting delivery", 409);
@@ -375,7 +384,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         if (revocation) { await options.repository.revokeInstallation(appId, teamId); return; }
         const activeInstallation = installed!; // Non-revocation events passed the active-installation guard above.
         const inbound: SlackInboundEvent = { eventId, appId, teamId, userId: event.user!, channelId: event.channel!, ts: event.ts!,
-          ...(event.thread_ts ? { threadTs: event.thread_ts } : {}), text: event.text!, kind: event.type === "app_mention" ? "mention" : "direct_message" };
+          ...(event.thread_ts ? { threadTs: event.thread_ts } : {}), text: event.text!, kind: mention ? "mention" : "direct_message" };
         if (inbound.kind === "direct_message" && /^connect$/i.test(inbound.text.trim())) {
           // Stable per delivery so a lost Slack response can retry the same private challenge. Only its hash persists.
           const token = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${eventId}:${inbound.userId}`).digest("base64url");
@@ -389,10 +398,17 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         if (!link || link.organizationId !== activeInstallation.organizationId || !await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId })) return;
         const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
         if (inbound.kind === "mention" && (!binding || !binding.approvedOutput || binding.organizationId !== activeInstallation.organizationId)) return;
+        if (sharedPreview) {
+          if (!binding || !matchesMentionBinding(sharedPreview, binding)
+            || sharedPreview.actorIdBySlackUserId[inbound.userId] !== link.actorId) return;
+          const token = decryptSlackToken(activeInstallation.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
+          if (!await options.api.hasChannelMember?.({ token, channelId: inbound.channelId, userId: inbound.userId, signal })) return;
+        }
         signal.throwIfAborted();
         const pinned = await options.repository.getEventDestination(key);
         if (pinned && (!pinned.runtimeId || pinned.actorId !== link.actorId || pinned.organizationId !== activeInstallation.organizationId
           || pinned.scopeId !== (binding?.scopeId ?? null) || pinned.installationGeneration !== activeInstallation.generation)) return;
+        if (sharedPreview && pinned && !matchesMentionReceipt(sharedPreview, pinned)) return;
         let destination = pinned;
         if (!destination) {
           const resolved = await options.resolveDestination({ installation: activeInstallation, link, binding, event: inbound });
@@ -402,6 +418,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
           destination = { ...key, ownerId, runtimeId: resolved.runtimeId, actorId: link.actorId, slackUserId: inbound.userId,
             organizationId: activeInstallation.organizationId, channelId: inbound.channelId, threadTs: inbound.threadTs ?? inbound.ts, eventTs: inbound.ts,
             scopeId: binding?.scopeId ?? null, installationGeneration: activeInstallation.generation };
+          if (sharedPreview && !matchesMentionReceipt(sharedPreview, destination)) return;
           await options.repository.recordDestination(key, claim.leaseToken, destination);
         }
         // Membership, route discovery and receipt persistence can all wait. Fence
@@ -416,6 +433,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
           || currentInstallation.organizationId !== activeInstallation.organizationId || !currentLink || currentLink.actorId !== link.actorId
           || currentLink.organizationId !== link.organizationId || (inbound.kind === "mention" && (!currentBinding || !currentBinding.approvedOutput
             || currentBinding.organizationId !== binding?.organizationId || currentBinding.scopeId !== binding?.scopeId))) return;
+        if (sharedPreview && (!currentBinding || !matchesMentionBinding(sharedPreview, currentBinding))) return;
         signal.throwIfAborted();
         const dispatched = await options.dispatch({ installation: activeInstallation, link, binding, event: inbound, destination, signal });
         if (dispatched.ownerId !== destination.ownerId) throw new Error("Slack destination changed");
@@ -446,10 +464,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     app.post("/internal/slack/reactions", limit, c => fail(c, "Not found", 404));
     app.get("/slack/link", c => fail(c, "Not found", 404));
   } else {
-    if (!privatePreview && !sharedPreview) {
-      app.route("/", createSlackReplyRoutes(options));
-      app.route("/", createSlackReactionRoutes(options));
-    }
+    if (!privatePreview && (!sharedPreview || sharedPreview.mentionTarget)) app.route("/", createSlackReplyRoutes(options));
+    if (!privatePreview && !sharedPreview) app.route("/", createSlackReactionRoutes(options));
     if (!admin) app.route("/", createSlackLinkPage(options));
   }
   if (!sharedPreview) {

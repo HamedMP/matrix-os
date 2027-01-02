@@ -25,6 +25,11 @@ const profile = z.strictObject({
   internalOrganizationId: OrganizationIdSchema,
   teamId: SlackTeamIdSchema,
   channelIds: z.array(z.string().regex(/^[CG][A-Z0-9]{2,63}$/)).min(1).max(2),
+  // The installation's callback tag stays stable when the collaboration PR changes.
+  mentionTarget: SharedSlackHomeSchema.pick({ publicIPv4: true, tlsSpkiSha256: true }).extend({
+    handle: z.string().regex(/^pr-[1-9][0-9]{0,8}$/),
+    machineId: z.uuid(), scopeId: z.uuid(), channelId: z.string().regex(/^[CG][A-Z0-9]{2,63}$/),
+  }).optional(),
   members: z.array(z.strictObject({
     actorId: ActorIdSchema, slackUserId: SlackUserIdSchema,
     handle: SlackPrivatePreviewTargetSchema.shape.handle, machineId: SlackPrivatePreviewTargetSchema.shape.machineId,
@@ -53,9 +58,12 @@ export function loadSharedSlackPreview(env: NodeJS.ProcessEnv, tag?: string) {
     throw new Error("Slack shared Preview requires a dedicated callback");
   }
   const scope = profile.parse(JSON.parse(raw));
-  const { members, channelIds, internalOrganizationId, ownerId } = scope;
+  const { members, channelIds, internalOrganizationId, ownerId, mentionTarget } = scope;
   const homes = members.flatMap(member => member.home ? [member.home] : []);
   if (internalOrganizationId !== env.MATRIX_INTERNAL_CLERK_ORG_ID || !members.some(m => m.actorId === ownerId)
+    || (mentionTarget && (!channelIds.includes(mentionTarget.channelId) || members.some(m =>
+      m.machineId === mentionTarget.machineId || m.home?.publicIPv4 === mentionTarget.publicIPv4
+      || m.home?.tlsSpkiSha256 === mentionTarget.tlsSpkiSha256)))
     || members.some(m => m.home && !m.home.confirmedBundleVersion.includes("-pr" + m.handle.split("-")[1] + "-"))
     || new Set(homes.map(h => h.confirmedBundleVersion)).size > 1
     || new Set(homes.map(h => h.publicIPv4)).size !== homes.length
@@ -65,7 +73,8 @@ export function loadSharedSlackPreview(env: NodeJS.ProcessEnv, tag?: string) {
       new Set(members.map(m => m[key])).size !== members.length)) {
     throw new Error("Invalid Slack shared Preview roster");
   }
-  return { ...scope, platformOrigin: env.SLACK_PUBLIC_BASE_URL, slackUserIds: members.map(m => m.slackUserId),
+  return { ...scope, mentionTarget: mentionTarget && { ...mentionTarget, ownerId },
+    platformOrigin: env.SLACK_PUBLIC_BASE_URL, slackUserIds: members.map(m => m.slackUserId),
     actorIdBySlackUserId: Object.fromEntries(members.map(m => [m.slackUserId, m.actorId])) };
 }
 
