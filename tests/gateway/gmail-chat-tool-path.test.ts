@@ -4,14 +4,14 @@ import { authMiddleware } from '../../packages/gateway/src/auth.js';
 import { createMatrixMcpCapabilityRegistry } from '../../packages/gateway/src/chat/matrix-mcp-launch.js';
 import { proxyIntegrationRequest } from '../../packages/gateway/src/integrations/platform-proxy.js';
 import { createIntegrationRoutes } from '../../packages/gateway/src/integrations/routes.js';
-import { createNativeGmailClient } from '../../packages/gateway/src/integrations/native-gmail/client.js';
+import { createNativeGmailActionTransport } from '../../packages/gateway/src/integrations/native-gmail/client.js';
 import { GoogleCollectionRefusedError, type GoogleCollectionAdmission } from '../../packages/gateway/src/integrations/collection-hook.js';
 import { GOOGLE_PROCESSING_HEADER, verifyGoogleProcessingEnvelope } from '../../packages/gateway/src/google-data/runtime/envelope.js';
 import { createChatRunRouteRegistry } from '../../packages/gateway/src/google-data/runtime/chat-run-routes.js';
 import { createGmailChatProcessingGate } from '../../packages/gateway/src/google-data/runtime/chat-gmail-gate.js';
 import { GoogleCollectionClientError } from '../../packages/gateway/src/google-data/runtime/collection-client.js';
 import { callServiceHandler } from '../../packages/kernel/src/tools/integrations.js';
-import { gmailChatRefusal } from '../../packages/gateway/src/integrations/gmail-chat-proxy.js';
+import { gmailChatRefusal, prepareGmailChatProxyRequest } from '../../packages/gateway/src/integrations/gmail-chat-proxy.js';
 import type { PlatformDb } from '../../packages/gateway/src/platform-db.js';
 import type { PipedreamConnectClient } from '../../packages/gateway/src/integrations/pipedream.js';
 
@@ -29,7 +29,7 @@ const identity = { endpoint: 'https://api.anthropic.com/v1/messages?beta=true', 
   harnessVersion: 'claude-code-2.1.0', harnessId: 'claude-code-cli',
   credential: { kind: 'subscription' as const, fingerprint: 'a'.repeat(64), generation: '523e4567-e89b-42d3-a456-426614174000' } };
 
-function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean } = {}) {
+function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean; nativeOnly?: boolean } = {}) {
   const rows = [{ id: nativeAccount, user_id: platformUser, service: 'gmail', status: 'active', account_label: 'Work',
     account_email: 'synthetic@example.invalid', scopes: [], connected_at: new Date(0), last_used_at: null,
     pipedream_account_id: `gmail_${nativeAccount}` }];
@@ -37,8 +37,7 @@ function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean
   const google = vi.fn(async (url: string) => Response.json(url.endsWith('/profile')
     ? { emailAddress: 'synthetic@example.invalid', messagesTotal: 3 } : { messages: [{ id: 'm1', threadId: 't1' }], resultSizeEstimate: 1 }));
   const legacy = { proxyGet: vi.fn(async () => ({ messages: [] })), proxyPost: vi.fn(), listAccounts: vi.fn(async () => []), getAppInfo: vi.fn(async () => null) };
-  const native = createNativeGmailClient({ legacy: legacy as unknown as PipedreamConnectClient,
-    oauth: { token: async () => 'synthetic-google-token' }, fetcher: google as unknown as typeof fetch });
+  const native = createNativeGmailActionTransport({ oauth: { token: async () => 'synthetic-google-token' }, fetcher: google as unknown as typeof fetch });
   const envelopes: unknown[] = [];
   // Platform admission as deployed: native Gmail needs a valid machine-signed envelope for the exact bytes.
   const admit = vi.fn<GoogleCollectionAdmission['admit']>(async (c, connection, path) => {
@@ -50,7 +49,8 @@ function stack(options: { gate?: boolean; pipedream?: boolean; enabled?: boolean
   });
   const db = { listConnectedServices: vi.fn(async () => rows), getUserById: vi.fn(async () => ({ pipedream_external_id: 'pd_owner' })),
     touchServiceUsage: vi.fn(async () => undefined) };
-  const platform = createIntegrationRoutes({ db: db as unknown as PlatformDb, pipedream: native, webhookSecret: 'synthetic',
+  const platform = createIntegrationRoutes({ db: db as unknown as PlatformDb, nativeGmailTransport: native,
+    ...(options.nativeOnly ? {} : { pipedream: legacy as unknown as PipedreamConnectClient }), webhookSecret: 'synthetic',
     resolveUserId: async () => platformUser, googleCollection: { admit } });
   const platformFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) =>
     platform.request(new URL(String(url)).pathname.replace('/internal/integrations', '') || '/', init));
@@ -103,8 +103,31 @@ describe('Gmail from Chat through the real call_service tool path (ENG-355)', ()
     expect(f.google).not.toHaveBeenCalled();
   });
 
-  it('asks the owner once, then completes profile and search on an approved Claude subscription route', async () => {
-    const f = stack();
+  it('asks for Gmail consent only on the selected active account and rejects a reused label', async () => {
+    const active = { id: nativeAccount, service: 'gmail', account_label: 'Work', connection_method: 'matrix', status: 'active' };
+    const expired = { ...active, id: '423e4567-e89b-42d3-a456-426614174000', status: 'reconnect_required' };
+    const prepare = vi.fn(async () => ({ status: 'consent_pending' as const }));
+    const decide = (selection: { label?: string; connectionId?: string }, inventory = [expired, active]) =>
+      prepareGmailChatProxyRequest({
+        ownerId: owner.ownerId, runId: 'run_claude_sub', path: '/read-call', machineToken,
+        rawBody: JSON.stringify({ service: 'gmail', action: 'get_profile', ...selection }),
+        signal: new AbortController().signal, listInventory: async () => inventory,
+        options: { processingEnabled: () => true, gate: { prepare } },
+      });
+    for (const selection of [{}, { label: 'Work', connectionId: active.id }]) {
+      prepare.mockClear();
+      await decide(selection);
+      expect.soft(prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ googleAccountId: active.id }));
+    }
+    prepare.mockClear();
+    await decide({ label: 'Work' });
+    await decide({ label: 'Work', connectionId: expired.id });
+    await decide({ label: 'Work' }, [expired]);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('asks the owner once, then completes profile and search on a reviewed route (native only: %s)', async (nativeOnly) => {
+    const f = stack({ nativeOnly });
     const profile = await f.call('get_profile');
     expect(profile).toContain('synthetic@example.invalid');
     expect(f.requestConsent).toHaveBeenCalledOnce();

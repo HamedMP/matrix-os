@@ -87,7 +87,7 @@ describe("Integration Routes", () => {
       expect(data.some((service: { id: string }) => service.id === "granola")).toBe(false);
     });
 
-    it("keeps the official X logo instead of Pipedream's legacy Twitter artwork", async () => {
+    it("keeps official X and Gmail logos while enriching Pipedream-hosted artwork", async () => {
       const logoClient = mockPipedream({
         getAppInfo: vi.fn().mockImplementation(async (slug: string) => ({
           name: slug,
@@ -104,15 +104,18 @@ describe("Integration Routes", () => {
       logoApp.route("/api/integrations", routes);
 
       await vi.waitFor(() => {
-        expect(logoClient.getAppInfo).toHaveBeenCalledWith("gmail");
+        expect(logoClient.getAppInfo).toHaveBeenCalledWith("box");
       });
       expect(logoClient.getAppInfo).not.toHaveBeenCalledWith("twitter");
+      expect(logoClient.getAppInfo).not.toHaveBeenCalledWith("gmail");
 
       const res = await logoApp.request("/api/integrations/available");
       expect(res.status).toBe(200);
       const data = await res.json() as Array<{ id: string; logoUrl: string }>;
       expect(data.find((service) => service.id === "twitter")?.logoUrl)
         .toBe("/integration-logos/x.svg");
+      expect(data.find((service) => service.id === "gmail")?.logoUrl)
+        .toMatch(/^https:\/\/www\.gstatic\.com\//);
     });
 
     it("advertises MCP presets only when their broker is wired", async () => {

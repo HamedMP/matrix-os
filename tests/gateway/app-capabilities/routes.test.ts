@@ -9,9 +9,10 @@ import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runti
 let home: string;
 let owner: string;
 const calls: Array<{ owner: string; path: string; body?: Record<string, unknown> }> = [];
+const inventory = vi.fn(() => [{ id: "conn_work", service: "google_drive", account_label: "Work", status: "active" }]);
 const transport = vi.fn(async (id, request) => {
   calls.push({ owner: id, path: request.path, body: request.body });
-  if (request.path === "/") return Response.json([{ id: "conn_work", service: "google_drive", account_label: "Work", status: "active" }]);
+  if (request.path === "/") return Response.json(inventory());
   if (request.path === "/agent-catalog") return Response.json([{ id: "google_drive", actions: {
     list_files: { description: "List Drive files", risk: "read", params: { maxResults: { type: "number" } } },
     read_file: { description: "Read file", risk: "read", params: { fileId: { type: "string", required: true } } },
@@ -161,6 +162,46 @@ it("requires explicit selection for multiple accounts and retains immutable iden
   ]));
   expect((await request({kind:"integrations.call",service:"google_drive",action:"list_files"})).status).toBe(409);
   expect(calls.some(c=>c.path==="/read-call")).toBe(false);
+});
+it.each([
+  { action: "list_files", params: {} },
+  { action: "share_file", params: { fileId: "doc", email: "recipient@example.test" } },
+])("does not transfer a saved label to a new account for $action", async ({ action, params }) => {
+  await writeFile(join(home, "system/app-capabilities.json"), JSON.stringify({
+    apps: { "drive-chat": { services: { google_drive: [action] } } },
+  }));
+  inventory.mockReturnValueOnce([
+    { id: "old", service: "google_drive", account_label: "Work", status: "reconnect_required" },
+    { id: "new", service: "google_drive", account_label: "Work", status: "active" },
+  ]);
+  const response = await request({ kind: "integrations.call", service: "google_drive", action, label: "Work", params });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({ error: "Choose an integration account" });
+  expect(calls.some(call => call.path === "/call" || call.path === "/read-call")).toBe(false);
+});
+it("keeps a retired label unavailable when the active account has a different label", async () => {
+  await grant();
+  inventory.mockReturnValueOnce([
+    { id: "old", service: "google_drive", account_label: "Work", status: "reconnect_required" },
+    { id: "active", service: "google_drive", account_label: "Personal", status: "active" },
+  ]);
+  const response = await request({ kind: "integrations.call", service: "google_drive", action: "list_files", label: "Work" });
+  expect(response.status).toBe(404);
+  expect(calls.some(call => call.path === "/read-call")).toBe(false);
+});
+it.each([
+  { label: undefined, otherService: "google_drive", otherLabel: "Work" },
+  { label: "Work", otherService: "google_docs", otherLabel: "Work" },
+  { label: "Work", otherService: "google_drive", otherLabel: "Personal" },
+])("keeps the unique active grant for $label alongside $otherService/$otherLabel", async ({ label, otherService, otherLabel }) => {
+  await grant();
+  inventory.mockReturnValueOnce([
+    { id: "active", service: "google_drive", account_label: "Work", status: "active" },
+    { id: "old", service: otherService, account_label: otherLabel, status: "reconnect_required" },
+  ]);
+  const response = await request({ kind: "integrations.call", service: "google_drive", action: "list_files", label });
+  expect(response.status).toBe(200);
+  expect(calls.at(-1)).toMatchObject({ path: "/read-call", body: { service: "google_drive", label: "Work", connectionId: "active" } });
 });
 it("rechecks grant after account discovery before executing", async () => {
   await grant();

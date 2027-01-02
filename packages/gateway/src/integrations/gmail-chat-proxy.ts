@@ -12,7 +12,9 @@ const CallBody = z.object({
   service: z.literal("gmail"), action: z.string().min(1).max(64),
   label: z.string().max(240).optional(), connectionId: z.uuid().optional(),
 }).passthrough();
-const InventoryRow = z.object({ id: z.string(), service: z.string(), account_label: z.string(), connection_method: z.string().optional() });
+const InventoryRow = z.object({
+  id: z.string(), service: z.string(), account_label: z.string(), status: z.string(), connection_method: z.string().optional(),
+});
 type Refusal = { status: 403 | 409 | 503; body: { error: string; code: string; retryable?: boolean;
   recovery?: { action: "start_new_chat"; instanceIds: string[] } } };
 export type GmailChatProxyDecision =
@@ -70,9 +72,11 @@ export async function prepareGmailChatProxyRequest(input: {
   }
   const rows = z.array(InventoryRow).max(500).safeParse(await input.listInventory(input.signal));
   if (!rows.success) return { kind: "refused", refusal: gmailChatRefusal({ status: "unavailable" }) };
-  const selected = resolveIntegrationConnection(rows.data, "gmail", parsed.label);
+  // Reconnect-only rows reserve saved labels. Default and pinned calls use active accounts.
+  const candidates = parsed.label && !parsed.connectionId ? rows.data : rows.data.filter(row => row.status === "active");
+  const selected = resolveIntegrationConnection(candidates, "gmail", parsed.label);
   // Missing/ambiguous accounts and Pipedream accounts keep the platform's own handling.
-  if (selected.kind !== "found" || selected.connection.connection_method !== "matrix"
+  if (selected.kind !== "found" || selected.connection.status !== "active" || selected.connection.connection_method !== "matrix"
     || (parsed.connectionId && parsed.connectionId !== selected.connection.id)) return { kind: "forward" };
   if (!input.options.processingEnabled(input.ownerId)) return { kind: "refused", refusal: gmailChatRefusal({ status: "not_enabled" }) };
   const outcome = await input.options.gate.prepare({ ownerId: input.ownerId, runId: input.runId,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EMAIL_TRIAGE_LABELS } from "@matrix-os/contracts";
 import { createNativeGmailClient } from "../../packages/gateway/src/integrations/native-gmail/client.js";
 import { createPipedreamClient } from "../../packages/gateway/src/integrations/pipedream.js";
 import { executeIntegrationAction } from "../../packages/gateway/src/integrations/action-execution.js";
@@ -44,6 +45,18 @@ beforeEach(() => {
   mocks.run.mockResolvedValue({ ret: { unguarded: true } });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("keeps bounded Gmail labels visible when using the native request builder", async () => {
+  const f = await fixture(true);
+  await f.client.boundedGmailLabels!({ externalUserId: identity.externalUserId, accountId: nativeAccount,
+    kind: "create-label", name: EMAIL_TRIAGE_LABELS.review });
+  expect(f.fetcher).toHaveBeenCalledOnce();
+  const [url, init] = f.fetcher.mock.calls[0]!;
+  expect(url).toBe(`${base}/labels`);
+  expect(JSON.parse(String(init?.body))).toEqual({
+    name: EMAIL_TRIAGE_LABELS.review, labelListVisibility: "labelShow", messageListVisibility: "show",
+  });
+});
 
 describe.each([false, true])("Gmail send admission native=%s", native => {
   it.each(["get_profile", "create_label"])("propagates parent cancellation through guarded %s action streams after admission", async actionId => {
@@ -164,6 +177,11 @@ describe.each([false, true])("Gmail send admission native=%s", native => {
     expect(mocks.get).not.toHaveBeenCalled(); expect(mocks.post).not.toHaveBeenCalled();
     const [url, init] = f.fetcher.mock.calls[0]!;
     expect(init?.redirect).toBe("error"); expect(init?.signal).toBeInstanceOf(AbortSignal);
+    if (actionId === "create_label") {
+      expect(JSON.parse(String(init?.body))).toEqual(native
+        ? { name: "Reviewed", labelListVisibility: "labelShow", messageListVisibility: "show" }
+        : { name: "Reviewed" });
+    }
     if (!native) {
       const target = new URL(String(url)); expect(target.origin).toBe("https://api.pipedream.com");
       expect(target.searchParams.get("account_id")).toBe(identity.accountId);

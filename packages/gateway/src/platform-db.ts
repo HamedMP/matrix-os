@@ -205,7 +205,7 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
   updatePipedreamExternalId(userId: string, externalId: string): Promise<void>;
 
   connectService(input: ConnectServiceInput): Promise<ConnectedServicesTable & { inserted: boolean }>;
-  listConnectedServices(userId: string): Promise<ConnectedServicesTable[]>;
+  listConnectedServices(userId: string, options?: { includeExpiredFor: readonly string[] }): Promise<ConnectedServicesTable[]>;
   getConnectedService(id: string): Promise<ConnectedServicesTable | null>;
   disconnectService(id: string): Promise<void>;
   updateServiceStatus(id: string, status: ServiceStatus): Promise<void>;
@@ -612,12 +612,16 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       return row;
     },
 
-    async listConnectedServices(userId: string): Promise<ConnectedServicesTable[]> {
+    async listConnectedServices(userId, options) {
+      // Include expired bindings only for owner inventory and saved-label conflict checks.
+      const expired = options?.includeExpiredFor;
       return kysely
         .selectFrom("connected_services")
         .selectAll()
         .where("user_id", "=", userId)
-        .where("status", "=", "active")
+        .where(eb => expired?.length
+          ? eb.or([eb("status", "=", "active"), eb.and([eb("status", "=", "expired"), eb("service", "in", expired)])])
+          : eb("status", "=", "active"))
         .orderBy("connected_at", "desc")
         .execute();
     },
