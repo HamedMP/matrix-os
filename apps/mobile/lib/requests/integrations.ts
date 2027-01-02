@@ -1,4 +1,4 @@
-import { isGoogleWorkspaceAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
+import { isMatrixOAuthAuthorizePath, isMatrixOAuthAuthorizeUrl, parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { FIGMA_DISCONNECT_REQUIRED, FIGMA_SERVICE_ID, FigmaConnectionError } from "@matrix-os/contracts/figma-integration";
 import { z } from "zod/v4";
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
@@ -84,8 +84,8 @@ function isTrustedConnectUrl(value: string, serviceId: string): boolean {
         || (url.origin === HOSTED_GATEWAY_URL && postHogRestChoiceState(url) !== null);
     }
     if (serviceId === "figma") return url.origin === "https://www.figma.com" && url.pathname === "/oauth";
+    if (isMatrixOAuthAuthorizePath(url.pathname)) return isMatrixOAuthAuthorizeUrl(value, serviceId, HOSTED_GATEWAY_URL);
     if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
-    if (isGoogleWorkspaceAuthorizeUrl(value, serviceId, HOSTED_GATEWAY_URL)) return true;
     return serviceId === "gmail" && url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
       && [...url.searchParams.keys()].length === 1
       && /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get("state") ?? "");
